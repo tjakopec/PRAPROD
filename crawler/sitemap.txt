@@ -1,0 +1,21 @@
+crawler/
+│
+├── main.py                     # Glavna ulazna točka (Entry point)
+├── requirements.txt            # Popis Python paketa
+│
+├── config/
+│   ├── __init__.py
+│   └── settings.py             # Konfiguracijske konstante
+│
+├── utils/
+│   ├── __init__.py
+│   ├── hashing.py              # Funkcije za kriptografiju/hash
+│   ├── html_tools.py           # Čišćenje i obrada HTML-a
+│   ├── url_tools.py            # Logika za domene i URL-ove
+│   └── http_tools.py           # Parsiranje HTTP datuma
+│
+└── core/
+    ├── __init__.py
+    ├── resource_handler.py     # Logika za binarne datoteke i statiku
+    ├── page_processor.py       # Obrada jedne HTML stranice
+    └── engine.py               # Glavna BFS petlja i upravljanje bazom
