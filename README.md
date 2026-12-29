@@ -21,6 +21,9 @@ kontinuiteta, uz lokalnu analizu velikim jezičnim modelima.
 - `database.sql` — shema relacijske baze (PostgreSQL)
 - `uzorak/uzorak-100.csv` — razvojni uzorak od 100 .hr URL-ova po kategorijama
 - `pipeline/`, `planner/` — projektna dokumentacija i planiranje
+- `tvrdnje/` — informacijski sustav (port 3100): tvrdnje, pobiranje, **Promjene**
+  (link rot i semantički drift iz dnevnih snapshotova, `/promjene`)
+- `scripts/snapshot.py` — dnevni snapshot uzorka (cron 03:15)
 - `tests/` — testovi
 
 Popis svih .hr domena (CARNET) ne objavljuje se u ovom repozitoriju.
