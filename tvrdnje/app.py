@@ -3,6 +3,8 @@
 Lijevi izbornik, nadzorna ploča, popis tvrdnji s filtrima i pretragom,
 trenutna tvrdnja s dokazom, prethodna/sljedeća, statistika, izvoz JSONL.
 Promjene: link rot i semantički drift iz dnevnih snapshotova pobiranja.
+Snimke: snimka naslovnice i vision opis dizajna uz snapshot (praprod_snimka,
+datoteke u SNIMKE_DIR, prikaz u detalju Pobiranja i Promjena).
 Samo standardna biblioteka. Prijava privremenim kodom (env TVRDNJE_KOD);
 za AAI@EduHr treba registrirati SP kod Srca (SAML/OIDC) pa zamijeniti
 provjeru koda federiranom prijavom. Odgovori: SQLite.
@@ -16,6 +18,7 @@ KOD = os.environ.get("TVRDNJE_KOD", "")
 DATOTEKA = os.environ.get("TVRDNJE_DATOTEKA", "tvrdnje/tvrdnje-pilot.jsonl")
 BAZA = os.environ.get("TVRDNJE_BAZA", "tvrdnje/odgovori.db")
 PORT = int(os.environ.get("TVRDNJE_PORT", "3100"))
+SNIMKE_DIR = os.environ.get("SNIMKE_DIR", "/opt/praprod/snimke")
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 ODLUKE = {"tocno": "Točno", "netocno": "Netočno", "ispravak": "Ispravak"}
@@ -311,6 +314,74 @@ def statistika_promjena(promjene_para, par):
             "bez_promjene": (par["domena"] - len(promjene_para)) if par else 0}
 
 
+
+# --- Snimke stranica i vision opis dizajna (praprod_snimka) ---
+
+def snimke_sve():
+    """Sve snimke iz baze; prazno ako tablice još nema. Vraća popis dictova."""
+    if not DATABASE_URL:
+        return []
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            if not conn.execute(
+                    "SELECT to_regclass('praprod_snimka')").fetchone()[0]:
+                return []
+            return conn.execute(
+                "SELECT id,snapshot_id,ts,domena,url,status,datoteka,hash,"
+                "velicina,sirina,visina,model,opis,opis_ts,greska "
+                "FROM praprod_snimka ORDER BY ts DESC,id DESC").fetchall()
+    except Exception:
+        return []
+
+def snimka_za_snapshot(snimke, snapshot_id):
+    return next((x for x in snimke if x.get("snapshot_id") == snapshot_id),
+                None)
+
+def najnovija_snimka(snimke, domena):
+    return next((x for x in snimke if x.get("domena") == domena), None)
+
+def putanja_snimke(datoteka):
+    """Puna putanja datoteke snimke; None ako bi izašla iz SNIMKE_DIR."""
+    if not datoteka:
+        return None
+    import os.path
+    baza = os.path.realpath(SNIMKE_DIR)
+    puna = os.path.realpath(os.path.join(baza, datoteka))
+    return puna if puna.startswith(baza + os.sep) else None
+
+def prikaz_snimke(snimka, naslov="Snimka stranice i opis dizajna"):
+    """HTML panel snimke + vision opisa (hrvatski), za detalje."""
+    if snimka is None:
+        return (f'<div class="panel"><h2>{naslov}</h2>'
+                '<p>Još nema snimke za ovaj snapshot. Snimke se rade '
+                'dnevno nakon pobiranja (04:00).</p></div>')
+    if snimka.get("status") == "robots-zabrana":
+        return (f'<div class="panel"><h2>{naslov}</h2>'
+                '<p><strong>Nije snimljeno:</strong> robots.txt zabranjuje '
+                'pobiranje ove domene, pa se poštuje zabrana.</p></div>')
+    if snimka.get("status") != "ok":
+        return (f'<div class="panel"><h2>{naslov}</h2>'
+                f'<p class="greska">Snimka nije uspjela: '
+                f'{e(snimka.get("greska"))}</p></div>')
+    opis = snimka.get("opis") or ""
+    opis_html = (f'<div class="opis-dizajna">{e(opis)}</div>' if opis else
+                 '<p>Opis dizajna još nije izrađen.</p>')
+    meta = " · ".join(x for x in [
+        f"model {e(snimka.get('model'))}" if snimka.get("model") else "",
+        f"{snimka.get('sirina') or ''}×{snimka.get('visina') or ''}",
+        (f"{round(snimka['velicina'] / 1024)} kB"
+         if snimka.get("velicina") else ""),
+        (f"hash {e((snimka.get('hash') or '')[:16])}…"
+         if snimka.get("hash") else "")] if x)
+    return f"""<div class="panel snimka-panel"><h2>{naslov}</h2>
+<a href="/snimka/{snimka['id']}" target="_blank" rel="noopener">
+<img class="snimka" src="/snimka/{snimka['id']}"
+ alt="Snimka naslovnice domene {e(snimka.get('domena'))}" loading="lazy"></a>
+<p class="meta">{meta}</p>
+<h3>Opis dizajna (vision model)</h3>{opis_html}</div>"""
+
 STIL = """
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;
 background:#eef2f7;color:#14213d;font-size:18px;line-height:1.5}
@@ -388,6 +459,10 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f4f8fc;border-radius:
 .v-nestala{background:#fbe3e0;color:#8f1d12}.v-vratila-se{background:#dcf2e3;color:#145c28}
 .v-promijenjena{background:#fdeeda;color:#8a5205}.v-drift{background:#e6e0fb;color:#3d2a8a}
 .v-nova{background:#e8f1fb;color:#0b5cad}.drift-velik{font-weight:800;color:#3d2a8a}
+.snimka{max-width:100%;height:auto;border:1px solid #d7e0ec;border-radius:12px;display:block}
+.opis-dizajna{white-space:pre-wrap;background:#f4f8fc;border-left:6px solid #37c8a3;
+border-radius:10px;padding:1rem 1.2rem}
+.meta{color:#52657f;font-size:.95rem}
 @media(max-width:1000px){.raspored{grid-template-columns:1fr}}
 @media(max-width:760px){.okvir{flex-direction:column}aside{width:auto;flex:none;height:auto;position:static}
 aside nav{flex-direction:row;flex-wrap:wrap}.gumbi{grid-template-columns:1fr}.sadrzaj{padding:1rem}}
@@ -405,7 +480,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _posalji(self, tijelo, kod=200, zaglavlja=None, tip="text/html; charset=utf-8"):
-        b = tijelo.encode("utf-8")
+        b = tijelo if isinstance(tijelo, bytes) else tijelo.encode("utf-8")
         self.send_response(kod)
         self.send_header("Content-Type", tip)
         for k, v in (zaglavlja or {}).items():
@@ -486,6 +561,8 @@ aria-label="Pretraga tvrdnji"></form>
         elif url.path.startswith("/promjene/"):
             self._promjena_detalj(ime, sve, odg, par,
                                   urllib.parse.unquote(url.path[len("/promjene/"):]))
+        elif url.path.startswith("/snimka/"):
+            self._snimka_datoteka(url.path.rsplit("/", 1)[1])
         elif url.path == "/statistika":
             self._statistika(ime, sve, odg)
         elif url.path == "/izvoz":
@@ -500,6 +577,19 @@ aria-label="Pretraga tvrdnji"></form>
                                      "attachment; filename=praprod-odgovori.jsonl"})
         else:
             self._posalji("Nema", 404)
+
+    def _snimka_datoteka(self, id_tekst):
+        snimka = next((x for x in snimke_sve()
+                       if str(x["id"]) == id_tekst), None)
+        putanja = putanja_snimke(snimka.get("datoteka")) if snimka else None
+        if not putanja or not os.path.isfile(putanja):
+            self._posalji("Nema snimke", 404)
+            return
+        with open(putanja, "rb") as f:
+            podaci = f.read()
+        tip = "image/png" if putanja.endswith(".png") else "image/jpeg"
+        self._posalji(podaci, tip=tip,
+                      zaglavlja={"Cache-Control": "private, max-age=86400"})
 
     def _nadzorna(self, ime, sve, odg):
         st = statistika(sve, odg)
@@ -713,6 +803,9 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
             f'<td class="mono">{e((x["sadrzaj_hash"] or "")[:16])}</td>'
             f'<td>{x["embedding_dim"] or "—"}</td><td>{e(x["greska"])}</td></tr>'
             for x in povijest)
+        snimke = snimke_sve()
+        snimka = (snimka_za_snapshot(snimke, r.get("id"))
+                  or najnovija_snimka(snimke, domena))
         sadrzaj = f"""<h1>{e(domena)}</h1>
 <span class="oznaka">{e(r['kategorija'])}</span>
 <span class="status-oznaka s-{r['status'] or 'bez'}">HTTP {r['status'] or 'bez odgovora'}</span>
@@ -720,6 +813,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
 <span class="oznaka">snapshot {e(str(r['ts'])[:16])}</span>
 {f'<p class="greska">{e(r["greska"])}</p>' if r['greska'] else ''}
 {nav}
+<div style="margin-top:1.4rem">{prikaz_snimke(snimka)}</div>
 <div class="detalji" style="margin-top:1.4rem">
 <div class="panel"><h2>Stranica</h2><table>
 <tr><td><strong>URL</strong></td><td><a href="{e(r['url'])}" target="_blank" rel="noopener">{e(r['url'])}</a></td></tr>
@@ -901,6 +995,7 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
         self._posalji(self._okvir(ime, "Promjene", sadrzaj, "/promjene", sve, odg))
 
     def _promjena_detalj(self, ime, sve, odg, par, domena):
+        self._snimke_cache = snimke_sve()
         svi, greska, promjene, parovi, dani, par_odabran = self._promjene_podaci(par)
         kandidati = [p for p in promjene if p["domena"] == domena]
         p = next((x for x in kandidati
@@ -956,7 +1051,11 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
             redovi = "".join(f"<tr><td><strong>{e(n)}</strong></td>"
                              f"<td class='mono'>{e(v or '—')}</td></tr>" for n, v in polja)
             tekst = (r.get("tekst_anon") or "")[:4000]
-            return f"""<div class="panel"><h2>{naslov}</h2><table>{redovi}</table>
+            snimka_html = prikaz_snimke(
+                snimka_za_snapshot(self._snimke_cache, r.get("id")),
+                "Snimka i opis dizajna")
+            return f"""<div class="panel"><h2>{naslov}</h2>{snimka_html}
+<table>{redovi}</table>
 <h3>Anonimizirani tekst (početak)</h3><div class="tekst-okvir">{e(tekst) or '—'}</div></div>"""
         sadrzaj = f"""<h1>{e(domena)}</h1>
 <span class="oznaka">{e(p['kategorija'])}</span>{oznake}
