@@ -21,10 +21,18 @@ kontinuiteta, uz lokalnu analizu velikim jezičnim modelima.
 - `database.sql` — shema relacijske baze (PostgreSQL)
 - `uzorak/uzorak-100.csv` — razvojni uzorak od 100 .hr URL-ova po kategorijama
 - `pipeline/`, `planner/` — projektna dokumentacija i planiranje
-- `tvrdnje/` — informacijski sustav (port 3100): tvrdnje, pobiranje, **Promjene**
+- `tvrdnje/` — informacijski sustav (port 3100): **tvrdnje po stručnjaku**
+  (svaki stručnjak svoj paket po području i svoj kod za prijavu; admin vidi
+  sve i statistiku po stručnjaku), pobiranje, **Promjene**
   (link rot i semantički drift iz dnevnih snapshotova, `/promjene`); u detalju
   domene (Pobiranje i Promjene) prikazuje **snimku naslovnice i vision opis
   dizajna**
+- `scripts/generiraj_tvrdnje.py` — idempotentno generiranje paketa tvrdnji po
+  stručnjaku iz snapshotova, snimki s vision opisima i pilot paketa
+  (Hasenay/Horvat kontinuitet i baština, Velagić sadržaj/nakladništvo,
+  Selthofer vizualno, Hocenski tehničko/autorska prava, Volner povijest,
+  Dukić statistika, Jakopec pilot); svaka tvrdnja s dokazom, otprilike svaka
+  četvrta namjerno upitna (oznaka samo na poslužitelju)
 - `scripts/snapshot.py` — dnevni snapshot uzorka (cron 03:15)
 - `scripts/snimke.py` — snimke naslovnica (headless Chromium/Playwright,
   1280×800 JPEG, datoteke u `SNIMKE_DIR`, zapis i hash u tablici
