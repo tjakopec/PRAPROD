@@ -15,7 +15,7 @@ def main(izlaz="tvrdnje/tvrdnje-pilot.jsonl"):
             (f"Stranica {domena} je na jeziku '{jezik or 'nije naveden'}' i kategorije {kat}.", f"lang atribut: {jezik}, HTTP status: {status}, server: {server}"),
         ]
         tekst,dokaz=vrste[i%len(vrste)]
-        tvrdnje.append({"id":i+1,"podrucje":"tehnicka-analiza","domena":domena,"url":url,
+        tvrdnje.append({"id":i+1,"podrucje":"tehnicka-analiza","kategorija":kat,"domena":domena,"url":url,
                          "tvrdnja":tekst,"dokaz":dokaz})
     with open(izlaz,"w",encoding="utf-8") as f:
         for t in tvrdnje: f.write(json.dumps(t,ensure_ascii=False)+"\n")
