@@ -2,11 +2,12 @@
 
 Lijevi izbornik, nadzorna ploča, popis tvrdnji s filtrima i pretragom,
 trenutna tvrdnja s dokazom, prethodna/sljedeća, statistika, izvoz JSONL.
+Promjene: link rot i semantički drift iz dnevnih snapshotova pobiranja.
 Samo standardna biblioteka. Prijava privremenim kodom (env TVRDNJE_KOD);
 za AAI@EduHr treba registrirati SP kod Srca (SAML/OIDC) pa zamijeniti
 provjeru koda federiranom prijavom. Odgovori: SQLite.
 """
-import csv, html, io, json, os, re, sqlite3, urllib.parse
+import csv, html, io, json, math, os, re, sqlite3, urllib.parse
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
@@ -132,6 +133,184 @@ def statistika_pobiranja(svi, najnoviji):
         "po_danu": Counter(str(r["ts"])[:10] for r in svi),
     }
 
+# --- Promjene: link rot i semantički drift (usporedba dnevnih snapshotova) ---
+
+# Prag kosinusne udaljenosti embeddinga (bge-m3) iznad kojeg sadržaj
+# smatramo semantički promijenjenim. Vrijednost drifta uvijek se prikazuje,
+# prag samo određuje vrstu "drift" i isticanje u tablici.
+DRIFT_PRAG = 0.05
+
+VRSTE_PROMJENA = {"nestala": "Nestala", "vratila-se": "Vratila se",
+                  "promijenjena": "Promijenjena", "drift": "Semantički drift",
+                  "nova": "Nova u uzorku"}
+
+def _u_zagrebu(ts):
+    """Datetime u Europe/Zagreb; ostalo vraća nepromijenjeno."""
+    try:
+        from zoneinfo import ZoneInfo
+        if getattr(ts, "tzinfo", None) is not None:
+            return ts.astimezone(ZoneInfo("Europe/Zagreb"))
+    except Exception:
+        pass
+    return ts
+
+def dan_snapshota(r):
+    ts = _u_zagrebu(r.get("ts"))
+    return ts.date().isoformat() if hasattr(ts, "date") else str(ts or "")[:10]
+
+def oznaka_vremena(ts):
+    ts = _u_zagrebu(ts)
+    if hasattr(ts, "strftime"):
+        return ts.strftime("%d.%m.%Y. %H:%M")
+    return str(ts or "")[:16]
+
+def oznaka_dana(dan):
+    try:
+        g, m, d = dan.split("-")
+        return f"{d}.{m}.{g}."
+    except Exception:
+        return dan
+
+def kosinusna_udaljenost(a, b):
+    """1 - kosinusna sličnost; None ako embedding nedostaje ili se dimenzije ne slažu."""
+    if not a or not b or len(a) != len(b):
+        return None
+    umnozak = sum(x * y for x, y in zip(a, b))
+    norma = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    if not norma:
+        return None
+    return max(0.0, min(2.0, 1.0 - umnozak / norma))
+
+def _dostupna(r):
+    return r is not None and r.get("status") is not None and r["status"] < 400
+
+def _prikaz_vrijednosti(polje, r):
+    if r is None:
+        return "— (nema snapshota)"
+    if polje == "status":
+        return str(r["status"]) if r.get("status") is not None else "bez odgovora"
+    if polje == "tehnologije":
+        return ", ".join(r.get("tehnologije") or []) or "—"
+    if polje == "robots_dopusteno":
+        return "dopušta" if r.get("robots_dopusteno") else "zabranjuje"
+    if polje == "sadrzaj_hash":
+        return (r.get("sadrzaj_hash") or "—")[:16]
+    return str(r.get(polje) or "—")
+
+# Polja čije se promjene prikazuju u detalju prije/poslije.
+POLJA_DETALJA = [("status", "HTTP status"), ("naslov", "Naslov"),
+                 ("tehnologije", "Tehnologije"), ("tls", "TLS"),
+                 ("cert", "Certifikat do"), ("robots_dopusteno", "Robots"),
+                 ("server", "Poslužitelj"), ("jezik", "Jezik"),
+                 ("sadrzaj_hash", "Hash sadržaja (početak)")]
+
+def detalji_promjene(prije, poslije):
+    rez = []
+    for polje, naziv in POLJA_DETALJA:
+        a, b = _prikaz_vrijednosti(polje, prije), _prikaz_vrijednosti(polje, poslije)
+        if a != b:
+            rez.append({"polje": polje, "naziv": naziv, "prije": a, "poslije": b})
+    return rez
+
+def vrste_promjene(prije, poslije, drift, detalji, prag=DRIFT_PRAG):
+    vrste = []
+    if prije is None and poslije is not None:
+        vrste.append("nova")
+    elif _dostupna(prije) and not _dostupna(poslije):
+        # Prije < 400, poslije 4xx/5xx, bez odgovora ili bez snapshota: link rot.
+        vrste.append("nestala")
+    elif prije is not None and not _dostupna(prije) and _dostupna(poslije):
+        vrste.append("vratila-se")
+    if (prije and poslije and prije.get("sadrzaj_hash") and poslije.get("sadrzaj_hash")
+            and prije["sadrzaj_hash"] != poslije["sadrzaj_hash"]):
+        vrste.append("promijenjena")
+    if drift is not None and drift >= prag:
+        vrste.append("drift")
+    if not vrste and detalji:
+        # Samo tehnička promjena (naslov/tehnologije/TLS/robots i sl.).
+        vrste.append("promijenjena")
+    return vrste
+
+def promjene_iz_snapshota(svi, prag=DRIFT_PRAG):
+    """Usporedba zadnjeg snapshota dana po domeni, uzastopni dani pobiranja.
+
+    Vraća (promjene, parovi, dani). Dok postoji samo jedan dan, a više
+    pobiranja tog dana, uspoređuju se uzastopna pobiranja istog dana
+    (prijelazno, dok ne dođe drugi dan); par je tada označen isti_dan.
+    """
+    poredani = sorted(svi, key=lambda r: (str(r.get("ts") or ""), r.get("id") or 0))
+    dani = sorted({dan_snapshota(r) for r in poredani if dan_snapshota(r)})
+    razdoblja = []  # (kljuc, oznaka, {domena: zadnji snapshot razdoblja})
+    isti_dan = False
+    if len(dani) >= 2:
+        for dan in dani:
+            po_domeni = {}
+            for r in poredani:
+                if dan_snapshota(r) == dan:
+                    po_domeni[r["domena"]] = r  # poredani uzlazno: zadnji pobjeđuje
+            razdoblja.append((dan, oznaka_dana(dan), po_domeni))
+    else:
+        pobiranja = sorted({str(r.get("ts") or "") for r in poredani if r.get("ts")})
+        isti_dan = len(pobiranja) >= 2
+        for kljuc in pobiranja:
+            po_domeni = {r["domena"]: r for r in poredani if str(r.get("ts") or "") == kljuc}
+            prvi = next(iter(po_domeni.values()), None)
+            razdoblja.append((kljuc, oznaka_vremena(prvi["ts"]) if prvi else kljuc, po_domeni))
+    promjene, parovi = [], []
+    for (kljuc_a, oznaka_a, prije_po), (kljuc_b, oznaka_b, poslije_po) in zip(razdoblja, razdoblja[1:]):
+        domene = sorted(set(prije_po) | set(poslije_po))
+        parovi.append({"kljuc_prije": kljuc_a, "kljuc_poslije": kljuc_b,
+                       "oznaka_prije": oznaka_a, "oznaka_poslije": oznaka_b,
+                       "domena": len(domene), "isti_dan": isti_dan})
+        for domena in domene:
+            prije, poslije = prije_po.get(domena), poslije_po.get(domena)
+            drift = kosinusna_udaljenost((prije or {}).get("embedding"),
+                                         (poslije or {}).get("embedding"))
+            detalji = detalji_promjene(prije, poslije)
+            vrste = vrste_promjene(prije, poslije, drift, detalji, prag)
+            if not vrste:
+                continue
+            promjene.append({
+                "domena": domena,
+                "kategorija": (poslije or prije or {}).get("kategorija") or "",
+                "kljuc_prije": kljuc_a, "kljuc_poslije": kljuc_b,
+                "oznaka_prije": oznaka_a, "oznaka_poslije": oznaka_b,
+                "isti_dan": isti_dan, "vrste": vrste, "drift": drift,
+                "detalji": detalji, "prije": prije, "poslije": poslije})
+    promjene.sort(key=lambda p: (p["kljuc_poslije"],
+                                 0 if "nestala" in p["vrste"] else 1,
+                                 -(p["drift"] if p["drift"] is not None else -1),
+                                 p["domena"]), reverse=False)
+    promjene.sort(key=lambda p: p["kljuc_poslije"], reverse=True)
+    return promjene, parovi, dani
+
+def filtriraj_promjene(promjene, dan="", vrsta="", kategorija="", q="", min_drift=None):
+    q = q.strip().lower(); rez = []
+    for p in promjene:
+        if dan and p["kljuc_poslije"] != dan:
+            continue
+        if vrsta and vrsta not in p["vrste"]:
+            continue
+        if kategorija and p["kategorija"] != kategorija:
+            continue
+        if min_drift is not None and (p["drift"] is None or p["drift"] < min_drift):
+            continue
+        if q and q not in " ".join([p["domena"], p["kategorija"],
+                (p["prije"] or {}).get("naslov") or "",
+                (p["poslije"] or {}).get("naslov") or ""]).lower():
+            continue
+        rez.append(p)
+    return rez
+
+def statistika_promjena(promjene_para, par):
+    broj = Counter(v for p in promjene_para for v in p["vrste"])
+    return {"domena": par["domena"] if par else 0, "promjena": len(promjene_para),
+            "nestala": broj["nestala"], "vratila-se": broj["vratila-se"],
+            "promijenjena": broj["promijenjena"], "drift": broj["drift"],
+            "nova": broj["nova"],
+            "bez_promjene": (par["domena"] - len(promjene_para)) if par else 0}
+
+
 STIL = """
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;
 background:#eef2f7;color:#14213d;font-size:18px;line-height:1.5}
@@ -206,6 +385,9 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f4f8fc;border-radius:
 .tekst-okvir{max-height:480px;overflow:auto;background:#fbfcfe;border:1px solid #e2e8f2;border-radius:12px;padding:1rem}
 .mono{font-family:ui-monospace,monospace;font-size:.92rem;word-break:break-all}
 .s-200{background:#dcf2e3;color:#145c28}.s-bez{background:#fbe3e0;color:#8f1d12}
+.v-nestala{background:#fbe3e0;color:#8f1d12}.v-vratila-se{background:#dcf2e3;color:#145c28}
+.v-promijenjena{background:#fdeeda;color:#8a5205}.v-drift{background:#e6e0fb;color:#3d2a8a}
+.v-nova{background:#e8f1fb;color:#0b5cad}.drift-velik{font-weight:800;color:#3d2a8a}
 @media(max-width:1000px){.raspored{grid-template-columns:1fr}}
 @media(max-width:760px){.okvir{flex-direction:column}aside{width:auto;flex:none;height:auto;position:static}
 aside nav{flex-direction:row;flex-wrap:wrap}.gumbi{grid-template-columns:1fr}.sadrzaj{padding:1rem}}
@@ -239,7 +421,8 @@ class Handler(BaseHTTPRequestHandler):
         st = statistika(sve, odg)
         postotak = int(100 * st["obradeno"] / max(st["ukupno"], 1))
         stavke = [("/", "Nadzorna ploča", ""), ("/tvrdnje", "Popis tvrdnji", st["neobradeno"]),
-                  ("/pobiranje", "Pobiranje", ""), ("/statistika", "Statistika", ""),
+                  ("/pobiranje", "Pobiranje", ""), ("/promjene", "Promjene", ""),
+                  ("/statistika", "Statistika", ""),
                   ("/izvoz", "Izvoz podataka", "")]
         nav = "".join(
             f'<a href="{u}" class="{"aktivno" if aktivno == u else ""}">{n}'
@@ -298,6 +481,11 @@ aria-label="Pretraga tvrdnji"></form>
         elif url.path.startswith("/pobiranje/"):
             self._pobiranje_detalj(ime, sve, odg, par,
                                   urllib.parse.unquote(url.path[len("/pobiranje/"):]))
+        elif url.path == "/promjene":
+            self._promjene(ime, sve, odg, par)
+        elif url.path.startswith("/promjene/"):
+            self._promjena_detalj(ime, sve, odg, par,
+                                  urllib.parse.unquote(url.path[len("/promjene/"):]))
         elif url.path == "/statistika":
             self._statistika(ime, sve, odg)
         elif url.path == "/izvoz":
@@ -603,6 +791,187 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
                           tip="application/json; charset=utf-8",
                           zaglavlja={"Content-Disposition":
                                      "attachment; filename=praprod-pobiranje.json"})
+
+
+    def _promjene_podaci(self, par):
+        svi, greska = snapshot_svi()
+        promjene, parovi, dani = promjene_iz_snapshota(svi)
+        par_odabran = next((x for x in parovi if x["kljuc_poslije"] == par.get("dan")),
+                           parovi[-1] if parovi else None)
+        return svi, greska, promjene, parovi, dani, par_odabran
+
+    @staticmethod
+    def _min_drift(par):
+        try:
+            return float(par["min_drift"].replace(",", ".")) if par.get("min_drift") else None
+        except ValueError:
+            return None
+
+    def _promjene_filtri(self, promjene, parovi, par, dan_odabran):
+        kategorije = sorted({p["kategorija"] for p in promjene if p["kategorija"]})
+        def opcije(parovi_opcija, odabrano, sve_naziv=None):
+            pocetak = f'<option value="">{sve_naziv}</option>' if sve_naziv else ""
+            return pocetak + "".join(
+                f'<option value="{e(v)}" {"selected" if v == odabrano else ""}>{e(n)}</option>'
+                for v, n in parovi_opcija)
+        dani_opcije = [(x["kljuc_poslije"],
+                        f'{x["oznaka_prije"]} → {x["oznaka_poslije"]}'
+                        + (" (isti dan)" if x["isti_dan"] else "")) for x in parovi]
+        return f"""<form class="filtri" method="get" action="/promjene">
+<select name="dan" aria-label="Dan usporedbe">{opcije(dani_opcije, dan_odabran)}</select>
+<select name="vrsta" aria-label="Vrsta promjene">{opcije(list(VRSTE_PROMJENA.items()), par.get('vrsta',''), 'Sve vrste')}</select>
+<select name="kategorija" aria-label="Kategorija">{opcije([(k,k) for k in kategorije], par.get('kategorija',''), 'Sve kategorije')}</select>
+<input type="search" name="q" value="{e(par.get('q',''))}" placeholder="Pretraga domena, naslova…" aria-label="Pretraga promjena">
+<label>Min. drift <input type="number" name="min_drift" min="0" max="2" step="0.01"
+ value="{e(par.get('min_drift',''))}" style="width:7rem" aria-label="Najmanji semantički drift"></label>
+<button>Prikaži</button><a class="odjava" href="/promjene">Poništi filtre</a></form>"""
+
+    def _promjene(self, ime, sve, odg, par):
+        svi, greska, promjene, parovi, dani, par_odabran = self._promjene_podaci(par)
+        uvod = (f"<h1>Promjene — link rot i semantički drift</h1>"
+                f"<p>Usporedba zadnjeg snapshota dana po domeni, uzastopni dani pobiranja. "
+                f"<strong>Nestala</strong>: prije HTTP &lt; 400, poslije 4xx/5xx ili bez odgovora. "
+                f"<strong>Promijenjena</strong>: različit hash sadržaja. "
+                f"<strong>Semantički drift</strong>: kosinusna udaljenost embeddinga (bge-m3), "
+                f"prag {str(DRIFT_PRAG).replace('.', ',')}.</p>")
+        if greska:
+            self._posalji(self._okvir(ime, "Promjene",
+                          uvod + f'<p class="greska">{e(greska)}</p>', "/promjene", sve, odg))
+            return
+        if not parovi:
+            dani_tekst = ", ".join(oznaka_dana(d) for d in dani) or "nema podataka"
+            sadrzaj = uvod + f"""<div class="panel"><h2>Još nema usporedbe</h2>
+<p>Za promjene trebaju najmanje <strong>dva dana pobiranja</strong> (ili dva pobiranja
+istog dana), a zasad postoji samo jedan dan: <strong>{e(dani_tekst)}</strong>
+({len(svi)} snapshotova). Dnevno pobiranje pokreće se u 03:15; nakon sljedećeg
+pobiranja ovdje će se prikazati nestale i vraćene domene, promjene sadržaja i
+semantički drift po domeni.</p>
+<p><a class="odjava" href="/pobiranje">Pregled pobiranja</a></p></div>"""
+            self._posalji(self._okvir(ime, "Promjene", sadrzaj, "/promjene", sve, odg))
+            return
+        dan_odabran = par_odabran["kljuc_poslije"]
+        promjene_para = [p for p in promjene if p["kljuc_poslije"] == dan_odabran]
+        st = statistika_promjena(promjene_para, par_odabran)
+        kartice = "".join(
+            f'<div class="kartica-stat"><div class="naziv">{n}</div>'
+            f'<div class="veliki">{v}</div></div>' for n, v in [
+                ("Domene uspoređene", st["domena"]), ("S promjenom", st["promjena"]),
+                ("Nestale", st["nestala"]), ("Vratile se", st["vratila-se"]),
+                ("Promijenjene (hash)", st["promijenjena"]),
+                (f'Drift ≥ {str(DRIFT_PRAG).replace(".", ",")}', st["drift"]),
+                ("Bez promjene", st["bez_promjene"])])
+        rez = filtriraj_promjene(promjene, dan_odabran, par.get("vrsta", ""),
+                                 par.get("kategorija", ""), par.get("q", ""),
+                                 self._min_drift(par))
+        kontekst = upit({k: par.get(k, "") for k in
+                         ("dan", "vrsta", "kategorija", "q", "min_drift")})
+        if not kontekst:
+            kontekst = upit({"dan": dan_odabran})
+        def oznake(p):
+            return " ".join(f'<span class="status-oznaka v-{v}">{VRSTE_PROMJENA[v]}</span>'
+                            for v in p["vrste"])
+        def drift_prikaz(p):
+            if p["drift"] is None:
+                return "—"
+            vrijednost = f'{p["drift"]:.4f}'.replace(".", ",")
+            return (f'<span class="drift-velik">{vrijednost}</span>'
+                    if p["drift"] >= DRIFT_PRAG else vrijednost)
+        redovi = "".join(
+            f'<tr><td><a href="/promjene/{urllib.parse.quote(p["domena"])}{kontekst}">'
+            f'<strong>{e(p["domena"])}</strong></a><br><span class="meta">'
+            f'{e((p["poslije"] or p["prije"] or {}).get("naslov"))}</span></td>'
+            f'<td>{e(p["kategorija"])}</td><td>{oznake(p)}</td>'
+            f'<td>{_prikaz_vrijednosti("status", p["prije"])} → '
+            f'{_prikaz_vrijednosti("status", p["poslije"])}</td>'
+            f'<td>{drift_prikaz(p)}</td>'
+            f'<td>{e(", ".join(d["naziv"] for d in p["detalji"]))}</td></tr>' for p in rez)
+        napomena = ('<p><strong>Napomena:</strong> zasad postoji samo jedan dan pobiranja, '
+                    'pa se uspoređuju dva pobiranja istog dana. Kad dođe drugi dan, '
+                    'usporedba automatski prelazi na zadnji snapshot svakog dana.</p>'
+                    if par_odabran["isti_dan"] else "")
+        sadrzaj = f"""{uvod}{napomena}
+<p>Usporedba: <strong>{e(par_odabran['oznaka_prije'])} → {e(par_odabran['oznaka_poslije'])}</strong></p>
+<div class="kartice">{kartice}</div>
+{self._promjene_filtri(promjene, parovi, par, dan_odabran)}
+<p>Prikazano <strong>{len(rez)}</strong> od {len(promjene_para)} promjena. Vrste se mogu
+preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od broja domena s promjenom.</p>
+<div class="tab-omot"><table><tr><th>Domena</th><th>Kategorija</th><th>Vrsta</th>
+<th>HTTP prije → poslije</th><th>Drift</th><th>Promijenjena polja</th></tr>{redovi}</table></div>
+{f'<p>Nema promjena za odabrane filtre.</p>' if not rez else ''}"""
+        self._posalji(self._okvir(ime, "Promjene", sadrzaj, "/promjene", sve, odg))
+
+    def _promjena_detalj(self, ime, sve, odg, par, domena):
+        svi, greska, promjene, parovi, dani, par_odabran = self._promjene_podaci(par)
+        kandidati = [p for p in promjene if p["domena"] == domena]
+        p = next((x for x in kandidati
+                  if par_odabran and x["kljuc_poslije"] == par_odabran["kljuc_poslije"]),
+                 kandidati[0] if kandidati else None)
+        if p is None:
+            self._posalji(self._okvir(ime, "Promjene",
+                          f'<h1>Promjene</h1><p class="greska">'
+                          f'{e(greska or "Za ovu domenu nema zabilježene promjene.")}</p>'
+                          f'<p><a class="odjava" href="/promjene">Natrag na promjene</a></p>',
+                          "/promjene", sve, odg), 404)
+            return
+        kontekst = upit({k: par.get(k, "") for k in
+                         ("dan", "vrsta", "kategorija", "q", "min_drift")})
+        rez = filtriraj_promjene(promjene, p["kljuc_poslije"], par.get("vrsta", ""),
+                                 par.get("kategorija", ""), par.get("q", ""),
+                                 self._min_drift(par))
+        if not any(x["domena"] == domena for x in rez):
+            rez = [x for x in promjene if x["kljuc_poslije"] == p["kljuc_poslije"]]
+        i = [x["domena"] for x in rez].index(domena)
+        prethodna = rez[i - 1] if i > 0 else None
+        sljedeca = rez[i + 1] if i + 1 < len(rez) else None
+        nav = f"""<div class="navigacija">
+<a class="{'' if prethodna else 'onemoguceno'}"
+ href="{f'/promjene/{urllib.parse.quote(prethodna["domena"])}{kontekst}' if prethodna else '#'}">← Prethodna</a>
+<span>Promjena {i + 1} od {len(rez)} · <a href="/promjene{kontekst}">natrag na popis</a></span>
+<a class="{'' if sljedeca else 'onemoguceno'}"
+ href="{f'/promjene/{urllib.parse.quote(sljedeca["domena"])}{kontekst}' if sljedeca else '#'}">Sljedeća →</a></div>"""
+        oznake = " ".join(f'<span class="status-oznaka v-{v}">{VRSTE_PROMJENA[v]}</span>'
+                          for v in p["vrste"])
+        drift_tekst = ("nema embeddinga u oba snapshota" if p["drift"] is None else
+                       f'{p["drift"]:.4f}'.replace(".", ",") +
+                       f' (prag {str(DRIFT_PRAG).replace(".", ",")}: ' +
+                       ("iznad praga" if p["drift"] >= DRIFT_PRAG else "ispod praga") + ")")
+        detalji_redovi = "".join(
+            f'<tr><td><strong>{e(d["naziv"])}</strong></td><td>{e(d["prije"])}</td>'
+            f'<td>{e(d["poslije"])}</td></tr>' for d in p["detalji"]) or \
+            '<tr><td colspan="3">Nema razlika u prikazanim poljima.</td></tr>'
+        def panel(naslov, r):
+            if r is None:
+                return f'<div class="panel"><h2>{naslov}</h2><p>Nema snapshota.</p></div>'
+            polja = [("Vrijeme", oznaka_vremena(r.get("ts"))),
+                     ("URL", r.get("url")), ("HTTP status", _prikaz_vrijednosti("status", r)),
+                     ("Naslov", r.get("naslov")), ("Opis", r.get("opis")),
+                     ("Jezik", r.get("jezik")), ("TLS", r.get("tls")),
+                     ("Certifikat do", r.get("cert")), ("Poslužitelj", r.get("server")),
+                     ("Tehnologije", _prikaz_vrijednosti("tehnologije", r)),
+                     ("Robots", _prikaz_vrijednosti("robots_dopusteno", r)),
+                     ("Hash sadržaja", r.get("sadrzaj_hash")),
+                     ("Embedding", f"bge-m3, {r.get('embedding_dim') or 0} dimenzija"
+                      if r.get("embedding_dim") else "nema"),
+                     ("Greška", r.get("greska"))]
+            redovi = "".join(f"<tr><td><strong>{e(n)}</strong></td>"
+                             f"<td class='mono'>{e(v or '—')}</td></tr>" for n, v in polja)
+            tekst = (r.get("tekst_anon") or "")[:4000]
+            return f"""<div class="panel"><h2>{naslov}</h2><table>{redovi}</table>
+<h3>Anonimizirani tekst (početak)</h3><div class="tekst-okvir">{e(tekst) or '—'}</div></div>"""
+        sadrzaj = f"""<h1>{e(domena)}</h1>
+<span class="oznaka">{e(p['kategorija'])}</span>{oznake}
+<span class="oznaka">{e(p['oznaka_prije'])} → {e(p['oznaka_poslije'])}</span>
+<p><strong>Semantički drift:</strong> {e(drift_tekst)}</p>
+{nav}
+<div class="panel" style="margin-top:1.4rem"><h2>Što se promijenilo</h2>
+<div class="tab-omot"><table><tr><th>Polje</th><th>Prije ({e(p['oznaka_prije'])})</th>
+<th>Poslije ({e(p['oznaka_poslije'])})</th></tr>{detalji_redovi}</table></div></div>
+<div class="detalji" style="margin-top:1.4rem">
+{panel('Prije — ' + p['oznaka_prije'], p['prije'])}
+{panel('Poslije — ' + p['oznaka_poslije'], p['poslije'])}
+</div>{nav}"""
+        self._posalji(self._okvir(ime, f"Promjena {domena}", sadrzaj,
+                                  "/promjene", sve, odg))
 
     def _statistika(self, ime, sve, odg):
         st = statistika(sve, odg)
