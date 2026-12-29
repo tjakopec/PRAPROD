@@ -22,7 +22,7 @@ qwen3-vl:8b), SNIMKE_DIR (zadano /opt/praprod/snimke).
 Idempotentno: snapshot koji već ima uspješnu snimku s opisom preskače se
 (osim uz --ponovno); snimka bez opisa dobiva opis u sljedećem prolazu.
 """
-import argparse, base64, hashlib, json, os, re, sys, time, urllib.request
+import argparse, base64, hashlib, io, json, os, re, sys, time, urllib.request
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "crawler"))
@@ -95,18 +95,35 @@ def izvuci_opis(odgovor):
     return (poruka.get("content") or "").strip()
 
 
-def vision_opis(putanja, model=None, timeout=600):
+def pripremi_sliku(podaci, max_sirina=640):
+    """Smanji snimku za vision model (640 px): opis je jednako dobar, a
+    poziv je višestruko brži nego s punom 1280 px snimkom (mjereno na
+    ffosai: ~16 s naspram ~160 s po opisu). Bez Pillowa vraća original."""
+    try:
+        from PIL import Image
+        slika = Image.open(io.BytesIO(podaci)).convert("RGB")
+        if slika.width <= max_sirina:
+            return podaci
+        visina = round(slika.height * max_sirina / slika.width)
+        izlaz = io.BytesIO()
+        slika.resize((max_sirina, visina)).save(izlaz, "JPEG", quality=80)
+        return izlaz.getvalue()
+    except Exception:
+        return podaci
+
+
+def vision_opis(putanja, model=None, timeout=300):
     """Vision opis dizajna; vraća (opis, model). Pričuva ako je prazan.
 
     qwen3-vl:8b i s think=false troši tokene na razmišljanje, pa mu treba
     velik num_predict; gemma4:31b daje potpun hrvatski opis i bez toga.
     """
     with open(putanja, "rb") as f:
-        slika = base64.b64encode(f.read()).decode()
+        slika = base64.b64encode(pripremi_sliku(f.read())).decode()
     for kandidat in [model or MODEL, MODEL_PRICUVA]:
         if not kandidat:
             continue
-        num_predict = 2500 if "qwen3-vl" in kandidat else 900
+        num_predict = 2500 if "qwen3-vl" in kandidat else 700
         tijelo = {"model": kandidat, "stream": False, "think": False,
                   "messages": [{"role": "user", "content": PROMPT,
                                 "images": [slika]}],

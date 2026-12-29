@@ -79,3 +79,7 @@ def test_snimka_mapiranje_i_putanja():
     assert app.putanja_snimke("") is None
     assert app.putanja_snimke("2026-12-29/a.hr.jpg").endswith(
         os.path.join("2026-12-29", "a.hr.jpg"))
+
+def test_pripremi_sliku_bez_pillowa_ili_mala():
+    # neispravni podaci / bez Pillowa: vraća original, ne puca
+    assert snimke.pripremi_sliku(b"nije slika") == b"nije slika"
