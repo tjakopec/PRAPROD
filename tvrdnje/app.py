@@ -5,6 +5,9 @@ trenutna tvrdnja s dokazom, prethodna/sljedeća, statistika, izvoz JSONL.
 Promjene: link rot i semantički drift iz dnevnih snapshotova pobiranja.
 Snimke: snimka naslovnice i vision opis dizajna uz snapshot (praprod_snimka,
 datoteke u SNIMKE_DIR, prikaz u detalju Pobiranja i Promjena).
+Lighthouse: ocjene, metrike i WCAG prekršaji uz snapshot
+(praprod_lighthouse, panel u detalju Pobiranja, prosjeci/najbolji/najgori
+u Statistici pobiranja, filtar najmanje ocjene u popisu Pobiranja).
 Tvrdnje po stručnjaku: svaki stručnjak ima svoj paket i svoj kod za
 prijavu (env TVRDNJE_KODOVI="slug:kod,slug:kod"; kodovi žive samo u
 /etc/praprod na poslužitelju, ne u repozitoriju). Kod određuje tko je
@@ -507,6 +510,166 @@ def prikaz_snimke(snimka, naslov="Snimka stranice i opis dizajna"):
 <p class="meta">{meta}</p>
 <h3>Opis dizajna (vision model)</h3>{opis_html}</div>"""
 
+# --- Lighthouse i WCAG audit (praprod_lighthouse) ---
+
+OCJENE_LH = [("performance", "Performance"),
+             ("accessibility", "Accessibility"),
+             ("best_practices", "Best practices"),
+             ("seo", "SEO")]
+METRIKE_LH = [("lcp_ms", "LCP — najveći sadržajni element"),
+              ("fcp_ms", "FCP — prvi sadržajni prikaz"),
+              ("si_ms", "Speed Index"),
+              ("tti_ms", "TTI — vrijeme do interaktivnosti"),
+              ("tbt_ms", "TBT — ukupno vrijeme blokiranja")]
+
+def lighthouse_sve():
+    """Svi Lighthouse auditi iz baze; prazno ako tablice još nema."""
+    if not DATABASE_URL:
+        return []
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            if not conn.execute(
+                    "SELECT to_regclass('praprod_lighthouse') AS t"
+                    ).fetchone()["t"]:
+                return []
+            return conn.execute(
+                "SELECT id,snapshot_id,ts,domena,url,status,final_url,"
+                "performance,accessibility,best_practices,seo,lcp_ms,cls,"
+                "tbt_ms,fcp_ms,si_ms,tti_ms,wcag,wcag_broj,"
+                "lighthouse_verzija,greska,trajanje_ms "
+                "FROM praprod_lighthouse ORDER BY ts DESC,id DESC").fetchall()
+    except Exception:
+        return []
+
+def lighthouse_za_snapshot(auditi, snapshot_id):
+    return next((x for x in auditi if x.get("snapshot_id") == snapshot_id),
+                None)
+
+def najnoviji_lighthouse(auditi, domena):
+    return next((x for x in auditi if x.get("domena") == domena), None)
+
+def _format_ms(vrijednost):
+    if vrijednost is None:
+        return "—"
+    if vrijednost >= 1000:
+        return f"{vrijednost / 1000:.1f} s".replace(".", ",")
+    return f"{round(vrijednost)} ms"
+
+def _ocjena_razred(ocjena):
+    if ocjena is None:
+        return "lh-bez"
+    return "lh-dobra" if ocjena >= 90 else \
+        "lh-srednja" if ocjena >= 50 else "lh-losa"
+
+def prikaz_lighthouse(audit, naslov="Lighthouse i WCAG"):
+    """HTML panel Lighthouse ocjena, metrika i WCAG prekršaja."""
+    if audit is None:
+        return (f'<div class="panel"><h2>{naslov}</h2>'
+                '<p>Još nema Lighthouse audita za ovaj snapshot. Audit se '
+                'radi dnevno nakon snimki (04:30).</p></div>')
+    if audit.get("status") == "robots-zabrana":
+        return (f'<div class="panel"><h2>{naslov}</h2>'
+                '<p><strong>Nije auditirano:</strong> robots.txt zabranjuje '
+                'pobiranje ove domene, pa se poštuje zabrana.</p></div>')
+    if audit.get("status") != "ok":
+        return (f'<div class="panel"><h2>{naslov}</h2>'
+                f'<p class="greska">Lighthouse audit nije uspio: '
+                f'{e(audit.get("greska"))}</p></div>')
+    ocjene = "".join(
+        f'<div class="lh-ocjena {_ocjena_razred(audit.get(polje))}">'
+        f'<div class="lh-broj">{audit.get(polje) if audit.get(polje) is not None else "—"}</div>'
+        f'<div>{naziv}</div></div>' for polje, naziv in OCJENE_LH)
+    metrike = "".join(
+        f"<tr><td>{naziv}</td><td><strong>"
+        f"{_format_ms(audit.get(polje))}</strong></td></tr>"
+        for polje, naziv in METRIKE_LH)
+    cls = audit.get("cls")
+    metrike += (f"<tr><td>CLS — pomak rasporeda</td><td><strong>"
+                f"{f'{cls:.3f}'.replace('.', ',') if cls is not None else '—'}"
+                f"</strong></td></tr>")
+    preksaji = audit.get("wcag") or []
+    wcag_redovi = "".join(
+        f'<tr><td>{e(p.get("naslov"))}'
+        f'{" <span class=meta>(axe best practice)</span>" if p.get("skupina") == "a11y-best-practices" else ""}'
+        f'</td><td class="mono">{e(p.get("id"))}</td>'
+        f'<td>{p.get("broj_elemenata") or 0}</td></tr>'
+        for p in preksaji)
+    wcag_html = (
+        f"<h3>Prekršaji pristupačnosti (axe/WCAG): "
+        f"{audit.get('wcag_broj') if audit.get('wcag_broj') is not None else 0}"
+        f" WCAG prekršaja</h3>"
+        + (f'<div class="tab-omot"><table><tr><th>Prekršaj</th>'
+           f'<th>Axe pravilo</th><th>Elemenata</th></tr>{wcag_redovi}'
+           f'</table></div>' if preksaji else
+           "<p>Nema prekršaja pristupačnosti.</p>"))
+    meta = " · ".join(x for x in [
+        f"Lighthouse {e(audit.get('lighthouse_verzija'))}"
+        if audit.get("lighthouse_verzija") else "",
+        "mobilna emulacija, simulirano usporavanje",
+        f"audit {e(oznaka_vremena(audit.get('ts')))}" if audit.get("ts") else "",
+        f"konačni URL {e(audit.get('final_url'))}"
+        if audit.get("final_url") and audit.get("final_url") != audit.get("url")
+        else ""] if x)
+    return f"""<div class="panel"><h2>{naslov}</h2>
+<div class="lh-ocjene">{ocjene}</div>
+<div class="detalji"><div><h3>Metrike</h3><table>{metrike}</table></div>
+<div>{wcag_html}</div></div>
+<p class="meta">{meta}</p></div>"""
+
+def statistika_lighthouse(svi):
+    """Prosjeci, najbolji/najgori i WCAG zbroj (najnoviji audit po domeni)."""
+    najnoviji, videno = [], set()
+    for x in svi:  # svi su najnoviji prvi
+        if x.get("domena") not in videno:
+            videno.add(x.get("domena")); najnoviji.append(x)
+    ok = [x for x in najnoviji if x.get("status") == "ok"]
+    prosjeci, najbolji, najgori = {}, {}, {}
+    for polje, _ in OCJENE_LH:
+        vrijednosti = [(x[polje], x["domena"]) for x in ok
+                       if x.get(polje) is not None]
+        prosjeci[polje] = (round(sum(v for v, _ in vrijednosti)
+                                 / len(vrijednosti), 1)
+                           if vrijednosti else None)
+        najbolji[polje] = max(vrijednosti) if vrijednosti else None
+        najgori[polje] = min(vrijednosti) if vrijednosti else None
+    wcag_brojevi = [x["wcag_broj"] for x in ok
+                    if x.get("wcag_broj") is not None]
+    najcesci = Counter()
+    for x in ok:
+        for p in x.get("wcag") or []:
+            if p.get("skupina") != "a11y-best-practices":
+                najcesci[p.get("naslov") or p.get("id")] += 1
+    return {
+        "auditirano": len(ok),
+        "robots_zabrana": sum(1 for x in najnoviji
+                              if x.get("status") == "robots-zabrana"),
+        "greska": sum(1 for x in najnoviji if x.get("status") == "greska"),
+        "prosjeci": prosjeci, "najbolji": najbolji, "najgori": najgori,
+        "wcag_prosjek": (round(sum(wcag_brojevi) / len(wcag_brojevi), 1)
+                         if wcag_brojevi else None),
+        "wcag_bez_preksaja": sum(1 for v in wcag_brojevi if v == 0),
+        "najcesci_wcag": najcesci,
+    }
+
+def filtriraj_min_ocjena(redovi, auditi, vrsta="performance",
+                         min_ocjena=None):
+    """Samo domene čiji najnoviji snapshot ima ocjenu vrste >= min_ocjena."""
+    if min_ocjena is None:
+        return redovi
+    if vrsta not in dict(OCJENE_LH):
+        vrsta = "performance"
+    po_snapshotu = {x.get("snapshot_id"): x for x in auditi}
+    rez = []
+    for r in redovi:
+        audit = po_snapshotu.get(r.get("id"))
+        if audit and audit.get("status") == "ok" \
+                and audit.get(vrsta) is not None \
+                and audit[vrsta] >= min_ocjena:
+            rez.append(r)
+    return rez
+
 STIL = """
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;
 background:#eef2f7;color:#14213d;font-size:18px;line-height:1.5}
@@ -588,6 +751,11 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f4f8fc;border-radius:
 .opis-dizajna{white-space:pre-wrap;background:#f4f8fc;border-left:6px solid #37c8a3;
 border-radius:10px;padding:1rem 1.2rem}
 .meta{color:#52657f;font-size:.95rem}
+.lh-ocjene{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1rem;margin-bottom:1.2rem}
+.lh-ocjena{border-radius:14px;padding:1rem;text-align:center;font-weight:700}
+.lh-broj{font-size:2.6rem;font-weight:800;line-height:1.1}
+.lh-dobra{background:#dcf2e3;color:#145c28}.lh-srednja{background:#fdeeda;color:#8a5205}
+.lh-losa{background:#fbe3e0;color:#8f1d12}.lh-bez{background:#e8edf4;color:#52657f}
 @media(max-width:1000px){.raspored{grid-template-columns:1fr}}
 @media(max-width:760px){.okvir{flex-direction:column}aside{width:auto;flex:none;height:auto;position:static}
 aside nav{flex-direction:row;flex-wrap:wrap}.gumbi{grid-template-columns:1fr}.sadrzaj{padding:1rem}}
@@ -927,6 +1095,9 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
 <select name="status" aria-label="HTTP status">{opcije([(s,'HTTP '+s) for s in statusi]+[('bez','Bez odgovora')], par.get('status',''), 'Svi statusi')}</select>
 <select name="robots" aria-label="Robots">{opcije([('da','Robots dopušta'),('ne','Robots zabranjuje')], par.get('robots',''), 'Robots: sve')}</select>
 <select name="tehnologija" aria-label="Tehnologija">{opcije([(t,t) for t in tehnologije], par.get('tehnologija',''), 'Sve tehnologije')}</select>
+<select name="vrsta_ocjene" aria-label="Vrsta Lighthouse ocjene">{''.join(f'<option value="{p}" {"selected" if p == par.get("vrsta_ocjene", "performance") else ""}>Lighthouse: {n}</option>' for p, n in OCJENE_LH)}</select>
+<label>Min. ocjena <input type="number" name="min_ocjena" min="0" max="100" step="1"
+ value="{e(par.get('min_ocjena',''))}" style="width:6rem" aria-label="Najmanja Lighthouse ocjena"></label>
 <button>Prikaži</button></form>"""
 
     def _pobiranje(self, slug, sve, odg, par):
@@ -935,8 +1106,30 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
         rez = filtriraj_pobiranje(najnoviji, par.get("q", ""), par.get("kategorija", ""),
                                   par.get("status", ""), par.get("robots", ""),
                                   par.get("tehnologija", ""))
+        auditi = lighthouse_sve()
+        try:
+            min_ocjena = int(par["min_ocjena"]) if par.get("min_ocjena") else None
+        except ValueError:
+            min_ocjena = None
+        rez = filtriraj_min_ocjena(rez, auditi,
+                                   par.get("vrsta_ocjene", "performance"),
+                                   min_ocjena)
+        po_snapshotu = {x.get("snapshot_id"): x for x in auditi}
+        def lh_celija(r):
+            audit = po_snapshotu.get(r.get("id"))
+            if not audit:
+                return "—"
+            if audit.get("status") == "robots-zabrana":
+                return "robots-zabrana"
+            if audit.get("status") != "ok":
+                return "greška"
+            return " · ".join(
+                f'<span class="status-oznaka {_ocjena_razred(audit.get(p))}" '
+                f'title="{n}">{audit.get(p) if audit.get(p) is not None else "—"}</span>'
+                for p, n in OCJENE_LH)
         kontekst = upit({k: par.get(k, "") for k in
-                         ("q", "kategorija", "status", "robots", "tehnologija")})
+                         ("q", "kategorija", "status", "robots", "tehnologija",
+                          "vrsta_ocjene", "min_ocjena")})
         st = statistika_pobiranja(svi, najnoviji)
         kartice = "".join(
             f'<div class="kartica-stat"><div class="naziv">{n}</div>'
@@ -953,6 +1146,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
             f'<td>{"da" if r["robots_dopusteno"] else "<strong>ne</strong>"}</td>'
             f'<td>{e(r["jezik"])}</td><td>{e(r["tls"])}</td>'
             f'<td>{e(", ".join(r["tehnologije"] or []))}</td>'
+            f'<td>{lh_celija(r)}</td>'
             f'<td>{e(str(r["ts"])[:16])}</td></tr>' for r in rez)
         sadrzaj = f"""<h1>Pobiranje .hr domena</h1>
 {f'<p class="greska">{e(greska)}</p>' if greska else ''}
@@ -963,7 +1157,8 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
 {self._pobiranje_filtri(najnoviji, par)}
 <p>Prikazano <strong>{len(rez)}</strong> od {len(najnoviji)} domena (najnoviji snapshot po domeni).</p>
 <div class="tab-omot"><table><tr><th>Domena</th><th>Kategorija</th><th>Status</th><th>Robots</th>
-<th>Jezik</th><th>TLS</th><th>Tehnologije</th><th>Snapshot</th></tr>{redovi}</table></div>"""
+<th>Jezik</th><th>TLS</th><th>Tehnologije</th>
+<th>Lighthouse (P · A · BP · SEO)</th><th>Snapshot</th></tr>{redovi}</table></div>"""
         self._posalji(self._okvir(slug, "Pobiranje", sadrzaj, "/pobiranje", sve, odg))
 
     def _pobiranje_detalj(self, slug, sve, odg, par, domena):
@@ -979,11 +1174,20 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
         rez = filtriraj_pobiranje(najnoviji, par.get("q", ""), par.get("kategorija", ""),
                                   par.get("status", ""), par.get("robots", ""),
                                   par.get("tehnologija", ""))
+        auditi = lighthouse_sve()
+        try:
+            min_ocjena = int(par["min_ocjena"]) if par.get("min_ocjena") else None
+        except ValueError:
+            min_ocjena = None
+        rez = filtriraj_min_ocjena(rez, auditi,
+                                   par.get("vrsta_ocjene", "performance"),
+                                   min_ocjena)
         if not any(x["domena"] == domena for x in rez):
             rez = najnoviji
         i = [x["domena"] for x in rez].index(domena)
         kontekst = upit({k: par.get(k, "") for k in
-                         ("q", "kategorija", "status", "robots", "tehnologija")})
+                         ("q", "kategorija", "status", "robots", "tehnologija",
+                          "vrsta_ocjene", "min_ocjena")})
         prethodna = rez[i - 1] if i > 0 else None
         sljedeca = rez[i + 1] if i + 1 < len(rez) else None
         nav = f"""<div class="navigacija">
@@ -1006,6 +1210,8 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
         snimke = snimke_sve()
         snimka = (snimka_za_snapshot(snimke, r.get("id"))
                   or najnovija_snimka(snimke, domena))
+        audit = (lighthouse_za_snapshot(auditi, r.get("id"))
+                 or najnoviji_lighthouse(auditi, domena))
         sadrzaj = f"""<h1>{e(domena)}</h1>
 <span class="oznaka">{e(r['kategorija'])}</span>
 <span class="status-oznaka s-{r['status'] or 'bez'}">HTTP {r['status'] or 'bez odgovora'}</span>
@@ -1014,6 +1220,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
 {f'<p class="greska">{e(r["greska"])}</p>' if r['greska'] else ''}
 {nav}
 <div style="margin-top:1.4rem">{prikaz_snimke(snimka)}</div>
+<div style="margin-top:1.4rem">{prikaz_lighthouse(audit)}</div>
 <div class="detalji" style="margin-top:1.4rem">
 <div class="panel"><h2>Stranica</h2><table>
 <tr><td><strong>URL</strong></td><td><a href="{e(r['url'])}" target="_blank" rel="noopener">{e(r['url'])}</a></td></tr>
@@ -1052,12 +1259,39 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
                 ("Domene", st["domena"]), ("Snapshotova", st["snapshotova"]),
                 ("Dana pobiranja", st["dana"]), ("HTTP 200", st["http200"]),
                 ("TLS 1.3", st["tls13"]), ("S embeddingom", st["embedding"])])
+        lh = statistika_lighthouse(lighthouse_sve())
+        def prosjek(polje):
+            v = lh["prosjeci"][polje]
+            return f"{v:.1f}".replace(".", ",") if v is not None else "—"
+        def krajnost(polje, najbolji=True):
+            x = lh["najbolji" if najbolji else "najgori"][polje]
+            if not x:
+                return "—"
+            return (f'<a href="/pobiranje/{urllib.parse.quote(x[1] or "")}">'
+                    f'{e(x[1])}</a> ({x[0]})')
+        lh_redovi = "".join(
+            f"<tr><td>{naziv}</td><td><strong>{prosjek(polje)}</strong></td>"
+            f"<td>{krajnost(polje)}</td><td>{krajnost(polje, False)}</td></tr>"
+            for polje, naziv in OCJENE_LH)
+        wcag_prosjek = (f"{lh['wcag_prosjek']:.1f}".replace(".", ",")
+                        if lh["wcag_prosjek"] is not None else "—")
+        lh_odjeljak = f"""<h1 style="margin-top:2rem">Lighthouse i WCAG</h1>
+<p>Najnoviji audit po domeni (mobilna emulacija): auditirano
+<strong>{lh['auditirano']}</strong>, robots-zabrana
+<strong>{lh['robots_zabrana']}</strong>, grešaka <strong>{lh['greska']}</strong>.
+Prosječno WCAG prekršaja po domeni: <strong>{wcag_prosjek}</strong>;
+bez WCAG prekršaja: <strong>{lh['wcag_bez_preksaja']}</strong> domena.</p>
+<div class="detalji"><div class="panel"><h2>Prosjeci, najbolji i najgori</h2>
+<div class="tab-omot"><table><tr><th>Kategorija</th><th>Prosjek</th>
+<th>Najbolji</th><th>Najgori</th></tr>{lh_redovi}</table></div></div>
+{tablica('Najčešći WCAG prekršaji (axe)', lh['najcesci_wcag'])}</div>"""
         sadrzaj = f"""<h1>Statistika pobiranja</h1>
 {f'<p class="greska">{e(greska)}</p>' if greska else ''}
 <div class="kartice">{kartice}</div>
 <div class="detalji">{tablica('Po kategoriji', st['kategorije'])}
 {tablica('Tehnologije', st['tehnologije'])}{tablica('HTTP statusi', st['statusi'])}
-{tablica('Jezici', st['jezici'])}{tablica('Snapshotovi po danu', st['po_danu'])}</div>"""
+{tablica('Jezici', st['jezici'])}{tablica('Snapshotovi po danu', st['po_danu'])}</div>
+{lh_odjeljak}"""
         self._posalji(self._okvir(slug, "Statistika pobiranja", sadrzaj,
                                   "/pobiranje", sve, odg))
 
