@@ -1,5 +1,5 @@
 import importlib.util, json, os, sys, tempfile
-os.environ["TVRDNJE_KOD"] = "test"
+os.environ.setdefault("TVRDNJE_KOD", "test")
 tmp = tempfile.mkdtemp()
 dat = os.path.join(tmp, "t.jsonl")
 with open(dat, "w", encoding="utf-8") as f:
