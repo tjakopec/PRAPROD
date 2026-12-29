@@ -5,17 +5,27 @@ trenutna tvrdnja s dokazom, prethodna/sljedeća, statistika, izvoz JSONL.
 Promjene: link rot i semantički drift iz dnevnih snapshotova pobiranja.
 Snimke: snimka naslovnice i vision opis dizajna uz snapshot (praprod_snimka,
 datoteke u SNIMKE_DIR, prikaz u detalju Pobiranja i Promjena).
-Samo standardna biblioteka. Prijava privremenim kodom (env TVRDNJE_KOD);
-za AAI@EduHr treba registrirati SP kod Srca (SAML/OIDC) pa zamijeniti
-provjeru koda federiranom prijavom. Odgovori: SQLite.
+Tvrdnje po stručnjaku: svaki stručnjak ima svoj paket i svoj kod za
+prijavu (env TVRDNJE_KODOVI="slug:kod,slug:kod"; kodovi žive samo u
+/etc/praprod na poslužitelju, ne u repozitoriju). Kod određuje tko je
+prijavljen — stručnjak vidi i ocjenjuje samo svoje tvrdnje, admin
+(vlasnik, Jakopec) vidi sve i statistiku po stručnjaku. Stari zajednički
+kod (env TVRDNJE_KOD) i dalje vrijedi kao admin kod. Kolačić prijave
+potpisan je HMAC-om izvedenim iz kodova, pa se identitet ne može
+krivotvoriti uređivanjem kolačića.
+Samo standardna biblioteka; za AAI@EduHr treba registrirati SP kod Srca
+(SAML/OIDC) pa provjeru koda zamijeniti federiranom prijavom.
+Odgovori: SQLite (strucnjak = slug).
 """
-import csv, html, io, json, math, os, re, sqlite3, urllib.parse
+import csv, hashlib, hmac, html, io, json, math, os, re, sqlite3, urllib.parse
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
 
 KOD = os.environ.get("TVRDNJE_KOD", "")
-DATOTEKA = os.environ.get("TVRDNJE_DATOTEKA", "tvrdnje/tvrdnje-pilot.jsonl")
+KODOVI_ENV = os.environ.get("TVRDNJE_KODOVI", "")
+DATOTEKA = os.environ.get("TVRDNJE_DATOTEKA", "tvrdnje/tvrdnje-sve.jsonl")
+PILOT_DATOTEKA = "tvrdnje/tvrdnje-pilot.jsonl"
 BAZA = os.environ.get("TVRDNJE_BAZA", "tvrdnje/odgovori.db")
 PORT = int(os.environ.get("TVRDNJE_PORT", "3100"))
 SNIMKE_DIR = os.environ.get("SNIMKE_DIR", "/opt/praprod/snimke")
@@ -23,31 +33,125 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 ODLUKE = {"tocno": "Točno", "netocno": "Netočno", "ispravak": "Ispravak"}
 
+# slug: (ime za prikaz, područje, admin?)
+STRUCNJACI = {
+    "hasenay": ("Hasenay", "Kontinuitet i baština", False),
+    "horvat": ("Horvat", "Kontinuitet i baština", False),
+    "velagic": ("Velagić", "Sadržaj i nakladništvo", False),
+    "selthofer": ("Selthofer", "Vizualno", False),
+    "hocenski": ("Hocenski", "Tehničko i autorska prava", False),
+    "volner": ("Volner", "Povijest", False),
+    "dukic": ("Dukić", "Statistika", False),
+    "jakopec": ("Tomislav Jakopec", "Pilot", True),
+}
+
+def ime_strucnjaka(slug):
+    return STRUCNJACI.get(slug, (slug, "", False))[0]
+
+def je_admin(slug):
+    return STRUCNJACI.get(slug, ("", "", False))[2]
+
+def kodovi():
+    """{slug: kod} iz okruženja; TVRDNJE_KOD je admin (jakopec) kod."""
+    rez = {}
+    for dio in KODOVI_ENV.split(","):
+        if ":" in dio:
+            slug, kod = dio.split(":", 1)
+            slug, kod = slug.strip(), kod.strip()
+            if slug in STRUCNJACI and kod:
+                rez[slug] = kod
+    if KOD:
+        rez.setdefault("jakopec", KOD)
+    return rez
+
+def korisnik_iz_koda(kod):
+    """Slug stručnjaka za upisani kod ili '' (usporedba u stalnom vremenu)."""
+    if not kod:
+        return ""
+    for slug, pravi in kodovi().items():
+        if hmac.compare_digest(kod, pravi):
+            return slug
+    return ""
+
+def _tajna():
+    return hashlib.sha256(
+        ("praprod-tvrdnje|" + "|".join(
+            f"{s}:{k}" for s, k in sorted(kodovi().items()))).encode()).digest()
+
+def potpisani_kolacic(slug):
+    potpis = hmac.new(_tajna(), slug.encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{slug}.{potpis}"
+
+def slug_iz_kolacica(vrijednost):
+    if not vrijednost or "." not in vrijednost:
+        return ""
+    slug, potpis = vrijednost.rsplit(".", 1)
+    if slug not in STRUCNJACI:
+        return ""
+    ocekivani = hmac.new(_tajna(), slug.encode(),
+                         hashlib.sha256).hexdigest()[:32]
+    return slug if hmac.compare_digest(potpis, ocekivani) else ""
+
 def tvrdnje():
-    try:
-        with open(DATOTEKA, encoding="utf-8") as f:
-            return [json.loads(r) for r in f if r.strip()]
-    except FileNotFoundError:
-        return []
+    for datoteka in (DATOTEKA, PILOT_DATOTEKA):
+        try:
+            with open(datoteka, encoding="utf-8") as f:
+                rez = [json.loads(r) for r in f if r.strip()]
+        except FileNotFoundError:
+            continue
+        for t in rez:  # stare pilot tvrdnje nemaju stručnjaka -> Jakopec
+            t.setdefault("strucnjak", "jakopec")
+            t.setdefault("strucnjak_ime", ime_strucnjaka(t["strucnjak"]))
+        return rez
+    return []
+
+def moje_tvrdnje(sve, slug):
+    """Admin vidi sve; stručnjak samo svoj paket."""
+    if je_admin(slug):
+        return list(sve)
+    return [t for t in sve if t.get("strucnjak") == slug]
 
 def baza():
     c = sqlite3.connect(BAZA)
     c.execute("""CREATE TABLE IF NOT EXISTS odgovori(
         tvrdnja_id int, strucnjak text, odluka text, ispravak text,
         ts datetime DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(tvrdnja_id, strucnjak))""")
+    # migracija: odgovori prije paketa po stručnjaku bili su pod punim imenom
+    c.execute("UPDATE odgovori SET strucnjak='jakopec' "
+              "WHERE strucnjak='Tomislav Jakopec'")
+    c.commit()
     return c
 
-def odgovori(ime):
+def odgovori(slug):
     c = baza()
     return {r[0]: {"odluka": r[1], "ispravak": r[2] or "", "ts": r[3]}
             for r in c.execute(
-                "SELECT tvrdnja_id,odluka,ispravak,ts FROM odgovori WHERE strucnjak=?", (ime,))}
+                "SELECT tvrdnja_id,odluka,ispravak,ts FROM odgovori WHERE strucnjak=?", (slug,))}
+
+def odgovori_svi():
+    """{slug: {tvrdnja_id: odgovor}} za sve stručnjake (admin statistika)."""
+    c = baza()
+    rez = {}
+    for tid, slug, odluka, ispravak, ts in c.execute(
+            "SELECT tvrdnja_id,strucnjak,odluka,ispravak,ts FROM odgovori"):
+        rez.setdefault(slug, {})[tid] = {"odluka": odluka,
+                                         "ispravak": ispravak or "", "ts": ts}
+    return rez
+
+def odgovori_za_prikaz(slug, sve):
+    """Odgovori za prikaz statusa: stručnjak svoji; admin odgovor vlasnika
+    svake tvrdnje (svaka tvrdnja ima jednog dodijeljenog stručnjaka)."""
+    if not je_admin(slug):
+        return odgovori(slug)
+    svi = odgovori_svi()
+    return {t["id"]: svi[t["strucnjak"]][t["id"]] for t in sve
+            if t["id"] in svi.get(t.get("strucnjak"), {})}
 
 def status(t, odg):
     o = odg.get(t["id"])
     return o["odluka"] if o else "neobradeno"
 
-def filtriraj(sve, odg, q="", st="", podrucje="", kategorija=""):
+def filtriraj(sve, odg, q="", st="", podrucje="", kategorija="", strucnjak=""):
     q = q.strip().lower()
     rez = []
     for t in sve:
@@ -56,6 +160,8 @@ def filtriraj(sve, odg, q="", st="", podrucje="", kategorija=""):
         if podrucje and t.get("podrucje", "") != podrucje:
             continue
         if kategorija and t.get("kategorija", "") != kategorija:
+            continue
+        if strucnjak and t.get("strucnjak", "") != strucnjak:
             continue
         if q and q not in (t.get("tvrdnja", "") + " " + t.get("domena", "") + " " +
                            t.get("dokaz", "")).lower():
@@ -68,6 +174,19 @@ def statistika(sve, odg):
     return {"ukupno": len(sve), "obradeno": len(sve) - broj["neobradeno"],
             "tocno": broj["tocno"], "netocno": broj["netocno"],
             "ispravak": broj["ispravak"], "neobradeno": broj["neobradeno"]}
+
+def statistika_po_strucnjaku(sve, odg_svi):
+    """Red po stručnjaku: paket, obrađeno, odluke, preostalo, postotak,
+    broj namjerno upitnih tvrdnji u paketu (samo za admin prikaz)."""
+    rez = []
+    for slug, (ime, podrucje, _admin) in STRUCNJACI.items():
+        paket = [t for t in sve if t.get("strucnjak") == slug]
+        st = statistika(paket, odg_svi.get(slug, {}))
+        st.update({"slug": slug, "ime": ime, "podrucje": podrucje,
+                   "upitne": sum(1 for t in paket if t.get("upitna")),
+                   "postotak": int(100 * st["obradeno"] / max(st["ukupno"], 1))})
+        rez.append(st)
+    return rez
 
 
 # --- Pregled pobiranja (PostgreSQL praprod_snapshot) ---
@@ -489,11 +608,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
-    def _ime(self):
+    def _slug(self):
         c = SimpleCookie(self.headers.get("Cookie", ""))
-        return urllib.parse.unquote(c["strucnjak"].value) if "strucnjak" in c else ""
+        if "strucnjak" not in c:
+            return ""
+        return slug_iz_kolacica(urllib.parse.unquote(c["strucnjak"].value))
 
-    def _okvir(self, ime, naslov, sadrzaj, aktivno, sve, odg, q=""):
+    def _okvir(self, slug, naslov, sadrzaj, aktivno, sve, odg, q=""):
         st = statistika(sve, odg)
         postotak = int(100 * st["obradeno"] / max(st["ukupno"], 1))
         stavke = [("/", "Nadzorna ploča", ""), ("/tvrdnje", "Popis tvrdnji", st["neobradeno"]),
@@ -515,7 +636,7 @@ aria-label="Pretraga tvrdnji"></form>
 <div class="napredak-omot"><strong>{st['obradeno']}/{st['ukupno']} obrađeno ({postotak} %)</strong>
 <div class="napredak" role="progressbar" aria-valuenow="{postotak}" aria-valuemin="0" aria-valuemax="100">
 <div style="width:{postotak}%"></div></div></div>
-<span class="korisnik">{e(ime)}</span><a class="odjava" href="/odjava">Odjava</a></header>
+<span class="korisnik">{e(ime_strucnjaka(slug))} · {e(STRUCNJACI.get(slug, ("", "", False))[1])}{" · admin" if je_admin(slug) else ""}</span><a class="odjava" href="/odjava">Odjava</a></header>
 <div class="sadrzaj">{sadrzaj}</div></main></div></body></html>"""
 
     def _prijava_stranica(self, greska=""):
@@ -523,55 +644,67 @@ aria-label="Pretraga tvrdnji"></form>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Prijava — PRAPROD</title><style>{STIL}</style></head><body>
 <div class="prijava"><div class="logo" style="color:#0a1f44">PRA<span>PROD</span></div>
-<p>Potvrda tvrdnji o .hr domeni za stručnjake projekta.</p>
+<p>Potvrda tvrdnji o .hr domeni za stručnjake projekta. Svaki stručnjak
+ima svoj kod i svoj paket tvrdnji po području; sustav vas po kodu prepoznaje.</p>
 {f'<p class="greska">{e(greska)}</p>' if greska else ''}
 <form method="post" action="/prijava">
-<label>Ime i prezime<input name="ime" required autocomplete="name"></label>
-<label>Kod za pristup<input name="kod" type="password" required></label>
-<button>Prijava</button></form></div></body></html>"""
+<label>Vaš kod za pristup<input name="kod" type="password" required
+ autocomplete="current-password" autofocus></label>
+<button>Prijava</button></form>
+<p class="meta">Kod ste dobili od voditelja projekta. Ako ga nemate ili
+ne radi, javite se voditelju.</p></div></body></html>"""
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         par = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
-        ime = self._ime()
+        slug = self._slug()
         if url.path == "/odjava":
             self._posalji("", 303, {"Location": "/",
                                     "Set-Cookie": "strucnjak=; Path=/; Max-Age=0; HttpOnly"})
             return
-        if not ime:
+        if not slug:
             self._posalji(self._prijava_stranica())
             return
-        sve, odg = tvrdnje(), odgovori(ime)
+        sve = moje_tvrdnje(tvrdnje(), slug)
+        odg = odgovori_za_prikaz(slug, sve)
         if url.path == "/":
-            self._nadzorna(ime, sve, odg)
+            self._nadzorna(slug, sve, odg)
         elif url.path == "/tvrdnje":
-            self._popis(ime, sve, odg, par)
+            self._popis(slug, sve, odg, par)
         elif url.path.startswith("/tvrdnja/"):
-            self._tvrdnja(ime, sve, odg, par, url.path.rsplit("/", 1)[1])
+            self._tvrdnja(slug, sve, odg, par, url.path.rsplit("/", 1)[1])
         elif url.path == "/pobiranje":
-            self._pobiranje(ime, sve, odg, par)
+            self._pobiranje(slug, sve, odg, par)
         elif url.path == "/pobiranje/statistika":
-            self._pobiranje_statistika(ime, sve, odg)
+            self._pobiranje_statistika(slug, sve, odg)
         elif url.path in ("/pobiranje/izvoz.csv", "/pobiranje/izvoz.json"):
             self._pobiranje_izvoz(par, url.path.endswith(".csv"))
         elif url.path.startswith("/pobiranje/"):
-            self._pobiranje_detalj(ime, sve, odg, par,
+            self._pobiranje_detalj(slug, sve, odg, par,
                                   urllib.parse.unquote(url.path[len("/pobiranje/"):]))
         elif url.path == "/promjene":
-            self._promjene(ime, sve, odg, par)
+            self._promjene(slug, sve, odg, par)
         elif url.path.startswith("/promjene/"):
-            self._promjena_detalj(ime, sve, odg, par,
+            self._promjena_detalj(slug, sve, odg, par,
                                   urllib.parse.unquote(url.path[len("/promjene/"):]))
         elif url.path.startswith("/snimka/"):
             self._snimka_datoteka(url.path.rsplit("/", 1)[1])
         elif url.path == "/statistika":
-            self._statistika(ime, sve, odg)
+            self._statistika(slug, sve, odg)
         elif url.path == "/izvoz":
+            # stručnjak izvozi samo svoje odgovore, admin sve
             c = baza()
-            redovi = c.execute("SELECT tvrdnja_id,strucnjak,odluka,ispravak,ts FROM odgovori "
-                               "ORDER BY ts").fetchall()
+            if je_admin(slug):
+                redovi = c.execute(
+                    "SELECT tvrdnja_id,strucnjak,odluka,ispravak,ts FROM odgovori "
+                    "ORDER BY ts").fetchall()
+            else:
+                redovi = c.execute(
+                    "SELECT tvrdnja_id,strucnjak,odluka,ispravak,ts FROM odgovori "
+                    "WHERE strucnjak=? ORDER BY ts", (slug,)).fetchall()
             tijelo = "\n".join(json.dumps(
-                {"tvrdnja_id": r[0], "strucnjak": r[1], "odluka": r[2],
+                {"tvrdnja_id": r[0], "strucnjak": r[1],
+                 "strucnjak_ime": ime_strucnjaka(r[1]), "odluka": r[2],
                  "ispravak": r[3], "ts": r[4]}, ensure_ascii=False) for r in redovi)
             self._posalji(tijelo, tip="application/x-ndjson; charset=utf-8",
                           zaglavlja={"Content-Disposition":
@@ -592,7 +725,7 @@ aria-label="Pretraga tvrdnji"></form>
         self._posalji(podaci, tip=tip,
                       zaglavlja={"Cache-Control": "private, max-age=86400"})
 
-    def _nadzorna(self, ime, sve, odg):
+    def _nadzorna(self, slug, sve, odg):
         st = statistika(sve, odg)
         kartice = "".join(
             f'<div class="kartica-stat"><div class="naziv">{n}</div>'
@@ -611,60 +744,89 @@ aria-label="Pretraga tvrdnji"></form>
             f'<div class="panel"><h2>{naslov}</h2><table>'
             + "".join(f"<tr><td>{e(k)}</td><td><strong>{v}</strong></td></tr>"
                       for k, v in brojac.most_common()) + "</table></div>")
-        sadrzaj = (f"<h1>Nadzorna ploča</h1><div class='kartice'>{kartice}</div>{nastavi}"
+        admin_panel = ""
+        if je_admin(slug):
+            redovi_s = "".join(
+                f"<tr><td><strong>{e(x['ime'])}</strong><br><span class='meta'>"
+                f"{e(x['podrucje'])}</span></td><td>{x['ukupno']}</td>"
+                f"<td>{x['obradeno']} ({x['postotak']} %)</td><td>{x['tocno']}</td>"
+                f"<td>{x['netocno']}</td><td>{x['ispravak']}</td>"
+                f"<td>{x['neobradeno']}</td></tr>"
+                for x in statistika_po_strucnjaku(tvrdnje(), odgovori_svi()))
+            admin_panel = (
+                "<div class='panel' style='margin-top:1.4rem'>"
+                "<h2>Paketi po stručnjaku (admin)</h2><div class='tab-omot'><table>"
+                "<tr><th>Stručnjak</th><th>Paket</th><th>Obrađeno</th><th>Točno</th>"
+                "<th>Netočno</th><th>Ispravci</th><th>Preostalo</th></tr>"
+                f"{redovi_s}</table></div>"
+                "<p class='meta'>Kao admin vidite sve pakete; u popisu tvrdnji "
+                "možete filtrirati po stručnjaku.</p></div>")
+        naslov_paketa = ("Svi paketi tvrdnji" if je_admin(slug) else
+                         f"Vaš paket: {STRUCNJACI[slug][1]}")
+        sadrzaj = (f"<h1>Nadzorna ploča</h1><p>{e(naslov_paketa)} — "
+                   f"{e(ime_strucnjaka(slug))}.</p>"
+                   f"<div class='kartice'>{kartice}</div>{nastavi}"
                    f"<div class='raspored'>{tablica('Tvrdnje po području', podrucja)}"
-                   f"{tablica('Tvrdnje po kategoriji', kat)}</div>")
-        self._posalji(self._okvir(ime, "Nadzorna ploča", sadrzaj, "/", sve, odg))
+                   f"{tablica('Tvrdnje po kategoriji', kat)}</div>{admin_panel}")
+        self._posalji(self._okvir(slug, "Nadzorna ploča", sadrzaj, "/", sve, odg))
 
-    def _filtri_obrazac(self, sve, par):
+    def _filtri_obrazac(self, sve, par, slug=""):
         podrucja = sorted({t.get("podrucje", "") for t in sve if t.get("podrucje")})
         kategorije = sorted({t.get("kategorija", "") for t in sve if t.get("kategorija")})
         def opcije(vrijednosti, odabrano, sve_naziv):
+            parovi = [(v, v) if isinstance(v, str) else v for v in vrijednosti]
             return (f'<option value="">{sve_naziv}</option>' + "".join(
-                f'<option value="{e(v)}" {"selected" if v == odabrano else ""}>{e(v)}</option>'
-                for v in vrijednosti))
+                f'<option value="{e(v)}" {"selected" if v == odabrano else ""}>{e(n)}</option>'
+                for v, n in parovi))
         statusi = [("neobradeno", "Neobrađene"), ("tocno", "Točne"),
                    ("netocno", "Netočne"), ("ispravak", "Ispravci")]
         return f"""<form class="filtri" method="get" action="/tvrdnje">
 <input type="search" name="q" value="{e(par.get('q',''))}" placeholder="Pretraga…" aria-label="Pretraga">
-<select name="status" aria-label="Status">{opcije([s for s,_ in statusi], par.get('status',''), 'Svi statusi')}</select>
+<select name="status" aria-label="Status">{opcije(statusi, par.get('status',''), 'Svi statusi')}</select>
 <select name="podrucje" aria-label="Područje">{opcije(podrucja, par.get('podrucje',''), 'Sva područja')}</select>
 <select name="kategorija" aria-label="Kategorija">{opcije(kategorije, par.get('kategorija',''), 'Sve kategorije')}</select>
+{('<select name="strucnjak" aria-label="Stručnjak">' + opcije([(s, STRUCNJACI[s][0]) for s in STRUCNJACI], par.get('strucnjak',''), 'Svi stručnjaci') + '</select>') if je_admin(slug) else ''}
 <button>Prikaži</button></form>"""
 
-    def _popis(self, ime, sve, odg, par):
+    def _popis(self, slug, sve, odg, par):
         rez = filtriraj(sve, odg, par.get("q", ""), par.get("status", ""),
-                        par.get("podrucje", ""), par.get("kategorija", ""))
-        kontekst = upit({k: par.get(k, "") for k in ("q", "status", "podrucje", "kategorija")})
+                        par.get("podrucje", ""), par.get("kategorija", ""),
+                        par.get("strucnjak", "") if je_admin(slug) else "")
+        kontekst = upit({k: par.get(k, "") for k in
+                         ("q", "status", "podrucje", "kategorija", "strucnjak")})
         redovi = "".join(
             f'<tr><td><strong>{t["id"]}</strong></td>'
             f'<td><a href="/tvrdnja/{t["id"]}{kontekst}">{e(t.get("tvrdnja",""))}</a><br>'
             f'<span class="meta">{e(t.get("domena",""))} · {e(t.get("podrucje",""))}'
-            f'{" · " + e(t["kategorija"]) if t.get("kategorija") else ""}</span></td>'
+            f'{" · " + e(t["kategorija"]) if t.get("kategorija") else ""}'
+            f'{" · " + e(ime_strucnjaka(t.get("strucnjak",""))) if je_admin(slug) else ""}</span></td>'
             f'<td><span class="status-oznaka s-{status(t, odg)}">'
             f'{ODLUKE.get(status(t, odg), "Neobrađeno")}</span></td></tr>' for t in rez)
-        sadrzaj = (f"<h1>Popis tvrdnji</h1>{self._filtri_obrazac(sve, par)}"
+        sadrzaj = (f"<h1>Popis tvrdnji</h1>{self._filtri_obrazac(sve, par, slug)}"
                    f"<p>Prikazano <strong>{len(rez)}</strong> od {len(sve)} tvrdnji.</p>"
                    f"<table><tr><th>#</th><th>Tvrdnja</th><th>Status</th></tr>{redovi}</table>")
-        self._posalji(self._okvir(ime, "Popis tvrdnji", sadrzaj, "/tvrdnje", sve, odg,
+        self._posalji(self._okvir(slug, "Popis tvrdnji", sadrzaj, "/tvrdnje", sve, odg,
                                   par.get("q", "")))
 
-    def _tvrdnja(self, ime, sve, odg, par, id_tekst):
+    def _tvrdnja(self, slug, sve, odg, par, id_tekst):
         try:
             tid = int(id_tekst)
         except ValueError:
             self._posalji("Nema", 404)
             return
         rez = filtriraj(sve, odg, par.get("q", ""), par.get("status", ""),
-                        par.get("podrucje", ""), par.get("kategorija", ""))
+                        par.get("podrucje", ""), par.get("kategorija", ""),
+                        par.get("strucnjak", "") if je_admin(slug) else "")
         if not any(t["id"] == tid for t in rez):
             rez = sve
+        # sve je već suženo na paket prijavljenog (admin: sve) -> tuđa tvrdnja 404
         t = next((x for x in sve if x["id"] == tid), None)
         if t is None:
             self._posalji("Nema", 404)
             return
         i = [x["id"] for x in rez].index(tid)
-        kontekst = upit({k: par.get(k, "") for k in ("q", "status", "podrucje", "kategorija")})
+        kontekst = upit({k: par.get(k, "") for k in
+                         ("q", "status", "podrucje", "kategorija", "strucnjak")})
         prethodna = rez[i - 1] if i > 0 else None
         sljedeca = rez[i + 1] if i + 1 < len(rez) else None
         moj = odg.get(tid, {})
@@ -680,16 +842,8 @@ aria-label="Pretraga tvrdnji"></form>
 <span>Tvrdnja {i + 1} od {len(rez)}</span>
 <a class="{'' if sljedeca else 'onemoguceno'}"
  href="{f'/tvrdnja/{sljedeca["id"]}{kontekst}' if sljedeca else '#'}">Sljedeća →</a></div>"""
-        sadrzaj = f"""<h1>Tvrdnja {tid}</h1><div class="raspored">
-<div class="panel">
-<span class="oznaka">{e(t.get('podrucje',''))}</span>
-{f'<span class="oznaka">{e(t["kategorija"])}</span>' if t.get('kategorija') else ''}
-<span class="oznaka">{e(t.get('domena',''))}</span>
-{f'<span class="status-oznaka s-{moj["odluka"]}">Vaša ocjena: {ODLUKE[moj["odluka"]]}</span>' if moj else ''}
-<p class="tvrdnja-tekst">{e(t.get('tvrdnja',''))}</p>
-<div class="dokaz"><strong>Dokaz:</strong> {e(t.get('dokaz',''))}<br>
-<a href="{e(t.get('url',''))}" target="_blank" rel="noopener">{e(t.get('url',''))}</a></div>
-<form method="post" action="/odgovor">
+        if t.get("strucnjak") == slug:
+            obrazac = f"""<form method="post" action="/odgovor">
 <input type="hidden" name="id" value="{tid}">
 <input type="hidden" name="kontekst" value="{e(kontekst)}">
 <label for="ispravak"><strong>Ispravak</strong> (ako tvrdnja nije točna, napišite kako glasi točno)</label>
@@ -698,7 +852,29 @@ aria-label="Pretraga tvrdnji"></form>
 <button class="tocno" name="odluka" value="tocno" accesskey="1">✓ Točno<small>tipka 1</small></button>
 <button class="netocno" name="odluka" value="netocno" accesskey="2">✗ Netočno<small>tipka 2</small></button>
 <button class="ispravi" name="odluka" value="ispravak" accesskey="3">✎ Ispravi<small>tipka 3</small></button>
-</div></form>{nav}
+</div></form>"""
+        else:
+            obrazac = (f'<div class="dokaz"><strong>Admin pregled:</strong> ovu '
+                       f'tvrdnju ocjenjuje {e(ime_strucnjaka(t.get("strucnjak","")))}; '
+                       f'kao admin je vidite, ali je ne ocjenjujete umjesto '
+                       f'stručnjaka.</div>')
+        snimka_tvrdnje = (next((x for x in snimke_sve()
+                                if x.get("id") == t.get("snimka_id")), None)
+                          if t.get("snimka_id") else None)
+        sadrzaj = f"""<h1>Tvrdnja {tid}</h1><div class="raspored">
+<div class="panel">
+<span class="oznaka">{e(t.get('podrucje',''))}</span>
+{f'<span class="oznaka">{e(t["kategorija"])}</span>' if t.get('kategorija') else ''}
+<span class="oznaka">{e(t.get('domena',''))}</span>
+{f'<span class="oznaka">Stručnjak: {e(ime_strucnjaka(t.get("strucnjak","")))}</span>' if je_admin(slug) else ''}
+{f'<span class="status-oznaka s-{moj["odluka"]}">{"Ocjena" if je_admin(slug) and t.get("strucnjak") != slug else "Vaša ocjena"}: {ODLUKE[moj["odluka"]]}</span>' if moj else ''}
+<p class="tvrdnja-tekst">{e(t.get('tvrdnja',''))}</p>
+<div class="dokaz"><strong>Dokaz</strong> (izvor: {e(t.get('domena',''))}
+{f" · {e(t['izvor_podatak'])}" if t.get('izvor_podatak') else ''}): {e(t.get('dokaz',''))}<br>
+{f'<a href="{e(t["url"])}" target="_blank" rel="noopener">{e(t["url"])}</a>' if t.get('url') else ''}
+{f' · <a href="/pobiranje/{urllib.parse.quote(t["domena"])}">Detalj domene u Pobiranju</a>' if (t.get('domena') or '').endswith('.hr') else ''}</div>
+{prikaz_snimke(snimka_tvrdnje, 'Snimka naslovnice i vision opis') if snimka_tvrdnje else ''}
+{obrazac}{nav}
 <p class="prečaci">Tipkovnica: 1 Točno · 2 Netočno · 3 Ispravi · ← → prethodna/sljedeća</p>
 </div>
 <div class="panel"><h2>Popis tvrdnji</h2><ul class="popis">{popis}</ul></div></div>
@@ -712,7 +888,7 @@ document.addEventListener('keydown',function(ev){{
 }});
 var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{block:'center'}});
 </script>"""
-        self._posalji(self._okvir(ime, f"Tvrdnja {tid}", sadrzaj, "/tvrdnje", sve, odg))
+        self._posalji(self._okvir(slug, f"Tvrdnja {tid}", sadrzaj, "/tvrdnje", sve, odg))
 
     def _pobiranje_filtri(self, najnoviji, par):
         kategorije = sorted({r["kategorija"] for r in najnoviji if r["kategorija"]})
@@ -730,7 +906,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
 <select name="tehnologija" aria-label="Tehnologija">{opcije([(t,t) for t in tehnologije], par.get('tehnologija',''), 'Sve tehnologije')}</select>
 <button>Prikaži</button></form>"""
 
-    def _pobiranje(self, ime, sve, odg, par):
+    def _pobiranje(self, slug, sve, odg, par):
         svi, greska = snapshot_svi()
         najnoviji = najnoviji_po_domeni(svi)
         rez = filtriraj_pobiranje(najnoviji, par.get("q", ""), par.get("kategorija", ""),
@@ -765,13 +941,13 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
 <p>Prikazano <strong>{len(rez)}</strong> od {len(najnoviji)} domena (najnoviji snapshot po domeni).</p>
 <div class="tab-omot"><table><tr><th>Domena</th><th>Kategorija</th><th>Status</th><th>Robots</th>
 <th>Jezik</th><th>TLS</th><th>Tehnologije</th><th>Snapshot</th></tr>{redovi}</table></div>"""
-        self._posalji(self._okvir(ime, "Pobiranje", sadrzaj, "/pobiranje", sve, odg))
+        self._posalji(self._okvir(slug, "Pobiranje", sadrzaj, "/pobiranje", sve, odg))
 
-    def _pobiranje_detalj(self, ime, sve, odg, par, domena):
+    def _pobiranje_detalj(self, slug, sve, odg, par, domena):
         svi, greska = snapshot_svi()
         povijest = [r for r in svi if r["domena"] == domena]
         if not povijest:
-            self._posalji(self._okvir(ime, "Pobiranje",
+            self._posalji(self._okvir(slug, "Pobiranje",
                           f'<h1>Pobiranje</h1><p class="greska">{e(greska or "Domena nije pronađena.")}</p>',
                           "/pobiranje", sve, odg), 404)
             return
@@ -837,9 +1013,9 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
 <div class="tab-omot"><table><tr><th>Vrijeme</th><th>Status</th><th>Robots</th><th>TLS</th>
 <th>Tehnologije</th><th>Hash</th><th>Embedding dim.</th><th>Greška</th></tr>{pov_redovi}</table></div></div>
 {nav}"""
-        self._posalji(self._okvir(ime, domena, sadrzaj, "/pobiranje", sve, odg))
+        self._posalji(self._okvir(slug, domena, sadrzaj, "/pobiranje", sve, odg))
 
-    def _pobiranje_statistika(self, ime, sve, odg):
+    def _pobiranje_statistika(self, slug, sve, odg):
         svi, greska = snapshot_svi()
         najnoviji = najnoviji_po_domeni(svi)
         st = statistika_pobiranja(svi, najnoviji)
@@ -859,7 +1035,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
 <div class="detalji">{tablica('Po kategoriji', st['kategorije'])}
 {tablica('Tehnologije', st['tehnologije'])}{tablica('HTTP statusi', st['statusi'])}
 {tablica('Jezici', st['jezici'])}{tablica('Snapshotovi po danu', st['po_danu'])}</div>"""
-        self._posalji(self._okvir(ime, "Statistika pobiranja", sadrzaj,
+        self._posalji(self._okvir(slug, "Statistika pobiranja", sadrzaj,
                                   "/pobiranje", sve, odg))
 
     def _pobiranje_izvoz(self, par, csv_format):
@@ -921,7 +1097,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
  value="{e(par.get('min_drift',''))}" style="width:7rem" aria-label="Najmanji semantički drift"></label>
 <button>Prikaži</button><a class="odjava" href="/promjene">Poništi filtre</a></form>"""
 
-    def _promjene(self, ime, sve, odg, par):
+    def _promjene(self, slug, sve, odg, par):
         svi, greska, promjene, parovi, dani, par_odabran = self._promjene_podaci(par)
         uvod = (f"<h1>Promjene — link rot i semantički drift</h1>"
                 f"<p>Usporedba zadnjeg snapshota dana po domeni, uzastopni dani pobiranja. "
@@ -930,7 +1106,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
                 f"<strong>Semantički drift</strong>: kosinusna udaljenost embeddinga (bge-m3), "
                 f"prag {str(DRIFT_PRAG).replace('.', ',')}.</p>")
         if greska:
-            self._posalji(self._okvir(ime, "Promjene",
+            self._posalji(self._okvir(slug, "Promjene",
                           uvod + f'<p class="greska">{e(greska)}</p>', "/promjene", sve, odg))
             return
         if not parovi:
@@ -942,7 +1118,7 @@ istog dana), a zasad postoji samo jedan dan: <strong>{e(dani_tekst)}</strong>
 pobiranja ovdje će se prikazati nestale i vraćene domene, promjene sadržaja i
 semantički drift po domeni.</p>
 <p><a class="odjava" href="/pobiranje">Pregled pobiranja</a></p></div>"""
-            self._posalji(self._okvir(ime, "Promjene", sadrzaj, "/promjene", sve, odg))
+            self._posalji(self._okvir(slug, "Promjene", sadrzaj, "/promjene", sve, odg))
             return
         dan_odabran = par_odabran["kljuc_poslije"]
         promjene_para = [p for p in promjene if p["kljuc_poslije"] == dan_odabran]
@@ -993,9 +1169,9 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
 <div class="tab-omot"><table><tr><th>Domena</th><th>Kategorija</th><th>Vrsta</th>
 <th>HTTP prije → poslije</th><th>Drift</th><th>Promijenjena polja</th></tr>{redovi}</table></div>
 {f'<p>Nema promjena za odabrane filtre.</p>' if not rez else ''}"""
-        self._posalji(self._okvir(ime, "Promjene", sadrzaj, "/promjene", sve, odg))
+        self._posalji(self._okvir(slug, "Promjene", sadrzaj, "/promjene", sve, odg))
 
-    def _promjena_detalj(self, ime, sve, odg, par, domena):
+    def _promjena_detalj(self, slug, sve, odg, par, domena):
         self._snimke_cache = snimke_sve()
         svi, greska, promjene, parovi, dani, par_odabran = self._promjene_podaci(par)
         kandidati = [p for p in promjene if p["domena"] == domena]
@@ -1003,7 +1179,7 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
                   if par_odabran and x["kljuc_poslije"] == par_odabran["kljuc_poslije"]),
                  kandidati[0] if kandidati else None)
         if p is None:
-            self._posalji(self._okvir(ime, "Promjene",
+            self._posalji(self._okvir(slug, "Promjene",
                           f'<h1>Promjene</h1><p class="greska">'
                           f'{e(greska or "Za ovu domenu nema zabilježene promjene.")}</p>'
                           f'<p><a class="odjava" href="/promjene">Natrag na promjene</a></p>',
@@ -1070,17 +1246,11 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
 {panel('Prije — ' + p['oznaka_prije'], p['prije'])}
 {panel('Poslije — ' + p['oznaka_poslije'], p['poslije'])}
 </div>{nav}"""
-        self._posalji(self._okvir(ime, f"Promjena {domena}", sadrzaj,
+        self._posalji(self._okvir(slug, f"Promjena {domena}", sadrzaj,
                                   "/promjene", sve, odg))
 
-    def _statistika(self, ime, sve, odg):
+    def _statistika(self, slug, sve, odg):
         st = statistika(sve, odg)
-        c = baza()
-        po_strucnjaku = c.execute(
-            "SELECT strucnjak,odluka,COUNT(*) FROM odgovori GROUP BY strucnjak,odluka "
-            "ORDER BY strucnjak").fetchall()
-        redovi = "".join(f"<tr><td>{e(r[0])}</td><td>{ODLUKE.get(r[1], r[1])}</td>"
-                         f"<td><strong>{r[2]}</strong></td></tr>" for r in po_strucnjaku)
         podrucja = {}
         for t in sve:
             p = podrucja.setdefault(t.get("podrucje", "—"), Counter())
@@ -1089,6 +1259,30 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
             f"<tr><td>{e(p)}</td><td>{sum(b.values())}</td><td>{b['tocno']}</td>"
             f"<td>{b['netocno']}</td><td>{b['ispravak']}</td><td>{b['neobradeno']}</td></tr>"
             for p, b in sorted(podrucja.items()))
+        if je_admin(slug):
+            redovi_s = "".join(
+                f"<tr><td><strong>{e(x['ime'])}</strong><br><span class='meta'>"
+                f"{e(x['podrucje'])}</span></td><td>{x['ukupno']}</td>"
+                f"<td>{x['obradeno']} ({x['postotak']} %)</td><td>{x['tocno']}</td>"
+                f"<td>{x['netocno']}</td><td>{x['ispravak']}</td>"
+                f"<td>{x['neobradeno']}</td><td>{x['upitne']}</td></tr>"
+                for x in statistika_po_strucnjaku(tvrdnje(), odgovori_svi()))
+            panel_strucnjaci = (
+                "<div class='panel' style='margin-top:1.4rem'>"
+                "<h2>Po stručnjaku (admin)</h2><div class='tab-omot'><table>"
+                "<tr><th>Stručnjak</th><th>Paket</th><th>Obrađeno</th><th>Točno</th>"
+                "<th>Netočno</th><th>Ispravci</th><th>Preostalo</th>"
+                "<th>Namjerno upitne u paketu</th></tr>"
+                f"{redovi_s}</table></div>"
+                "<p class='meta'>Namjerno upitne tvrdnje stručnjacima se ne "
+                "označuju; broj je vidljiv samo adminu.</p></div>")
+        else:
+            panel_strucnjaci = (
+                "<div class='panel'><h2>Vaš paket</h2><table>"
+                f"<tr><td>Stručnjak</td><td><strong>{e(ime_strucnjaka(slug))}</strong></td></tr>"
+                f"<tr><td>Područje</td><td>{e(STRUCNJACI[slug][1])}</td></tr>"
+                f"<tr><td>Obrađeno</td><td><strong>{st['obradeno']} / {st['ukupno']}"
+                f"</strong></td></tr></table></div>")
         sadrzaj = f"""<h1>Statistika</h1>
 <div class="kartice">{''.join(
     f'<div class="kartica-stat"><div class="naziv">{n}</div><div class="veliki">{v}</div></div>'
@@ -1098,49 +1292,63 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
 <div class="raspored"><div class="panel"><h2>Po području</h2>
 <table><tr><th>Područje</th><th>Ukupno</th><th>Točno</th><th>Netočno</th><th>Ispravci</th>
 <th>Preostalo</th></tr>{redovi_p}</table></div>
-<div class="panel"><h2>Po stručnjaku</h2>
-<table><tr><th>Stručnjak</th><th>Odluka</th><th>Broj</th></tr>{redovi}</table></div></div>"""
-        self._posalji(self._okvir(ime, "Statistika", sadrzaj, "/statistika", sve, odg))
+{panel_strucnjaci if not je_admin(slug) else ''}</div>
+{panel_strucnjaci if je_admin(slug) else ''}"""
+        self._posalji(self._okvir(slug, "Statistika", sadrzaj, "/statistika", sve, odg))
 
     def do_POST(self):
         duljina = int(self.headers.get("Content-Length", 0))
         podaci = urllib.parse.parse_qs(self.rfile.read(duljina).decode("utf-8"))
         if self.path == "/prijava":
-            if KOD and podaci.get("kod", [""])[0] != KOD:
-                self._posalji(self._prijava_stranica("Pogrešan kod za pristup."), 403)
-                return
-            ime = podaci.get("ime", [""])[0].strip()[:80]
-            if not ime:
-                self._posalji(self._prijava_stranica("Upišite ime i prezime."), 400)
+            slug = korisnik_iz_koda(podaci.get("kod", [""])[0].strip())
+            if not slug:
+                self._posalji(self._prijava_stranica(
+                    "Pogrešan kod za pristup. Provjerite kod koji ste dobili "
+                    "od voditelja projekta."), 403)
                 return
             self._posalji("", 303, {"Location": "/",
-                                    "Set-Cookie": f"strucnjak={urllib.parse.quote(ime)}; "
+                                    "Set-Cookie": f"strucnjak={potpisani_kolacic(slug)}; "
                                                   "Path=/; HttpOnly; SameSite=Lax"})
             return
         if self.path == "/odgovor":
-            ime = self._ime()
-            if not ime:
+            slug = self._slug()
+            if not slug:
                 self._posalji("", 303, {"Location": "/"})
                 return
-            tid = int(podaci["id"][0])
+            try:
+                tid = int(podaci["id"][0])
+            except (KeyError, ValueError):
+                self._posalji("Nepoznata tvrdnja", 400)
+                return
             odluka = podaci.get("odluka", [""])[0]
             if odluka not in ODLUKE:
                 self._posalji("Nepoznata odluka", 400)
                 return
+            # ocjenjuje se samo vlastiti paket (admin tuđe samo pregledava)
+            tvrdnja = next((t for t in tvrdnje() if t["id"] == tid), None)
+            if tvrdnja is None:
+                self._posalji("Nema tvrdnje", 404)
+                return
+            if tvrdnja.get("strucnjak") != slug:
+                self._posalji("Ova tvrdnja pripada drugom stručnjaku.", 403)
+                return
             c = baza()
             c.execute("INSERT OR REPLACE INTO odgovori(tvrdnja_id,strucnjak,odluka,ispravak) "
                       "VALUES (?,?,?,?)",
-                      (tid, ime, odluka, podaci.get("ispravak", [""])[0].strip()))
+                      (tid, slug, odluka, podaci.get("ispravak", [""])[0].strip()))
             c.commit()
             kontekst = podaci.get("kontekst", [""])[0]
             if not re.fullmatch(r"(\?[A-Za-z0-9_=&%+.-]*)?", kontekst):
                 kontekst = ""
-            sve, odg = tvrdnje(), odgovori(ime)
+            sve = moje_tvrdnje(tvrdnje(), slug)
+            odg = odgovori_za_prikaz(slug, sve)
             par = {k: v[0] for k, v in
                    urllib.parse.parse_qs(kontekst.lstrip("?")).items()}
             rez = filtriraj(sve, odg, par.get("q", ""), par.get("status", ""),
-                            par.get("podrucje", ""), par.get("kategorija", ""))
-            sljedeca = next((t for t in rez if t["id"] > tid), None) or \
+                            par.get("podrucje", ""), par.get("kategorija", ""),
+                            par.get("strucnjak", "") if je_admin(slug) else "")
+            sljedeca = next((t for t in rez if t["id"] > tid
+                             and status(t, odg) == "neobradeno"), None) or \
                 next((t for t in sve if status(t, odg) == "neobradeno"), None)
             cilj = f"/tvrdnja/{sljedeca['id']}{kontekst}" if sljedeca else "/"
             self._posalji("", 303, {"Location": cilj})
