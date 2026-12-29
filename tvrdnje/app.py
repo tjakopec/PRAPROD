@@ -13,14 +13,19 @@ prijavljen — stručnjak vidi i ocjenjuje samo svoje tvrdnje, admin
 kod (env TVRDNJE_KOD) i dalje vrijedi kao admin kod. Kolačić prijave
 potpisan je HMAC-om izvedenim iz kodova, pa se identitet ne može
 krivotvoriti uređivanjem kolačića.
-Samo standardna biblioteka; za AAI@EduHr treba registrirati SP kod Srca
-(SAML/OIDC) pa provjeru koda zamijeniti federiranom prijavom.
+AAI@EduHr SAML SP prijava je u tvrdnje/saml_prijava.py (metadata na
+/saml/metadata, ACS na /saml/acs, gumb na /prijava/aai); prijava kodom
+ostaje rezerva dok SP nije registriran u Registru resursa AAI@EduHr.
 Odgovori: SQLite (strucnjak = slug).
 """
 import csv, hashlib, hmac, html, io, json, math, os, re, sqlite3, urllib.parse
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
+try:
+    import saml_prijava
+except ImportError:  # pokretanje iz korijena repozitorija (testovi)
+    from tvrdnje import saml_prijava
 
 KOD = os.environ.get("TVRDNJE_KOD", "")
 KODOVI_ENV = os.environ.get("TVRDNJE_KODOVI", "")
@@ -35,13 +40,13 @@ ODLUKE = {"tocno": "Točno", "netocno": "Netočno", "ispravak": "Ispravak"}
 
 # slug: (ime za prikaz, područje, admin?)
 STRUCNJACI = {
-    "hasenay": ("Hasenay", "Kontinuitet i baština", False),
-    "horvat": ("Horvat", "Kontinuitet i baština", False),
-    "velagic": ("Velagić", "Sadržaj i nakladništvo", False),
-    "selthofer": ("Selthofer", "Vizualno", False),
-    "hocenski": ("Hocenski", "Tehničko i autorska prava", False),
-    "volner": ("Volner", "Povijest", False),
-    "dukic": ("Dukić", "Statistika", False),
+    "hasenay": ("Damir Hasenay", "Kontinuitet i baština", False),
+    "horvat": ("Ines Horvat", "Kontinuitet i baština", False),
+    "velagic": ("Zoran Velagić", "Sadržaj i nakladništvo", False),
+    "selthofer": ("Josipa Selthofer", "Vizualno", False),
+    "hocenski": ("Ines Hocenski", "Tehničko i autorska prava", False),
+    "volner": ("Hrvoje Volner", "Povijest", False),
+    "dukic": ("Gordana Dukić", "Statistika", False),
     "jakopec": ("Tomislav Jakopec", "Pilot", True),
 }
 
@@ -645,7 +650,12 @@ aria-label="Pretraga tvrdnji"></form>
 <title>Prijava — PRAPROD</title><style>{STIL}</style></head><body>
 <div class="prijava"><div class="logo" style="color:#0a1f44">PRA<span>PROD</span></div>
 <p>Potvrda tvrdnji o .hr domeni za stručnjake projekta. Svaki stručnjak
-ima svoj kod i svoj paket tvrdnji po području; sustav vas po kodu prepoznaje.</p>
+ima svoj paket tvrdnji po području. Prijavite se AAI@EduHr identitetom
+ili kodom koji ste dobili od voditelja projekta.</p>
+<p><a href="/prijava/aai" style="display:block;text-align:center;background:#0a1f44;
+color:#fff;font-size:1.3rem;font-weight:800;padding:1rem;border-radius:14px;
+text-decoration:none">Prijava preko AAI@EduHr</a></p>
+<p class="meta" style="text-align:center">ili kodom za pristup:</p>
 {f'<p class="greska">{e(greska)}</p>' if greska else ''}
 <form method="post" action="/prijava">
 <label>Vaš kod za pristup<input name="kod" type="password" required
@@ -658,6 +668,19 @@ ne radi, javite se voditelju.</p></div></body></html>"""
         url = urllib.parse.urlparse(self.path)
         par = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         slug = self._slug()
+        if url.path == "/saml/metadata":
+            self._posalji(saml_prijava.metadata_xml(),
+                          tip="application/samlmetadata+xml; charset=utf-8")
+            return
+        if url.path == "/prijava/aai":
+            cilj = saml_prijava.url_prijave(self.headers.get("Host", ""))
+            if cilj:
+                self._posalji("", 303, {"Location": cilj})
+            else:
+                self._posalji(self._prijava_stranica(
+                    "AAI@EduHr prijava još nije aktivna (SP čeka registraciju "
+                    "kod Srca). Prijavite se kodom."), 503)
+            return
         if url.path == "/odjava":
             self._posalji("", 303, {"Location": "/",
                                     "Set-Cookie": "strucnjak=; Path=/; Max-Age=0; HttpOnly"})
@@ -1299,6 +1322,21 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
     def do_POST(self):
         duljina = int(self.headers.get("Content-Length", 0))
         podaci = urllib.parse.parse_qs(self.rfile.read(duljina).decode("utf-8"))
+        if self.path == "/saml/acs":
+            atributi, greska = saml_prijava.obradi_odgovor(
+                self.headers.get("Host", ""), "/saml/acs",
+                {k: v[0] for k, v in podaci.items()})
+            slug = saml_prijava.slug_iz_atributa(atributi, STRUCNJACI) \
+                if not greska else ""
+            if not slug:
+                self._posalji(self._prijava_stranica(greska or
+                    "Vaš AAI@EduHr identitet nije na popisu stručnjaka "
+                    "projekta. Javite se voditelju projekta."), 403)
+                return
+            self._posalji("", 303, {"Location": "/",
+                                    "Set-Cookie": f"strucnjak={potpisani_kolacic(slug)}; "
+                                                  "Path=/; HttpOnly; SameSite=Lax"})
+            return
         if self.path == "/prijava":
             slug = korisnik_iz_koda(podaci.get("kod", [""])[0].strip())
             if not slug:
