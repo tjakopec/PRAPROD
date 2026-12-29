@@ -22,8 +22,15 @@ kontinuiteta, uz lokalnu analizu velikim jezičnim modelima.
 - `uzorak/uzorak-100.csv` — razvojni uzorak od 100 .hr URL-ova po kategorijama
 - `pipeline/`, `planner/` — projektna dokumentacija i planiranje
 - `tvrdnje/` — informacijski sustav (port 3100): tvrdnje, pobiranje, **Promjene**
-  (link rot i semantički drift iz dnevnih snapshotova, `/promjene`)
+  (link rot i semantički drift iz dnevnih snapshotova, `/promjene`); u detalju
+  domene (Pobiranje i Promjene) prikazuje **snimku naslovnice i vision opis
+  dizajna**
 - `scripts/snapshot.py` — dnevni snapshot uzorka (cron 03:15)
+- `scripts/snimke.py` — snimke naslovnica (headless Chromium/Playwright,
+  1280×800 JPEG, datoteke u `SNIMKE_DIR`, zapis i hash u tablici
+  `praprod_snimka`) i vision opis dizajna na hrvatskom lokalnim modelom na
+  Ollami (zadano `gemma4:31b`, pričuva `qwen3-vl:8b`); cron 04:00, nakon
+  snapshota. Domene kojima `robots.txt` zabranjuje pobiranje ne snimaju se.
 - `tests/` — testovi
 
 Popis svih .hr domena (CARNET) ne objavljuje se u ovom repozitoriju.

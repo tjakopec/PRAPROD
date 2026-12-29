@@ -9,7 +9,12 @@ pobiranja iz PostgreSQL tablice `praprod_snapshot`: popis domena s
 pretragom i filtrima (kategorija, HTTP status, robots, tehnologija),
 detalj domene (DNS, WHOIS, TLS, naslov/opis/jezik, tehnologije,
 anonimizirani tekst, hash, embedding, povijest snapshotova),
-statistiku pobiranja i izvoz CSV/JSON.
+statistiku pobiranja i izvoz CSV/JSON. U detalju domene (Pobiranje, a i
+Promjene prije/poslije) prikazuje se **snimka naslovnice** (1280×800,
+`/snimka/<id>`, samo prijavljeni) i **vision opis dizajna** na hrvatskom
+(tipografija, boje, raspored, slikovni elementi, gestalt) iz tablice
+`praprod_snimka`; snimke i opise radi `scripts/snimke.py` (cron 04:00,
+datoteke u `SNIMKE_DIR`, zadano `/opt/praprod/snimke`).
 Samo Python standardna biblioteka, responzivno i pristupačno.
 
 Pokretanje: `TVRDNJE_KOD=<kod> DATABASE_URL=<postgres> python3 tvrdnje/app.py`
