@@ -1,0 +1,10 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dohvati kod
+        run: git clone --depth 1 http://100.87.78.116:3001/tjakopec/PRAPROD.git src
+      - name: Testovi
+        run: cd src && pip install -q pytest && python -m pytest -q
