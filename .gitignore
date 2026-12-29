@@ -7,3 +7,8 @@ Lozinke.txt
 dist/
 *.log
 podaci/
+# generirane tvrdnje (sadrze oznake namjerno upitnih) i odgovori strucnjaka
+tvrdnje/tvrdnje-sve.jsonl
+tvrdnje/tvrdnje-pilot.jsonl
+tvrdnje/odgovori.db
+tvrdnje/odgovori.db.bak-*
