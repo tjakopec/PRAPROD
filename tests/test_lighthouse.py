@@ -80,8 +80,9 @@ def test_odaberi_mete_robots_i_idempotentnost():
     assert akcije2["zabranjena.hr"] == "robots"  # robots uvijek vrijedi
 
 def test_naredba_i_chrome():
-    naredba = lh.naredba("https://a.hr/")
+    naredba = lh.naredba("https://a.hr/", "/tmp/lh.json")
     assert naredba[2] == "https://a.hr/"
+    assert "--output-path=/tmp/lh.json" in naredba
     assert "--only-categories=performance,accessibility,best-practices,seo" \
         in naredba
     assert any("PRAPROD" in dio for dio in naredba)  # identifikacija UA

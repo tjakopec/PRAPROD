@@ -27,7 +27,7 @@ cli/index.js), CHROME_PATH (zadano najnoviji Chromium iz
 Idempotentno: snapshot koji već ima uspješan audit preskače se
 (osim uz --ponovno); neuspjeli audit ponavlja se u sljedećem prolazu.
 """
-import argparse, glob, json, os, subprocess, sys, time
+import argparse, glob, json, os, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "crawler"))
@@ -143,10 +143,12 @@ def izvuci_rezultate(lhr):
     return rez
 
 
-def naredba(url):
-    """Naredba za Lighthouse CLI (JSON na stdout)."""
+def naredba(url, izlazna_datoteka):
+    """Naredba za Lighthouse CLI (JSON u datoteku, ne na stdout: pri
+    runtime grešci Lighthouse odreže veliki JSON na stdoutu)."""
     return [NODE_BIN, LIGHTHOUSE_CLI, url,
-            "--quiet", "--output=json", "--output-path=stdout",
+            "--quiet", "--output=json",
+            f"--output-path={izlazna_datoteka}",
             "--only-categories=" + ",".join(KATEGORIJE),
             "--chrome-flags=--headless=new --no-sandbox --disable-gpu "
             "--disable-dev-shm-usage",
@@ -160,15 +162,27 @@ def pokreni_lighthouse(url, timeout=180):
     okruzenje["CHROME_PATH"] = pronadi_chrome()
     okruzenje["PATH"] = (os.path.dirname(NODE_BIN) + os.pathsep
                          + okruzenje.get("PATH", ""))
-    rezultat = subprocess.run(naredba(url), capture_output=True, text=True,
-                              timeout=timeout, env=okruzenje)
-    izlaz = rezultat.stdout or ""
-    pocetak = izlaz.find("{")
-    if pocetak < 0:
-        raise RuntimeError(
-            f"Lighthouse nije dao JSON (kod {rezultat.returncode}): "
-            f"{(rezultat.stderr or izlaz)[:400]}")
-    rez = izvuci_rezultate(json.loads(izlaz[pocetak:]))
+    with tempfile.NamedTemporaryFile(
+            suffix=".json", prefix="praprod-lighthouse-",
+            delete=False) as datoteka:
+        putanja = datoteka.name
+    try:
+        rezultat = subprocess.run(naredba(url, putanja),
+                                  capture_output=True, text=True,
+                                  timeout=timeout, env=okruzenje)
+        try:
+            with open(putanja, encoding="utf-8") as f:
+                izvjesce = json.load(f)
+        except Exception:
+            raise RuntimeError(
+                f"Lighthouse nije dao JSON (kod {rezultat.returncode}): "
+                f"{(rezultat.stderr or rezultat.stdout or '')[:400]}")
+    finally:
+        try:
+            os.unlink(putanja)
+        except OSError:
+            pass
+    rez = izvuci_rezultate(izvjesce)
     if rez["runtime_greska"] and rez["performance"] is None:
         raise RuntimeError(f"Lighthouse runtimeError {rez['runtime_greska']}")
     return rez
