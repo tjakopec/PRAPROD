@@ -4,10 +4,16 @@ Web aplikacija za stručnjake projekta PRAPROD: lijevi izbornik, nadzorna
 ploča sa statistikom, popis tvrdnji s pretragom i filtrima (status,
 područje, kategorija), trenutna tvrdnja s dokazom, prethodna/sljedeća,
 veliki gumbi Točno / Netočno / Ispravi, tipkovnički prečaci (1, 2, 3,
-strelice), statistika po području i stručnjaku, izvoz JSONL.
+strelice), statistika po području i stručnjaku, izvoz JSONL. Stavka **Pobiranje** prikazuje sve podatke dnevnog
+pobiranja iz PostgreSQL tablice `praprod_snapshot`: popis domena s
+pretragom i filtrima (kategorija, HTTP status, robots, tehnologija),
+detalj domene (DNS, WHOIS, TLS, naslov/opis/jezik, tehnologije,
+anonimizirani tekst, hash, embedding, povijest snapshotova),
+statistiku pobiranja i izvoz CSV/JSON.
 Samo Python standardna biblioteka, responzivno i pristupačno.
 
-Pokretanje: `TVRDNJE_KOD=<kod> python3 tvrdnje/app.py` (port 3100).
+Pokretanje: `TVRDNJE_KOD=<kod> DATABASE_URL=<postgres> python3 tvrdnje/app.py`
+(port 3100, treba `psycopg` za pregled pobiranja).
 Tvrdnje se čitaju iz `tvrdnje/tvrdnje-pilot.jsonl`, odgovori u SQLite
 `tvrdnje/odgovori.db`, izvoz JSONL na `/izvoz` (samo prijavljeni).
 

@@ -6,7 +6,7 @@ Samo standardna biblioteka. Prijava privremenim kodom (env TVRDNJE_KOD);
 za AAI@EduHr treba registrirati SP kod Srca (SAML/OIDC) pa zamijeniti
 provjeru koda federiranom prijavom. Odgovori: SQLite.
 """
-import html, json, os, re, sqlite3, urllib.parse
+import csv, html, io, json, os, re, sqlite3, urllib.parse
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
@@ -15,6 +15,7 @@ KOD = os.environ.get("TVRDNJE_KOD", "")
 DATOTEKA = os.environ.get("TVRDNJE_DATOTEKA", "tvrdnje/tvrdnje-pilot.jsonl")
 BAZA = os.environ.get("TVRDNJE_BAZA", "tvrdnje/odgovori.db")
 PORT = int(os.environ.get("TVRDNJE_PORT", "3100"))
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 ODLUKE = {"tocno": "Točno", "netocno": "Netočno", "ispravak": "Ispravak"}
 
@@ -63,6 +64,73 @@ def statistika(sve, odg):
     return {"ukupno": len(sve), "obradeno": len(sve) - broj["neobradeno"],
             "tocno": broj["tocno"], "netocno": broj["netocno"],
             "ispravak": broj["ispravak"], "neobradeno": broj["neobradeno"]}
+
+
+# --- Pregled pobiranja (PostgreSQL praprod_snapshot) ---
+
+def snapshot_svi():
+    """Svi snapshotovi, najnoviji prvi. Vraća (redovi, greška)."""
+    if not DATABASE_URL:
+        return [], "DATABASE_URL nije podešen."
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            redovi = conn.execute(
+                "SELECT id,ts,domena,kategorija,url,status,naslov,opis,jezik,tls,cert,server,"
+                "tehnologije,dns,whois,sadrzaj_hash,tekst_anon,embedding,robots_dopusteno,greska "
+                "FROM praprod_snapshot ORDER BY ts DESC,id DESC").fetchall()
+        for r in redovi:
+            r["tehnologije"] = r["tehnologije"] or []
+            r["dns"] = r["dns"] or {}
+            r["embedding_dim"] = len(r["embedding"]) if r["embedding"] else 0
+        return redovi, ""
+    except Exception as ex:
+        return [], f"Baza pobiranja nije dostupna: {ex}"
+
+def najnoviji_po_domeni(redovi):
+    videno, rez = set(), []
+    for r in redovi:  # redovi su najnoviji prvi
+        if r["domena"] not in videno:
+            videno.add(r["domena"]); rez.append(r)
+    return sorted(rez, key=lambda r: (r["kategorija"] or "", r["domena"] or ""))
+
+def filtriraj_pobiranje(redovi, q="", kategorija="", status="", robots="", tehnologija=""):
+    q = q.strip().lower(); rez = []
+    for r in redovi:
+        if kategorija and r["kategorija"] != kategorija:
+            continue
+        if status == "bez" and r["status"] is not None:
+            continue
+        if status and status != "bez" and str(r["status"]) != status:
+            continue
+        if robots == "da" and not r["robots_dopusteno"]:
+            continue
+        if robots == "ne" and r["robots_dopusteno"]:
+            continue
+        if tehnologija and tehnologija not in (r["tehnologije"] or []):
+            continue
+        if q and q not in " ".join(str(r.get(k) or "") for k in
+                ("domena","url","naslov","opis","kategorija","server","jezik")).lower():
+            continue
+        rez.append(r)
+    return rez
+
+def statistika_pobiranja(svi, najnoviji):
+    return {
+        "domena": len(najnoviji), "snapshotova": len(svi),
+        "dana": len({str(r["ts"])[:10] for r in svi}),
+        "http200": sum(1 for r in najnoviji if r["status"] == 200),
+        "bez_odgovora": sum(1 for r in najnoviji if r["status"] is None),
+        "robots_zabrana": sum(1 for r in najnoviji if not r["robots_dopusteno"]),
+        "embedding": sum(1 for r in najnoviji if r["embedding_dim"]),
+        "tls13": sum(1 for r in najnoviji if r["tls"] == "TLSv1.3"),
+        "kategorije": Counter(r["kategorija"] or "—" for r in najnoviji),
+        "tehnologije": Counter(t for r in najnoviji for t in (r["tehnologije"] or [])),
+        "jezici": Counter(r["jezik"] or "—" for r in najnoviji),
+        "statusi": Counter(str(r["status"]) if r["status"] else "bez odgovora" for r in najnoviji),
+        "po_danu": Counter(str(r["ts"])[:10] for r in svi),
+    }
 
 STIL = """
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;
@@ -133,6 +201,11 @@ box-shadow:0 4px 24px rgba(10,31,68,.15)}
 background:#1a7f37;color:#fff;cursor:pointer}
 .greska{background:#fbe3e0;color:#8f1d12;border-radius:12px;padding:1rem;font-weight:700}
 .prečaci{color:#52657f;text-align:center}
+.tab-omot{overflow-x:auto}.detalji{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:1.4rem;align-items:start}
+pre{white-space:pre-wrap;word-break:break-word;background:#f4f8fc;border-radius:12px;padding:1rem;font-size:.95rem;max-height:420px;overflow:auto}
+.tekst-okvir{max-height:480px;overflow:auto;background:#fbfcfe;border:1px solid #e2e8f2;border-radius:12px;padding:1rem}
+.mono{font-family:ui-monospace,monospace;font-size:.92rem;word-break:break-all}
+.s-200{background:#dcf2e3;color:#145c28}.s-bez{background:#fbe3e0;color:#8f1d12}
 @media(max-width:1000px){.raspored{grid-template-columns:1fr}}
 @media(max-width:760px){.okvir{flex-direction:column}aside{width:auto;flex:none;height:auto;position:static}
 aside nav{flex-direction:row;flex-wrap:wrap}.gumbi{grid-template-columns:1fr}.sadrzaj{padding:1rem}}
@@ -166,7 +239,8 @@ class Handler(BaseHTTPRequestHandler):
         st = statistika(sve, odg)
         postotak = int(100 * st["obradeno"] / max(st["ukupno"], 1))
         stavke = [("/", "Nadzorna ploča", ""), ("/tvrdnje", "Popis tvrdnji", st["neobradeno"]),
-                  ("/statistika", "Statistika", ""), ("/izvoz", "Izvoz podataka", "")]
+                  ("/pobiranje", "Pobiranje", ""), ("/statistika", "Statistika", ""),
+                  ("/izvoz", "Izvoz podataka", "")]
         nav = "".join(
             f'<a href="{u}" class="{"aktivno" if aktivno == u else ""}">{n}'
             f'{f"<span class=broj>{b}</span>" if b != "" else ""}</a>' for u, n, b in stavke)
@@ -215,6 +289,15 @@ aria-label="Pretraga tvrdnji"></form>
             self._popis(ime, sve, odg, par)
         elif url.path.startswith("/tvrdnja/"):
             self._tvrdnja(ime, sve, odg, par, url.path.rsplit("/", 1)[1])
+        elif url.path == "/pobiranje":
+            self._pobiranje(ime, sve, odg, par)
+        elif url.path == "/pobiranje/statistika":
+            self._pobiranje_statistika(ime, sve, odg)
+        elif url.path in ("/pobiranje/izvoz.csv", "/pobiranje/izvoz.json"):
+            self._pobiranje_izvoz(par, url.path.endswith(".csv"))
+        elif url.path.startswith("/pobiranje/"):
+            self._pobiranje_detalj(ime, sve, odg, par,
+                                  urllib.parse.unquote(url.path[len("/pobiranje/"):]))
         elif url.path == "/statistika":
             self._statistika(ime, sve, odg)
         elif url.path == "/izvoz":
@@ -351,6 +434,175 @@ document.addEventListener('keydown',function(ev){{
 var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{block:'center'}});
 </script>"""
         self._posalji(self._okvir(ime, f"Tvrdnja {tid}", sadrzaj, "/tvrdnje", sve, odg))
+
+    def _pobiranje_filtri(self, najnoviji, par):
+        kategorije = sorted({r["kategorija"] for r in najnoviji if r["kategorija"]})
+        tehnologije = sorted({t for r in najnoviji for t in (r["tehnologije"] or [])})
+        statusi = sorted({str(r["status"]) for r in najnoviji if r["status"]})
+        def opcije(parovi, odabrano, sve_naziv):
+            return (f'<option value="">{sve_naziv}</option>' + "".join(
+                f'<option value="{e(v)}" {"selected" if v == odabrano else ""}>{e(n)}</option>'
+                for v, n in parovi))
+        return f"""<form class="filtri" method="get" action="/pobiranje">
+<input type="search" name="q" value="{e(par.get('q',''))}" placeholder="Pretraga domena, naslova…" aria-label="Pretraga pobiranja">
+<select name="kategorija" aria-label="Kategorija">{opcije([(k,k) for k in kategorije], par.get('kategorija',''), 'Sve kategorije')}</select>
+<select name="status" aria-label="HTTP status">{opcije([(s,'HTTP '+s) for s in statusi]+[('bez','Bez odgovora')], par.get('status',''), 'Svi statusi')}</select>
+<select name="robots" aria-label="Robots">{opcije([('da','Robots dopušta'),('ne','Robots zabranjuje')], par.get('robots',''), 'Robots: sve')}</select>
+<select name="tehnologija" aria-label="Tehnologija">{opcije([(t,t) for t in tehnologije], par.get('tehnologija',''), 'Sve tehnologije')}</select>
+<button>Prikaži</button></form>"""
+
+    def _pobiranje(self, ime, sve, odg, par):
+        svi, greska = snapshot_svi()
+        najnoviji = najnoviji_po_domeni(svi)
+        rez = filtriraj_pobiranje(najnoviji, par.get("q", ""), par.get("kategorija", ""),
+                                  par.get("status", ""), par.get("robots", ""),
+                                  par.get("tehnologija", ""))
+        kontekst = upit({k: par.get(k, "") for k in
+                         ("q", "kategorija", "status", "robots", "tehnologija")})
+        st = statistika_pobiranja(svi, najnoviji)
+        kartice = "".join(
+            f'<div class="kartica-stat"><div class="naziv">{n}</div>'
+            f'<div class="veliki">{v}</div></div>' for n, v in [
+                ("Domene", st["domena"]), ("HTTP 200", st["http200"]),
+                ("Bez odgovora", st["bez_odgovora"]), ("Robots zabrana", st["robots_zabrana"]),
+                ("S embeddingom", st["embedding"]), ("Snapshotova", st["snapshotova"])])
+        redovi = "".join(
+            f'<tr><td><a href="/pobiranje/{urllib.parse.quote(r["domena"] or "")}{kontekst}">'
+            f'<strong>{e(r["domena"])}</strong></a><br><span class="meta">{e(r["naslov"])}</span></td>'
+            f'<td>{e(r["kategorija"])}</td>'
+            f'<td><span class="status-oznaka s-{r["status"] or "bez"}">'
+            f'{r["status"] or "bez odgovora"}</span></td>'
+            f'<td>{"da" if r["robots_dopusteno"] else "<strong>ne</strong>"}</td>'
+            f'<td>{e(r["jezik"])}</td><td>{e(r["tls"])}</td>'
+            f'<td>{e(", ".join(r["tehnologije"] or []))}</td>'
+            f'<td>{e(str(r["ts"])[:16])}</td></tr>' for r in rez)
+        sadrzaj = f"""<h1>Pobiranje .hr domena</h1>
+{f'<p class="greska">{e(greska)}</p>' if greska else ''}
+<div class="kartice">{kartice}</div>
+<p><a class="odjava" href="/pobiranje/statistika">Statistika pobiranja</a>
+<a class="odjava" href="/pobiranje/izvoz.csv{kontekst}">Izvoz CSV</a>
+<a class="odjava" href="/pobiranje/izvoz.json{kontekst}">Izvoz JSON</a></p>
+{self._pobiranje_filtri(najnoviji, par)}
+<p>Prikazano <strong>{len(rez)}</strong> od {len(najnoviji)} domena (najnoviji snapshot po domeni).</p>
+<div class="tab-omot"><table><tr><th>Domena</th><th>Kategorija</th><th>Status</th><th>Robots</th>
+<th>Jezik</th><th>TLS</th><th>Tehnologije</th><th>Snapshot</th></tr>{redovi}</table></div>"""
+        self._posalji(self._okvir(ime, "Pobiranje", sadrzaj, "/pobiranje", sve, odg))
+
+    def _pobiranje_detalj(self, ime, sve, odg, par, domena):
+        svi, greska = snapshot_svi()
+        povijest = [r for r in svi if r["domena"] == domena]
+        if not povijest:
+            self._posalji(self._okvir(ime, "Pobiranje",
+                          f'<h1>Pobiranje</h1><p class="greska">{e(greska or "Domena nije pronađena.")}</p>',
+                          "/pobiranje", sve, odg), 404)
+            return
+        r = povijest[0]
+        najnoviji = najnoviji_po_domeni(svi)
+        rez = filtriraj_pobiranje(najnoviji, par.get("q", ""), par.get("kategorija", ""),
+                                  par.get("status", ""), par.get("robots", ""),
+                                  par.get("tehnologija", ""))
+        if not any(x["domena"] == domena for x in rez):
+            rez = najnoviji
+        i = [x["domena"] for x in rez].index(domena)
+        kontekst = upit({k: par.get(k, "") for k in
+                         ("q", "kategorija", "status", "robots", "tehnologija")})
+        prethodna = rez[i - 1] if i > 0 else None
+        sljedeca = rez[i + 1] if i + 1 < len(rez) else None
+        nav = f"""<div class="navigacija">
+<a class="{'' if prethodna else 'onemoguceno'}"
+ href="{f'/pobiranje/{urllib.parse.quote(prethodna["domena"])}{kontekst}' if prethodna else '#'}">← Prethodna</a>
+<span>Domena {i + 1} od {len(rez)} · <a href="/pobiranje{kontekst}">natrag na popis</a></span>
+<a class="{'' if sljedeca else 'onemoguceno'}"
+ href="{f'/pobiranje/{urllib.parse.quote(sljedeca["domena"])}{kontekst}' if sljedeca else '#'}">Sljedeća →</a></div>"""
+        dns_redovi = "".join(
+            f"<tr><td><strong>{e(tip)}</strong></td><td class='mono'>"
+            f"{e(', '.join(v) if isinstance(v, list) else v)}</td></tr>"
+            for tip, v in sorted((r["dns"] or {}).items()))
+        pov_redovi = "".join(
+            f'<tr><td>{e(str(x["ts"])[:16])}</td><td>{x["status"] or "bez odgovora"}</td>'
+            f'<td>{"da" if x["robots_dopusteno"] else "ne"}</td><td>{e(x["tls"])}</td>'
+            f'<td>{e(", ".join(x["tehnologije"] or []))}</td>'
+            f'<td class="mono">{e((x["sadrzaj_hash"] or "")[:16])}</td>'
+            f'<td>{x["embedding_dim"] or "—"}</td><td>{e(x["greska"])}</td></tr>'
+            for x in povijest)
+        sadrzaj = f"""<h1>{e(domena)}</h1>
+<span class="oznaka">{e(r['kategorija'])}</span>
+<span class="status-oznaka s-{r['status'] or 'bez'}">HTTP {r['status'] or 'bez odgovora'}</span>
+<span class="oznaka">robots: {'dopušta' if r['robots_dopusteno'] else 'zabranjuje'}</span>
+<span class="oznaka">snapshot {e(str(r['ts'])[:16])}</span>
+{f'<p class="greska">{e(r["greska"])}</p>' if r['greska'] else ''}
+{nav}
+<div class="detalji" style="margin-top:1.4rem">
+<div class="panel"><h2>Stranica</h2><table>
+<tr><td><strong>URL</strong></td><td><a href="{e(r['url'])}" target="_blank" rel="noopener">{e(r['url'])}</a></td></tr>
+<tr><td><strong>Naslov</strong></td><td>{e(r['naslov'])}</td></tr>
+<tr><td><strong>Opis</strong></td><td>{e(r['opis'])}</td></tr>
+<tr><td><strong>Jezik</strong></td><td>{e(r['jezik'])}</td></tr>
+<tr><td><strong>Poslužitelj</strong></td><td>{e(r['server'])}</td></tr>
+<tr><td><strong>Tehnologije</strong></td><td>{e(', '.join(r['tehnologije'] or []))}</td></tr>
+<tr><td><strong>Hash sadržaja</strong></td><td class="mono">{e(r['sadrzaj_hash'])}</td></tr>
+<tr><td><strong>Embedding</strong></td><td>{f"bge-m3, {r['embedding_dim']} dimenzija" if r['embedding_dim'] else 'nema'}</td></tr>
+</table></div>
+<div class="panel"><h2>TLS i DNS</h2><table>
+<tr><td><strong>TLS</strong></td><td>{e(r['tls'])}</td></tr>
+<tr><td><strong>Certifikat do</strong></td><td>{e(r['cert'])}</td></tr>{dns_redovi}</table></div>
+<div class="panel"><h2>WHOIS (anonimizirano)</h2><pre>{e(r['whois'])}</pre></div>
+<div class="panel"><h2>Anonimizirani tekst ({len(r['tekst_anon'] or '')} znakova)</h2>
+<div class="tekst-okvir">{e(r['tekst_anon'])}</div></div>
+</div>
+<div class="panel" style="margin-top:1.4rem"><h2>Povijest snapshotova ({len(povijest)})</h2>
+<div class="tab-omot"><table><tr><th>Vrijeme</th><th>Status</th><th>Robots</th><th>TLS</th>
+<th>Tehnologije</th><th>Hash</th><th>Embedding dim.</th><th>Greška</th></tr>{pov_redovi}</table></div></div>
+{nav}"""
+        self._posalji(self._okvir(ime, domena, sadrzaj, "/pobiranje", sve, odg))
+
+    def _pobiranje_statistika(self, ime, sve, odg):
+        svi, greska = snapshot_svi()
+        najnoviji = najnoviji_po_domeni(svi)
+        st = statistika_pobiranja(svi, najnoviji)
+        def tablica(naslov, brojac):
+            return (f'<div class="panel"><h2>{naslov}</h2><table>'
+                    + "".join(f"<tr><td>{e(k)}</td><td><strong>{v}</strong></td></tr>"
+                              for k, v in brojac.most_common()) + "</table></div>")
+        kartice = "".join(
+            f'<div class="kartica-stat"><div class="naziv">{n}</div>'
+            f'<div class="veliki">{v}</div></div>' for n, v in [
+                ("Domene", st["domena"]), ("Snapshotova", st["snapshotova"]),
+                ("Dana pobiranja", st["dana"]), ("HTTP 200", st["http200"]),
+                ("TLS 1.3", st["tls13"]), ("S embeddingom", st["embedding"])])
+        sadrzaj = f"""<h1>Statistika pobiranja</h1>
+{f'<p class="greska">{e(greska)}</p>' if greska else ''}
+<div class="kartice">{kartice}</div>
+<div class="detalji">{tablica('Po kategoriji', st['kategorije'])}
+{tablica('Tehnologije', st['tehnologije'])}{tablica('HTTP statusi', st['statusi'])}
+{tablica('Jezici', st['jezici'])}{tablica('Snapshotovi po danu', st['po_danu'])}</div>"""
+        self._posalji(self._okvir(ime, "Statistika pobiranja", sadrzaj,
+                                  "/pobiranje", sve, odg))
+
+    def _pobiranje_izvoz(self, par, csv_format):
+        svi, _ = snapshot_svi()
+        rez = filtriraj_pobiranje(najnoviji_po_domeni(svi), par.get("q", ""),
+                                  par.get("kategorija", ""), par.get("status", ""),
+                                  par.get("robots", ""), par.get("tehnologija", ""))
+        stupci = ["ts", "domena", "kategorija", "url", "status", "naslov", "opis", "jezik",
+                  "tls", "cert", "server", "tehnologije", "dns", "whois", "sadrzaj_hash",
+                  "tekst_anon", "embedding_dim", "robots_dopusteno", "greska"]
+        if csv_format:
+            izlaz = io.StringIO()
+            pisac = csv.writer(izlaz)
+            pisac.writerow(stupci)
+            for r in rez:
+                pisac.writerow([json.dumps(r[c], ensure_ascii=False)
+                                if isinstance(r[c], (list, dict)) else r[c] for c in stupci])
+            self._posalji(izlaz.getvalue(), tip="text/csv; charset=utf-8",
+                          zaglavlja={"Content-Disposition":
+                                     "attachment; filename=praprod-pobiranje.csv"})
+        else:
+            podaci = [{c: (str(r[c]) if c == "ts" else r[c]) for c in stupci} for r in rez]
+            self._posalji(json.dumps(podaci, ensure_ascii=False, indent=1),
+                          tip="application/json; charset=utf-8",
+                          zaglavlja={"Content-Disposition":
+                                     "attachment; filename=praprod-pobiranje.json"})
 
     def _statistika(self, ime, sve, odg):
         st = statistika(sve, odg)
