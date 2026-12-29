@@ -326,7 +326,8 @@ def snimke_sve():
         from psycopg.rows import dict_row
         with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
             if not conn.execute(
-                    "SELECT to_regclass('praprod_snimka')").fetchone()[0]:
+                    "SELECT to_regclass('praprod_snimka') AS t"
+                    ).fetchone()["t"]:
                 return []
             return conn.execute(
                 "SELECT id,snapshot_id,ts,domena,url,status,datoteka,hash,"
