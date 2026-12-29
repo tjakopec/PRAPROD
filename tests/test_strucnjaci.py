@@ -1,7 +1,8 @@
 """Tvrdnje po stručnjaku: generator paketa, prijava kodom, izolacija."""
 import importlib.util, json, os, tempfile
 
-os.environ.setdefault("TVRDNJE_KOD", "admin-kod")
+# izricito (ne setdefault): drugi test modul moze prije postaviti TVRDNJE_KOD
+os.environ["TVRDNJE_KOD"] = "admin-kod"
 os.environ["TVRDNJE_KODOVI"] = "selthofer:sel-kod,dukic:duk-kod"
 
 def _ucitaj(ime, putanja):
