@@ -67,6 +67,17 @@ Tvrdnje se čitaju iz `tvrdnje/tvrdnje-sve.jsonl` (pričuva: pilot datoteka),
 odgovori u SQLite `tvrdnje/odgovori.db` (stručnjak = slug), izvoz JSONL
 na `/izvoz` (samo prijavljeni; stručnjak svoje, admin sve).
 
-Prijava je privremeno kodom. Za AAI@EduHr treba registrirati pružatelja
-usluge (SP) kod Srca (SAML/OIDC, metadata, atributi ime i e-pošta) pa
-provjeru koda zamijeniti federiranom prijavom.
+## Prijava preko AAI@EduHr
+
+SAML SP prijava je implementirana (`tvrdnje/saml_prijava.py`, biblioteka
+`python3-saml`): gumb „Prijava preko AAI@EduHr“ na `/prijava/aai`,
+metadata na `/saml/metadata`, ACS na `/saml/acs` s validacijom potpisa.
+Stručnjak se prepoznaje po `SAML_MAPIRANJE` (JSON: e-pošta /
+eduPersonPrincipalName / hrEduPersonUniqueID / OIB → slug) ili po punom
+imenu iz `displayName`; nepoznat AAI@EduHr korisnik nema pristup.
+Konfiguracija je u `/etc/praprod/tvrdnje.env` (`SAML_BASE_URL`,
+`SAML_IDP_X509CERT`, po potrebi `SAML_SP_X509CERT`,
+`SAML_SP_PRIVATE_KEY`, `SAML_MAPIRANJE`). Dok SP nije registriran u
+Registru resursa AAI@EduHr i sustav nema javnu HTTPS adresu, radi
+prijava kodom kao rezerva. Koraci i podaci za registraciju:
+`tvrdnje/AAI-REGISTRACIJA.md`.
