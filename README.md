@@ -39,6 +39,15 @@ kontinuiteta, uz lokalnu analizu velikim jezičnim modelima.
   `praprod_snimka`) i vision opis dizajna na hrvatskom lokalnim modelom na
   Ollami (zadano `gemma4:31b`, pričuva `qwen3-vl:8b`); cron 04:00, nakon
   snapshota. Domene kojima `robots.txt` zabranjuje pobiranje ne snimaju se.
+- `scripts/lighthouse.py` — Lighthouse audit naslovnica (Node LTS u
+  `/opt/praprod/node`, paket u `/opt/praprod/lighthouse`, Chromium iz
+  Playwright instalacije preko `CHROME_PATH`): ocjene performance /
+  accessibility / best-practices / SEO, metrike LCP/CLS/TBT/FCP/SI/TTI i
+  WCAG prekršaji iz axe audita u tablici `praprod_lighthouse` vezanoj uz
+  snapshot; cron 04:30, nakon snimki. Robots-zabrana se poštuje (samo
+  zapis, bez audita). U informacijskom sustavu: panel u detalju Pobiranja,
+  prosjeci/najbolji/najgori u Statistici pobiranja i filtar najmanje
+  Lighthouse ocjene u popisu Pobiranja.
 - `tests/` — testovi
 
 Popis svih .hr domena (CARNET) ne objavljuje se u ovom repozitoriju.
