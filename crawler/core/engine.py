@@ -56,12 +56,12 @@ def stavi_u_red(conn, domena, naziv_vala, razine, kategorija="nepoznata",
             crawling_id = red[0]
             cur.execute(
                 "UPDATE crawling SET levels_crawling = %s, is_active = TRUE, "
-                "enddate = NULL WHERE id = %s", (razine, crawling_id))
+                "status = 'active', enddate = NULL WHERE id = %s", (razine, crawling_id))
         else:
             cur.execute(
                 "INSERT INTO crawling (name, description, startdate, "
-                "levels_crawling, user_agent, is_active) VALUES "
-                "(%s,%s,CURRENT_TIMESTAMP,%s,%s,TRUE) RETURNING id",
+                "levels_crawling, user_agent, is_active, status) VALUES "
+                "(%s,%s,CURRENT_TIMESTAMP,%s,%s,TRUE,'active') RETURNING id",
                 (naziv_vala, opis, razine, USER_AGENT))
             crawling_id = cur.fetchone()[0]
         realurl = normalize_url(url or f"https://www.{domena}/")
@@ -89,7 +89,7 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6):
     """Atomski uzima sljedeći posao iz reda (FOR UPDATE SKIP LOCKED)."""
     with conn.cursor() as cur:
         if crawling_domain_id:
-            uvjet, parametri = "cd.id = %s AND cd.status IN ('queued','failed')", \
+            uvjet, parametri = "cd.id = %s AND cd.status IN ('queued','failed','paused')", \
                 (crawling_domain_id,)
         else:
             uvjet, parametri = (
@@ -101,8 +101,9 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6):
             "locked_at = CURRENT_TIMESTAMP, attempts = attempts + 1, "
             "startdate = COALESCE(cd.startdate, CURRENT_TIMESTAMP), "
             "enddate = NULL, last_error = NULL "
-            "WHERE cd.id = (SELECT id FROM crawling_domain cd2 "
-            f"WHERE {uvjet.replace('cd.', 'cd2.')} "
+            "WHERE cd.id = (SELECT cd2.id FROM crawling_domain cd2 "
+            "JOIN crawling c2 ON c2.id = cd2.crawling_id "
+            f"WHERE c2.status = 'active' AND {uvjet.replace('cd.', 'cd2.')} "
             "ORDER BY cd2.priority DESC, cd2.id FOR UPDATE SKIP LOCKED LIMIT 1) "
             "RETURNING cd.id",
             (worker_id, *parametri))
@@ -153,6 +154,25 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
           flush=True)
     with conn.cursor() as cur:
         while True:
+            # Upravljanje iz sučelja: pauza/otkazivanje posla ili vala
+            cur.execute(
+                "SELECT cd.status, c.status FROM crawling_domain cd "
+                "JOIN crawling c ON c.id = cd.crawling_id WHERE cd.id = %s",
+                (crawling_domain_id,))
+            status_posla, status_vala = cur.fetchone()
+            if status_posla in ("paused", "cancelled") or status_vala == "paused":
+                statistika["zaustavljeno"] = (
+                    status_posla if status_posla in ("paused", "cancelled")
+                    else "val_pauziran")
+                if status_vala == "paused" and status_posla == "running":
+                    cur.execute(
+                        "UPDATE crawling_domain SET status = 'paused', "
+                        "locked_by = NULL, locked_at = NULL WHERE id = %s",
+                        (crawling_domain_id,))
+                    conn.commit()
+                print(f"[!] Posao zaustavljen iz sučelja: "
+                      f"{statistika['zaustavljeno']}", flush=True)
+                break
             if settings.max_pages and statistika["stranice"] >= settings.max_pages:
                 print(f"[!] Dosegnut strop od {settings.max_pages} stranica.",
                       flush=True)
@@ -199,6 +219,11 @@ def run_worker(max_jobs=0, crawling_domain_id=None, settings=None):
                 conn.commit()
                 print(f"[-] Posao {cd_id} pao: {e}", flush=True)
                 rezultati.append({"crawling_domain_id": cd_id, "greska": str(e)})
+                if crawling_domain_id:
+                    break
+                continue
+            if statistika.get("zaustavljeno"):
+                rezultati.append(statistika)
                 if crawling_domain_id:
                     break
                 continue
