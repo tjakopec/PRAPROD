@@ -314,6 +314,12 @@ def upisi(sazetak, od, do_ts, zapisa):
                  zapis["zadnji_put_videno"], IZVOR, zapis["primjer_host"],
                  zapis["u_uzorku"])).fetchone()
             novih += 1 if red[0] else 0
+            # CT domena ulazi i u katalog domena s izvorom 'ct' (korak 5)
+            conn.execute(
+                "INSERT INTO domains (domainname, source) VALUES (%s,'ct') "
+                "ON CONFLICT (domainname) DO UPDATE SET "
+                "source = COALESCE(domains.source, 'ct')",
+                (zapis["domena"],))
             for cert in zapis["certifikati"].values():
                 conn.execute(
                     """INSERT INTO praprod_ct_certifikat
