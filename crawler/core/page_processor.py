@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlparse
 
 from core.resource_handler import _upisi_chunkove, process_and_save_resource
 from utils.anonimizator import anonimiziraj
+from utils.dokumenti import dekodiraj_tekst, popravi_mojibake
 from utils.dohvat import dohvati, sha256, spremi_content_addressed
 from utils.html_tools import parse_html
 from utils.http_tools import parse_http_date
@@ -28,9 +29,11 @@ def _dekodiraj(sadrzaj: bytes, content_type: str) -> str:
     else:
         kodiranje = m.group(1)
     try:
-        return sadrzaj.decode(kodiranje, "replace")
+        tekst = sadrzaj.decode(kodiranje)
     except (LookupError, UnicodeDecodeError):
-        return sadrzaj.decode("utf-8", "replace")
+        # deklarirani charset laze (cesto utf-8 nad cp1250/iso-8859-2)
+        tekst = dekodiraj_tekst(sadrzaj)
+    return popravi_mojibake(tekst)[0]
 
 
 def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
