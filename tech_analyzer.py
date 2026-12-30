@@ -3,9 +3,9 @@ import sys
 import json
 import re
 import psycopg
-import requests
+import urllib.request
 
-DB_CONFIG = "dbname=praprod_db user=tomislav host=127.0.0.1 port=5432"
+DB_CONFIG = os.environ.get("DATABASE_URL", "")  # iz okoline, nikad u kodu
 
 # Službeni Wappalyzer repozitorij s otvorenim pravilima za detekciju (podijeljen po slovima radi optimizacije)
 WAPPALYZER_BASE_URL = "https://raw.githubusercontent.com/wappalyzer/wappalyzer/master/src/technologies/"
@@ -16,16 +16,18 @@ def download_wappalyzer_rules():
     print("[*] Preuzimam najnovije kategorije i pravile detekcije s Wappalyzer GitHub-a...")
     
     try:
-        categories = requests.get(CATEGORIES_URL, timeout=10).json()
+        categories = json.loads(urllib.request.urlopen(CATEGORIES_URL, timeout=30).read())
         
         # Prolazimo kroz abecedu jer Wappalyzer drži datoteke strukturirane kao a.json, b.json...
         full_technologies = {}
         alphabet = "abcdefghijklmnopqrstuvwxyz_"
         for char in alphabet:
             url = f"{WAPPALYZER_BASE_URL}{char}.json"
-            resp = requests.get(url, timeout=10)
-            if resp.status_code == 200:
-                full_technologies.update(resp.json())
+            try:
+                with urllib.request.urlopen(url, timeout=30) as resp:
+                    full_technologies.update(json.loads(resp.read()))
+            except Exception:
+                continue
                 
         print(f"[+] Uspješno učitano {len(full_technologies)} globalnih tehnoloških otisaka.")
         return categories, full_technologies
@@ -63,7 +65,7 @@ def analyze_domain_data(cursor, crawling_domain_id, categories, technologies):
     # 1. Prikupljanje svih mrežnih i HTML metapodataka iz baze podataka
     cursor.execute("""
         SELECT cd.realurl, cd.server_header, cd.response_headers_jsonb, cd.cookies_jsonb,
-               (SELECT textcontent FROM page WHERE crawling_domain_id = cd.id AND level = 1 LIMIT 1) as root_html
+               (SELECT html_local_path FROM page WHERE crawling_domain_id = cd.id AND level = 1 LIMIT 1) as root_html_path
         FROM crawling_domain cd WHERE cd.id = %s;
     """, (crawling_domain_id,))
     domain_row = cursor.fetchone()
@@ -71,12 +73,18 @@ def analyze_domain_data(cursor, crawling_domain_id, categories, technologies):
     if not domain_row:
         return
         
-    real_url, server_header, response_headers, cookies, root_html = domain_row
+    real_url, server_header, response_headers, cookies, root_html_path = domain_row
     
     # Osiguravamo čiste rječnike i stringove za pretragu
     headers_dict = response_headers if isinstance(response_headers, dict) else (json.loads(response_headers or '{}'))
     cookies_list = cookies if isinstance(cookies, list) else (json.loads(cookies or '[]'))
-    root_html = root_html or ""
+    root_html = ""
+    if root_html_path:
+        try:
+            with open(root_html_path, encoding="utf-8", errors="ignore") as f:
+                root_html = f.read(2_000_000)
+        except OSError:
+            root_html = ""
     
     # Skupljamo sve jedinstvene URL-ove resursa (skripte, CSS, slike) povezane s ovom domenom
     cursor.execute("""
