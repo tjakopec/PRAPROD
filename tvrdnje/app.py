@@ -1113,6 +1113,7 @@ h1{font-size:2rem;margin:.2rem 0 1rem}h2{margin-top:0}
 .kartica-stat .veliki{font-size:2.6rem;font-weight:800;line-height:1.1}
 .kartica-stat .naziv{color:#6b6e70;font-weight:600}
 .raspored{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:1.4rem;align-items:start}
+.raspored-stupac{display:grid;grid-template-columns:1fr;gap:1.4rem}
 .panel{background:#fff;border-radius:18px;padding:1.6rem;box-shadow:0 2px 10px rgba(38,40,42,.08)}
 .oznaka{display:inline-block;background:#fbeaea;color:#cc2229;font-weight:700;border-radius:99px;
 padding:.2rem .8rem;margin-right:.4rem;font-size:.95rem}
@@ -1579,7 +1580,7 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
         sadrzaj = (f"<h1>Nadzorna ploča</h1><p>{e(naslov_paketa)} — "
                    f"{e(ime_strucnjaka(slug))}.</p>"
                    f"<div class='kartice'>{kartice}</div>{nastavi}"
-                   f"<div class='raspored'>{tablica('Tvrdnje po području', podrucja)}"
+                   f"<div class='raspored-stupac'>{tablica('Tvrdnje po području', podrucja)}"
                    f"{tablica('Tvrdnje po kategoriji', kat)}</div>{admin_panel}")
         self._posalji(self._okvir(slug, "Nadzorna ploča", sadrzaj, "/", sve, odg))
 
