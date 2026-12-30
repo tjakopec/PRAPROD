@@ -99,7 +99,7 @@ def tesseract_ocr(png):
         return ""
 
 
-def ocr_stranice(png):
+def ocr_stranice(png, bez_vision=False):
     """Vraća (alat, tekst) za jednu stranicu/sliku.
 
     Mjereno na ffosaiju 2026-12-30: Tesseract hrv+eng ~0,8 s/stranica
@@ -110,7 +110,7 @@ def ocr_stranice(png):
     alat, tekst = odaberi_tekst(kandidati)
     if alat and len(tekst) >= MIN_ZNAKOVA:
         return alat, tekst
-    for model in MODELI:
+    for model in ([] if bez_vision else MODELI):
         try:
             kandidati.append((f"vision:{model}", ollama_ocr(model, png)))
         except Exception as e:
@@ -210,7 +210,8 @@ def spremi_datoteku(sadrzaj, ext, data_dir):
 
 def kandidati(conn, limit=0, url_like=None, slike=False,
               preuzmi_nedostajuce=False):
-    uvjet_vrste = ("(pr.is_document OR pr.mime_type LIKE 'image/%')"
+    uvjet_vrste = ("(pr.is_document OR (pr.mime_type LIKE 'image/%' "
+                   "AND coalesce(pr.file_size_bytes, 0) > 20000))"
                    if slike else "pr.is_document")
     uvjet_datoteke = ("" if preuzmi_nedostajuce
                       else "AND pr.local_path IS NOT NULL")
@@ -313,7 +314,7 @@ def tvrdnja_za_dokument(conn, pr_id, url, dt_id):
     return True
 
 
-def obradi_jedan(red, data_dir, preuzmi_nedostajuce):
+def obradi_jedan(red, data_dir, preuzmi_nedostajuce, bez_vision=False):
     pr_id, url, local_path, _mime = red
     ext = ekstenzija(url, local_path or "")
     if local_path and os.path.exists(local_path):
@@ -333,7 +334,7 @@ def obradi_jedan(red, data_dir, preuzmi_nedostajuce):
         return pr_id, url, None, "", 0, "ne-moze-renderirati", local_path
     tekstovi, alati = [], []
     for png in stranice:
-        alat, tekst = ocr_stranice(png)
+        alat, tekst = ocr_stranice(png, bez_vision)
         if tekst:
             tekstovi.append(tekst)
             alati.append(alat)
@@ -356,6 +357,8 @@ def main(argv=None):
     p.add_argument("--tvrdnje", action="store_true",
                    help="stvori tvrdnju stručnjaku po dokumentu")
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--bez-vision", action="store_true",
+                   help="samo Tesseract (npr. slike, da prazne ne troše GPU)")
     args = p.parse_args(argv)
 
     import psycopg
@@ -365,12 +368,14 @@ def main(argv=None):
                   "nema_datoteke": 0, "greska": 0}
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         redovi = kandidati(conn, args.limit, args.url_like, args.slike,
-                           args.preuzmi_nedostajuce)
+                           args.preuzmi_nedostajuce,
+                                   args.bez_vision)
         statistika["kandidata"] = len(redovi)
         print(f"kandidata: {len(redovi)}", flush=True)
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             poslovi = [pool.submit(obradi_jedan, red, data_dir,
-                                   args.preuzmi_nedostajuce)
+                                   args.preuzmi_nedostajuce,
+                                   args.bez_vision)
                        for red in redovi]
             for posao in poslovi:
                 try:
