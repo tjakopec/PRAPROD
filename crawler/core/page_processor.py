@@ -1,155 +1,197 @@
-import datetime
+"""Obrada jedne HTML stranice: dohvat, sirovi HTML na disk, metapodaci,
+anonimizirani tekst, resursi/dokumenti i poveznice.
+
+Pravila vlasnika:
+- sirovi HTML uvijek na disk (content-addressed po SHA-256),
+- dokumenti se preuzimaju bez obzira na razinu pobiranja,
+- robots.txt + razmak po hostu + anonimizacija prije pohrane teksta.
+"""
+import re
 from urllib.parse import urljoin, urlparse
-from bs4 import BeautifulSoup
 
-from core.resource_handler import process_and_save_resource
-from utils.url_tools import normalize_url, is_internal_link, is_actual_subdomain
-from utils.hashing import compute_sha256
-from utils.html_tools import clean_html_text
+from core.resource_handler import _upisi_chunkove, process_and_save_resource
+from utils.anonimizator import anonimiziraj
+from utils.dohvat import dohvati, sha256, spremi_content_addressed
+from utils.html_tools import parse_html
 from utils.http_tools import parse_http_date
+from utils.url_tools import (is_actual_subdomain, is_internal_link,
+                             je_datoteka, normalize_url)
 
-def crawl_single_page(conn, cursor, crawling_domain_id, crawling_id, domain_history_id, page_record_id, current_url, parent_level, base_domain, root_domain, session, user_agent, max_level):
-    headers = {"User-Agent": user_agent}
+_CHARSET = re.compile(rb"charset=[\"']?([\w-]+)", re.I)
+
+
+def _dekodiraj(sadrzaj: bytes, content_type: str) -> str:
+    m = re.search(r"charset=([\w-]+)", content_type or "", re.I)
+    if not m:
+        m2 = _CHARSET.search(sadrzaj[:4096])
+        kodiranje = m2.group(1).decode("ascii", "ignore") if m2 else "utf-8"
+    else:
+        kodiranje = m.group(1)
     try:
-        response = session.get(current_url, headers=headers, timeout=10)
-        status_code = response.status_code
-        content_type = response.headers.get("Content-Type", "")
-        html_content = response.text
-        response_headers_dict = dict(response.headers)
+        return sadrzaj.decode(kodiranje, "replace")
+    except (LookupError, UnicodeDecodeError):
+        return sadrzaj.decode("utf-8", "replace")
+
+
+def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
+    """ctx: dict s crawling_domain_id, crawling_id, domain_history_id,
+    base_domain, root_domain, max_level, etika, settings, user_agent."""
+    cd_id = ctx["crawling_domain_id"]
+    if not ctx["etika"].smije_pobirati(page_url):
+        cur.execute(
+            "UPDATE page SET is_crawled = TRUE, robots_allowed = FALSE, "
+            "remarks = 'Blocked by robots.txt', timestamp = CURRENT_TIMESTAMP "
+            "WHERE id = %s", (page_id,))
+        conn.commit()
+        statistika["robots_blokirano"] += 1
+        return
+
+    ctx["etika"].cekaj_red(page_url)
+    try:
+        odg = dohvati(page_url, ctx["user_agent"], ctx["settings"].timeout_s,
+                      ctx["settings"].max_file_bytes)
     except Exception as e:
-        print(f"[-] Neuspješan dohvat za {current_url}: {e}")
-        cursor.execute("UPDATE page SET is_crawled = TRUE, status_code = 999 WHERE id = %s;", (page_record_id,))
+        cur.execute(
+            "UPDATE page SET is_crawled = TRUE, robots_allowed = TRUE, "
+            "status_code = 999, remarks = %s, timestamp = CURRENT_TIMESTAMP "
+            "WHERE id = %s", (f"Failed: {str(e)[:200]}", page_id))
+        conn.commit()
+        statistika["greske"] += 1
+        return
+
+    final_url = normalize_url(odg.final_url or page_url)
+    # Konačni URL nakon preusmjeravanja određuje host početne stranice vala
+    if level == 1:
+        ctx["base_domain"] = urlparse(final_url).netloc
+        cur.execute("UPDATE crawling_domain SET realurl = %s WHERE id = %s",
+                    (final_url, cd_id))
+
+    if "text/html" not in odg.content_type.lower() and odg.status == 200:
+        # URL stranice zapravo je datoteka/dokument: spremi kao resurs
+        cur.execute(
+            "UPDATE page SET is_crawled = TRUE, robots_allowed = TRUE, "
+            "status_code = %s, content_type = %s, final_url = %s, "
+            "remarks = 'Moved to page_resource', timestamp = CURRENT_TIMESTAMP "
+            "WHERE id = %s", (odg.status, odg.content_type, final_url, page_id))
+        process_and_save_resource(
+            conn, cur, cd_id, page_id, page_url, "a", ctx["etika"],
+            ctx["settings"], ctx["user_agent"], statistika)
+        conn.commit()
+        statistika["stranice"] += 1
+        return
+
+    html = _dekodiraj(odg.sadrzaj, odg.content_type)
+    putanja, otisak, novo = (None, sha256(odg.sadrzaj), False)
+    if odg.sadrzaj:
+        putanja, otisak, novo = spremi_content_addressed(
+            ctx["settings"].data_dir, "html", odg.sadrzaj, "html")
+        if novo:
+            statistika["disk_novi_bajtovi"] += len(odg.sadrzaj)
+
+    parsirano = parse_html(html)
+    tekst = anonimiziraj(parsirano.text)
+    naslov = anonimiziraj(parsirano.title) or None
+    opis = anonimiziraj(parsirano.meta_description) or None
+    izmijenjeno = parse_http_date(odg.headers)
+
+    # Duplikat sadržaja u istom valu: zabilježi, ne širi stablo
+    cur.execute(
+        "SELECT id FROM page WHERE crawling_domain_id = %s "
+        "AND page_hash_sha256 = %s AND is_crawled = TRUE AND id <> %s LIMIT 1",
+        (cd_id, otisak, page_id))
+    duplikat = cur.fetchone()
+
+    cur.execute(
+        "UPDATE page SET is_crawled = TRUE, robots_allowed = TRUE, "
+        "status_code = %s, content_type = %s, final_url = %s, title = %s, "
+        "meta_description = %s, lang = %s, textcontent = %s, "
+        "textcontent_clean = %s, gdpr_anonymized = TRUE, "
+        "html_dom_element_count = %s, page_hash_sha256 = %s, "
+        "text_hash_sha256 = %s, inline_js_bytes = %s, inline_css_bytes = %s, "
+        "html_local_path = %s, html_bytes = %s, content_modified_at = %s, "
+        "remarks = %s, timestamp = CURRENT_TIMESTAMP WHERE id = %s",
+        (odg.status, odg.content_type, final_url, naslov, opis,
+         parsirano.lang or None, tekst, tekst, parsirano.dom_count, otisak,
+         sha256(tekst.encode("utf-8")) if tekst else None,
+         parsirano.inline_js_bytes, parsirano.inline_css_bytes, putanja,
+         len(odg.sadrzaj), izmijenjeno,
+         f"Duplicate content of page ID {duplikat[0]}" if duplikat else None,
+         page_id))
+    statistika["stranice"] += 1
+    if odg.status == 200:
+        statistika["stranice_ok"] += 1
+    if duplikat or odg.status != 200:
         conn.commit()
         return
 
-    soup = BeautifulSoup(html_content, "html.parser")
+    if tekst:
+        statistika["chunkovi"] += _upisi_chunkove(cur, tekst, page_id=page_id)
 
-    # SLOJ 2: CANONICAL VALIDACIJA
-    canonical_tag = soup.find("link", rel="canonical")
-    if canonical_tag and canonical_tag.get("href"):
-        canonical_url = normalize_url(urljoin(current_url, canonical_tag["href"]))
-        if canonical_url != current_url:
-            print(f"  [CANONICAL] Preskačem rekurziju. URL je alias za primarni izvor: {canonical_url}")
-            cursor.execute("""
-                UPDATE page 
-                SET is_crawled = TRUE, status_code = 301, content_type = %s, remarks = %s, timestamp = CURRENT_TIMESTAMP
-                WHERE id = %s;
-            """, (content_type, f"SEO Canonical alias to {canonical_url}", page_record_id))
-            conn.commit()
-            return
-
-    # SLOJ 1: SHA-256 STOP-FILTER
-    page_hash = compute_sha256(html_content)
-    cursor.execute("""
-        SELECT id, url FROM page 
-        WHERE crawling_domain_id = %s AND page_hash_sha256 = %s AND is_crawled = TRUE LIMIT 1;
-    """, (crawling_domain_id, page_hash))
-    duplicate_content_record = cursor.fetchone()
-
-    if duplicate_content_record:
-        dup_id, dup_url = duplicate_content_record
-        print(f"  [STOP-FILTER] Sadržaj je 100% identičan već obrađenoj stranici ID {dup_id} ({dup_url}). Zaustavljam stablo.")
-        cursor.execute("""
-            UPDATE page 
-            SET is_crawled = TRUE, status_code = %s, content_type = %s, page_hash_sha256 = %s, remarks = %s, timestamp = CURRENT_TIMESTAMP
-            WHERE id = %s;
-        """, (status_code, content_type, page_hash, f"Duplicate content of page ID {dup_id}", page_record_id))
-        conn.commit()
-        return
-
-    text_raw = soup.get_text()
-    text_clean = clean_html_text(soup)
-    text_hash = compute_sha256(text_clean)
-    
-    dom_count = len(soup.find_all())
-    inline_js = sum(len(s.string or "") for s in soup.find_all("script") if not s.get("src"))
-    inline_css = sum(len(style.string or "") for style in soup.find_all("style") if not style.get("src"))
-
-    content_modified_at = parse_http_date(response_headers_dict)
-    if not content_modified_at:
-        meta_tag = soup.find("meta", property="article:modified_time") or \
-                   soup.find("meta", property="article:published_time") or \
-                   soup.find("meta", attrs={"name": "dcterms.modified"})
-        if meta_tag and meta_tag.get("content"):
-            try:
-                content_modified_at = datetime.datetime.fromisoformat(meta_tag["content"].replace("Z", "+00:00"))
-            except Exception:
-                pass
-
-    cursor.execute("""
-        UPDATE page 
-        SET is_crawled = TRUE, status_code = %s, content_type = %s, textcontent = %s, textcontent_clean = %s, 
-            html_dom_element_count = %s, page_hash_sha256 = %s, text_hash_sha256 = %s, inline_js_bytes = %s, inline_css_bytes = %s,
-            timestamp = CURRENT_TIMESTAMP, content_modified_at = %s
-        WHERE id = %s;
-    """, (status_code, content_type, text_raw, text_clean, dom_count, page_hash, text_hash, inline_js, inline_css, content_modified_at, page_record_id))
-    conn.commit()
-
-    # Obrada statičkih resursa
-    resource_tags = []
-    for img in soup.find_all("img", src=True): resource_tags.append((img["src"], "img"))
-    for script in soup.find_all("script", src=True): resource_tags.append((script["src"], "script"))
-    for link in soup.find_all("link", rel=lambda x: x and 'stylesheet' in x, href=True): resource_tags.append((link["href"], "link"))
-    
-    for res_url_raw, tag in resource_tags:
-        if res_url_raw.strip().lower().startswith("data:"):
-            truncated = res_url_raw.strip()[:100] + "... [Base64]"
-            cursor.execute("INSERT INTO page_resource (page_id, resource_url, resource_type, status_code, remarks) VALUES (%s, %s, %s, 888, 'Skipped: Inline Base64');", (page_record_id, truncated, 'image'))
+    # Resursi stranice (slike, skripte, stilovi...) uvijek na disk
+    vidjeni = set()
+    for sirovi_url, oznaka in parsirano.resources:
+        if not sirovi_url or sirovi_url.strip().lower().startswith(
+                ("data:", "javascript:", "mailto:", "tel:")):
             continue
-            
-        full_res_url = urljoin(current_url, res_url_raw)
-        if len(full_res_url) > 4000:
-            cursor.execute("INSERT INTO page_resource (page_id, resource_url, resource_type, status_code, remarks) VALUES (%s, %s, %s, 777, 'Skipped: Too Long URL');", (page_record_id, full_res_url, 'other'))
+        puni = normalize_url(urljoin(final_url, sirovi_url.strip()))
+        if urlparse(puni).scheme not in ("http", "https") or puni in vidjeni:
             continue
-            
-        process_and_save_resource(conn, cursor, crawling_domain_id, page_record_id, full_res_url, tag, session, user_agent)
-    conn.commit()
+        vidjeni.add(puni)
+        process_and_save_resource(
+            conn, cur, cd_id, page_id, puni, oznaka, ctx["etika"],
+            ctx["settings"], ctx["user_agent"], statistika)
 
-    # Ekstrakcija linkova
-    for a_tag in soup.find_all("a", href=True):
-        href_raw = a_tag["href"]
-        full_link_url = normalize_url(urljoin(current_url, href_raw))
-        link_text = a_tag.get_text().strip() or None
-        
-        parsed_link = urlparse(full_link_url)
-        link_domain = parsed_link.netloc.lower().strip()
-        
-        if parsed_link.scheme not in ["http", "https"]:
+    # Poveznice
+    for href, tekst_poveznice in parsirano.links:
+        if not href or href.strip().lower().startswith(
+                ("javascript:", "mailto:", "tel:", "#")):
+            continue
+        puni = normalize_url(urljoin(final_url, href.strip()))
+        parsed = urlparse(puni)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
             continue
 
-        if is_internal_link(link_domain, base_domain, root_domain):
-            if is_actual_subdomain(link_domain, base_domain, root_domain):
-                subdomain_seed_url = f"{parsed_link.scheme}://{link_domain}"
-                
-                cursor.execute("""
-                    SELECT id FROM crawling_domain 
-                    WHERE crawling_id = %s AND (realurl = %s OR realurl = %s);
-                """, (crawling_id, subdomain_seed_url, subdomain_seed_url + "/"))
-                
-                if not cursor.fetchone():
-                    cursor.execute("""
-                        INSERT INTO crawling_domain (domain_history_id, crawling_id, realurl, startdate, enddate, is_subdomain, domain_type, tld)
-                        VALUES (%s, %s, %s, NULL, NULL, TRUE, 'free_hr', 'hr');
-                    """, (domain_history_id, crawling_id, subdomain_seed_url))
-                    print(f"  [PODDOMENA] Otkrivena stvarna poddomena i poslana u red: {subdomain_seed_url}")
+        if je_datoteka(puni):
+            # Dokument/datoteka: uvijek preuzmi, bez obzira na razinu i domenu
+            if puni not in vidjeni:
+                vidjeni.add(puni)
+                process_and_save_resource(
+                    conn, cur, cd_id, page_id, puni, "a", ctx["etika"],
+                    ctx["settings"], ctx["user_agent"], statistika)
+            continue
+
+        if is_internal_link(parsed.netloc, ctx["base_domain"], ctx["root_domain"]):
+            if is_actual_subdomain(parsed.netloc, ctx["base_domain"],
+                                   ctx["root_domain"]):
+                seed = f"{parsed.scheme}://{parsed.netloc}"
+                cur.execute(
+                    "SELECT id FROM crawling_domain WHERE crawling_id = %s "
+                    "AND realurl IN (%s, %s)",
+                    (ctx["crawling_id"], seed, seed + "/"))
+                if not cur.fetchone():
+                    cur.execute(
+                        "INSERT INTO crawling_domain (domain_history_id, "
+                        "crawling_id, realurl, is_subdomain, domain_type, tld, "
+                        "status, source, category_id) VALUES (%s,%s,%s,TRUE,"
+                        "'free_hr','hr','queued','poddomena',"
+                        "(SELECT id FROM domain_category WHERE code='nepoznata'))",
+                        (ctx["domain_history_id"], ctx["crawling_id"], seed))
+                    statistika["poddomene_u_red"] += 1
                 continue
-
-            if parent_level >= max_level:
-                continue
-                
-            cursor.execute("SELECT id FROM page WHERE crawling_domain_id = %s AND url = %s LIMIT 1;", (crawling_domain_id, full_link_url))
-            if not cursor.fetchone():
-                cursor.execute("""
-                    INSERT INTO page (crawling_domain_id, url, parent_id, level, is_crawled)
-                    VALUES (%s, %s, %s, %s, FALSE);
-                """, (crawling_domain_id, full_link_url, page_record_id, parent_level + 1))
+            if level >= ctx["max_level"]:
+                continue  # stranice izvan razine se ne pobiraju (dokumenti da)
+            cur.execute(
+                "INSERT INTO page (crawling_domain_id, url, parent_id, level, "
+                "is_crawled) VALUES (%s,%s,%s,%s,FALSE) "
+                "ON CONFLICT (crawling_domain_id, url) DO NOTHING",
+                (cd_id, puni, page_id, level + 1))
         else:
-            is_sub = link_domain.endswith(root_domain) or link_domain.endswith(base_domain)
-            try:
-                cursor.execute("""
-                    INSERT INTO external_link (page_id, external_domain, external_url, link_text, is_subdomain, content_modified_at)
-                    VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING;
-                """, (page_record_id, link_domain, full_link_url, link_text, is_sub, content_modified_at))
-            except Exception:
-                pass
+            cur.execute(
+                "INSERT INTO external_link (page_id, external_domain, "
+                "external_url, link_text, is_subdomain, content_modified_at) "
+                "VALUES (%s,%s,%s,%s,FALSE,%s) "
+                "ON CONFLICT (page_id, external_url) DO NOTHING",
+                (page_id, parsed.netloc.lower(), puni,
+                 anonimiziraj(tekst_poveznice) or None, izmijenjeno))
+            statistika["vanjske_poveznice"] += 1
     conn.commit()
