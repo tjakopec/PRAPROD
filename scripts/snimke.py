@@ -158,16 +158,18 @@ def upisi(conn, r, status, datoteka="", hash_="", velicina=None,
     conn.execute(
         """INSERT INTO praprod_snimka(snapshot_id,ts,domena,url,status,
            datoteka,hash,velicina,sirina,visina,model,opis,opis_ts,greska,
-           trajanje_ms) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+           trajanje_ms,page_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+           (SELECT page_id FROM praprod_snapshot WHERE id=%s))
            ON CONFLICT (snapshot_id) DO UPDATE SET ts=EXCLUDED.ts,
            status=EXCLUDED.status, datoteka=EXCLUDED.datoteka,
            hash=EXCLUDED.hash, velicina=EXCLUDED.velicina,
            model=EXCLUDED.model, opis=EXCLUDED.opis,
            opis_ts=EXCLUDED.opis_ts, greska=EXCLUDED.greska,
-           trajanje_ms=EXCLUDED.trajanje_ms""",
+           trajanje_ms=EXCLUDED.trajanje_ms, page_id=EXCLUDED.page_id""",
         (r["id"], datetime.now(timezone.utc), r["domena"], r["url"], status,
          datoteka, hash_, velicina, SIRINA, VISINA, model, opis,
-         datetime.now(timezone.utc) if opis else None, greska, trajanje_ms))
+         datetime.now(timezone.utc) if opis else None, greska, trajanje_ms,
+         r["id"]))
 
 
 def main():
