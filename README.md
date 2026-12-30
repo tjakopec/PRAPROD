@@ -26,7 +26,14 @@ kontinuiteta, uz lokalnu analizu velikim jezičnim modelima.
   sve i statistiku po stručnjaku), pobiranje, **Promjene**
   (link rot i semantički drift iz dnevnih snapshotova, `/promjene`); u detalju
   domene (Pobiranje i Promjene) prikazuje **snimku naslovnice i vision opis
-  dizajna**
+  dizajna**; **javni dashboard** bez prijave na `/javno`
+  (hrvatski, `?lang=en` engleski) i `/javno.json`: samo agregati uzorka
+  (statusi, kategorije, tehnologije, TLS, prosjeci Lighthouse/WCAG, trend
+  dostupnosti, link rota i drifta), serverski SVG grafovi bez vanjskih
+  CDN-a, bez imena domena, tvrdnji i osobnih podataka; **Nove domene**
+  (`/nove-domene`, iza prijave): .hr domene prvi put viđene u CT logovima,
+  filtri po danu/uzorku, pretraga, statistika po danu i izdavatelju, izvoz;
+  na javnom dashboardu samo agregat po danu, bez imena
 - `scripts/generiraj_tvrdnje.py` — idempotentno generiranje paketa tvrdnji po
   stručnjaku iz snapshotova, snimki s vision opisima i pilot paketa
   (Hasenay/Horvat kontinuitet i baština, Velagić sadržaj/nakladništvo,
@@ -48,6 +55,15 @@ kontinuiteta, uz lokalnu analizu velikim jezičnim modelima.
   zapis, bez audita). U informacijskom sustavu: panel u detalju Pobiranja,
   prosjeci/najbolji/najgori u Statistici pobiranja i filtar najmanje
   Lighthouse ocjene u popisu Pobiranja.
+- `scripts/nove_domene_ct.py` — nove .hr domene iz Certificate
+  Transparency logova preko vlastitog CertStream poslužitelja na ffosaiju
+  (certstream-server-rust, samo localhost, SSE tok filtriran na "hr";
+  crt.sh upit za cijeli .hr vraća 502/timeout, provjereno 2026-12-29).
+  Sakupljač radi stalno (systemd), dnevni nadzor/izvještaj cron 05:00;
+  deduplikacija na registrabilnu domenu i SHA-256 otisak certifikata,
+  oznaka domena iz uzorka, tablice `praprod_nova_domena`,
+  `praprod_ct_certifikat` i `praprod_ct_dohvat`. "Nova" znači prvi put
+  viđena u našem praćenju, ne nužno tek registrirana (obnova certifikata)
 - `tests/` — testovi
 
 Popis svih .hr domena (CARNET) ne objavljuje se u ovom repozitoriju.

@@ -7,6 +7,6 @@ jobs:
       - name: Dohvati kod (tocan commit)
         run: |
           git clone http://100.87.78.116:3001/tjakopec/PRAPROD.git src
-          cd src && git checkout -q "$GITHUB_SHA"
+          cd src && git checkout -q "${{ github.event.pull_request.head.sha || github.sha }}"
       - name: Testovi
         run: cd src && pip install -q pytest && python -m pytest -q -p no:cacheprovider
