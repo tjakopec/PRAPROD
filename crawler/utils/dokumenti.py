@@ -4,6 +4,7 @@ PDF: pypdf ako je instaliran. DOCX/XLSX/PPTX/ODT/ODS/ODP/EPUB: zip + XML
 standardnom bibliotekom. TXT/CSV: dekodiranje. Ostalo: unsupported.
 """
 import io
+import logging
 import re
 import zipfile
 import xml.etree.ElementTree as ET
@@ -52,6 +53,8 @@ def izvuci_tekst(sadrzaj: bytes, ext: str):
                 import pypdf
             except ImportError:
                 return None, "pypdf", "", None, "unsupported", "pypdf nije instaliran"
+            # pypdf upozorenja o fontovima (fontTools) ne pune log pobiranja
+            logging.getLogger("pypdf").setLevel(logging.ERROR)
             citac = pypdf.PdfReader(io.BytesIO(sadrzaj))
             stranice = [(s.extract_text() or "") for s in citac.pages]
             return ("\n".join(stranice).strip(), "pypdf",
