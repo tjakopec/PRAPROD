@@ -35,10 +35,13 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
 - **ffosai**: bez restarta stroja bez fizičkog pristupa vlasnika; ne
   dirati Ollamu/Open WebUI/vLLM osim mjerenja; radni klonovi na disku
   (`/opt/praprod/...`, lokalno `~/workspace/tmp`), ne u `/tmp`.
-- **GitHub** tjakopec/PRAPROD (račun tjakopec provjeriti), PR po PR,
-  testovi zeleni prije mergea, Gitea CI na ffosaiju sinkronizira main.
+- **Gitea na ffosaiju je radno mjesto** (ADR 0013,
+  http://100.87.78.116:3001): grane, PR-ovi, spajanja i CI tamo, bez
+  kartica dopuštenja. GitHub tjakopec/PRAPROD je ogledalo: main se
+  nakon zelenih testova sinkronizira Gitea → GitHub (samo
+  fast-forward, nikad force; razilaženje rješava čovjek).
   Deploy na ffosai bez restarta stroja; ne prepisivati necommitani rad
-  u `/opt/praprod/repo` (dashboard/CT) — primjenjivati ciljano.
+  u `/opt/praprod/repo` — primjenjivati ciljano.
 - **Stručnjaci nisu IT ljudi**: jednostavnost potvrde tvrdnji je
   proizvod; velika slova, jasne odluke (točno/netočno/ispravak).
 - **Podaci**: CARNET popis domena nikad u javni repo; javno samo
