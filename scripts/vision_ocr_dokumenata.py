@@ -368,8 +368,7 @@ def main(argv=None):
                   "nema_datoteke": 0, "greska": 0}
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         redovi = kandidati(conn, args.limit, args.url_like, args.slike,
-                           args.preuzmi_nedostajuce,
-                                   args.bez_vision)
+                           args.preuzmi_nedostajuce)
         statistika["kandidata"] = len(redovi)
         print(f"kandidata: {len(redovi)}", flush=True)
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
