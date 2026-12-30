@@ -1,0 +1,427 @@
+"""Upravljački ekrani informacijskog sustava (korak 6, ADR 0012).
+
+Poslužiteljski renderirane stranice nad servisnim slojem
+api/upravljanje.py: valovi (CRUD, pokretanje/pauza, uvoz domena),
+domene, red poslova uživo, stablo stranica, dokumenti, RAG pretraga
+(vektorska bge-m3 + tekstualna rezerva), Poslužitelj uživo+povijest,
+šifrarnici (kategorije, stručnjaci). Sve liste: search/filter/pagination.
+Dostupno voditelju (admin); stručnjaci vide svoje tvrdnje.
+"""
+import html
+import json
+import os
+import urllib.parse
+import urllib.request
+
+try:
+    import i18n
+except ImportError:
+    from tvrdnje import i18n
+
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from api import upravljanje as api  # noqa: E402
+
+OLLAMA = os.environ.get("PRAPROD_OLLAMA_URL", "http://localhost:11434")
+
+
+def e(x):
+    return html.escape(str(x if x is not None else ""))
+
+
+def _spoji():
+    import psycopg
+    return psycopg.connect(os.environ["DATABASE_URL"])
+
+
+def _stranicenje(par, rezultat, putanja, lang):
+    page, pages = rezultat["page"], rezultat["pages"]
+    if pages <= 1:
+        return (f'<p class="meta">{i18n.t("ukupno_redova", lang)}: '
+                f'{rezultat["total"]}</p>')
+    def veza(n, oznaka):
+        p = dict(par); p["page"] = str(n)
+        return f'<a href="{putanja}?{urllib.parse.urlencode(p)}">{oznaka}</a>'
+    dijelovi = []
+    if page > 1:
+        dijelovi.append(veza(page - 1, i18n.t("prethodna", lang)))
+    dijelovi.append(f'{i18n.t("stranica_od", lang)} {page}/{pages} '
+                    f'({i18n.t("ukupno_redova", lang)} {rezultat["total"]})')
+    if page < pages:
+        dijelovi.append(veza(page + 1, i18n.t("sljedeca", lang)))
+    return '<p class="stranicenje">' + " · ".join(dijelovi) + "</p>"
+
+
+def _filtri(putanja, polja, lang):
+    """polja: [(ime, oznaka, vrijednost, opcije|None)]"""
+    dijelovi = []
+    for ime, oznaka, vrijednost, opcije in polja:
+        if opcije is not None:
+            opts = "".join(
+                f'<option value="{e(v)}"{" selected" if str(v) == str(vrijednost) else ""}>'
+                f'{e(o)}</option>' for v, o in opcije)
+            dijelovi.append(f'<label>{e(oznaka)} <select name="{ime}">{opts}</select></label>')
+        else:
+            dijelovi.append(
+                f'<label>{e(oznaka)} <input name="{ime}" value="{e(vrijednost)}"></label>')
+    return (f'<form class="filtri" method="get" action="{putanja}">'
+            + "".join(dijelovi)
+            + f'<button type="submit">{i18n.t("pretraga_oznaka", lang)}</button></form>')
+
+
+def _tablica(zaglavlja, redovi):
+    th = "".join(f"<th>{e(z)}</th>" for z in zaglavlja)
+    return (f'<div class="tab-omot"><table><thead><tr>{th}</tr></thead>'
+            f'<tbody>{"".join(redovi)}</tbody></table></div>')
+
+
+def _status(status, lang):
+    return e(i18n.t(f"status_{status}", lang))
+
+
+def _gumb(akcija, polja, oznaka):
+    skrivena = "".join(f'<input type="hidden" name="{k}" value="{e(v)}">'
+                       for k, v in polja.items())
+    return (f'<form method="post" action="/upravljanje/{akcija}" '
+            f'style="display:inline">{skrivena}'
+            f'<button type="submit">{e(oznaka)}</button></form>')
+
+
+def _kategorije(conn):
+    return api.list_categories(conn, per_page=100)["items"]
+
+
+# ------------------------------------------------------------------ ekrani
+def ekran_valovi(par, lang):
+    with _spoji() as conn:
+        rez = api.list_waves(conn, search=par.get("q", ""),
+                             status=par.get("status", ""),
+                             page=int(par.get("page", 1) or 1))
+        kategorije = _kategorije(conn)
+    redovi = []
+    for v in rez["items"]:
+        akcije = ""
+        if v["status"] != "active":
+            akcije += _gumb("val-status", {"id": v["id"], "status": "active"},
+                            i18n.t("pokreni", lang))
+        if v["status"] == "active":
+            akcije += _gumb("val-status", {"id": v["id"], "status": "paused"},
+                            i18n.t("pauziraj", lang))
+        if v["status"] != "done":
+            akcije += _gumb("val-status", {"id": v["id"], "status": "done"},
+                            i18n.t("zavrsi", lang))
+        redovi.append(
+            f'<tr><td><strong>{e(v["name"])}</strong><br>'
+            f'<span class="meta">#{v["id"]} · {e(v["description"] or "")}</span></td>'
+            f'<td>{_status(v["status"], lang)}</td><td>{v["levels_crawling"]}</td>'
+            f'<td>{v["poslovi"]} ({v["gotovi"]}✓ {v["u_tijeku"]}▶ {v["u_redu"]}… {v["pali"]}✗)</td>'
+            f'<td>{akcije}'
+            f'<form method="post" action="/upravljanje/val-uvoz">'
+            f'<input type="hidden" name="id" value="{v["id"]}">'
+            f'<textarea name="domene" rows="2" cols="24" '
+            f'placeholder="{i18n.t("uvoz_domena", lang)}"></textarea>'
+            f'<select name="kategorija">'
+            + "".join(f'<option value="{e(k["code"])}">{e(k["name_hr"])}</option>'
+                      for k in kategorije)
+            + f'</select><button type="submit">{i18n.t("uvezi", lang)}</button>'
+            f'</form></td></tr>')
+    sadrzaj = f"""<h1>{i18n.t("nav_valovi", lang)}</h1>
+{_filtri("/valovi", [("q", i18n.t("naziv", lang), par.get("q", ""), None),
+                     ("status", i18n.t("status", lang), par.get("status", ""),
+                      [("", i18n.t("sve", lang))] + [(s, i18n.t(f"status_{s}", lang))
+                       for s in ("draft", "active", "paused", "done")])], lang)}
+{_tablica([i18n.t("naziv", lang), i18n.t("status", lang), i18n.t("razine", lang),
+           i18n.t("poslovi", lang), i18n.t("akcije", lang)], redovi)}
+{_stranicenje(par, rez, "/valovi", lang)}
+<h2>{i18n.t("novi_val", lang)}</h2>
+<form method="post" action="/upravljanje/val-novi">
+<label>{i18n.t("naziv", lang)} <input name="naziv" required></label>
+<label>{i18n.t("razine", lang)} <input name="razine" type="number" value="2" min="1" max="6"></label>
+<label>{i18n.t("opis", lang)} <input name="opis"></label>
+<button type="submit">{i18n.t("stvori", lang)}</button></form>"""
+    return sadrzaj
+
+
+def ekran_domene(par, lang):
+    with _spoji() as conn:
+        rez = api.list_domains(conn, search=par.get("q", ""),
+                               category=par.get("kategorija", ""),
+                               source=par.get("izvor", ""),
+                               page=int(par.get("page", 1) or 1))
+        kategorije = _kategorije(conn)
+    redovi = [f'<tr><td><strong>{e(d["domainname"])}</strong></td>'
+              f'<td>{e(d["izvor"] or "")}</td><td>{e(d["kategorija"] or "")}</td>'
+              f'<td>{d["poslovi"]}</td>'
+              f'<td>{e(str(d["zadnje_pobiranje"] or "")[:16])}</td></tr>'
+              for d in rez["items"]]
+    return f"""<h1>{i18n.t("nav_domene", lang)}</h1>
+{_filtri("/domene", [("q", i18n.t("domena", lang), par.get("q", ""), None),
+                     ("kategorija", i18n.t("kategorija", lang), par.get("kategorija", ""),
+                      [("", i18n.t("sve", lang))] + [(k["code"], k["name_hr"]) for k in kategorije]),
+                     ("izvor", i18n.t("izvor", lang), par.get("izvor", ""),
+                      [("", i18n.t("sve", lang))] + [(s, s) for s in
+                       ("uzorak", "puls", "ct", "poddomena", "uvoz", "pilot")])], lang)}
+{_tablica([i18n.t("domena", lang), i18n.t("izvor", lang), i18n.t("kategorija", lang),
+           i18n.t("poslovi", lang), i18n.t("zadnje_pobiranje", lang)], redovi)}
+{_stranicenje(par, rez, "/domene", lang)}"""
+
+
+def ekran_red(par, lang):
+    with _spoji() as conn:
+        uzivo = api.live_status(conn)
+        rez = api.list_jobs(conn, search=par.get("q", ""),
+                            status=par.get("status", ""),
+                            wave_id=int(par["val"]) if par.get("val") else None,
+                            category=par.get("kategorija", ""),
+                            page=int(par.get("page", 1) or 1))
+        valovi = api.list_waves(conn, per_page=100)["items"]
+        kategorije = _kategorije(conn)
+    kartice = "".join(
+        f'<div class="kartica-stat"><div class="veliki">{e(str(v))}</div>'
+        f'<div class="naziv">{e(k)}</div></div>'
+        for k, v in uzivo["ukupno"].items())
+    tijeku = "".join(
+        f'<li><strong>{e(r["domainname"])}</strong> · {e(r["locked_by"] or "")} · '
+        f'{r["gotove"]}/{r["ukupno"]}</li>' for r in uzivo["u_tijeku"])
+    redovi = []
+    for j in rez["items"]:
+        akcije = ""
+        if j["status"] in ("running", "queued"):
+            akcije += _gumb("posao-status", {"id": j["id"], "status": "paused"},
+                            i18n.t("pauziraj", lang))
+        if j["status"] in ("paused", "failed", "cancelled"):
+            akcije += _gumb("posao-status", {"id": j["id"], "status": "queued"},
+                            i18n.t("nastavi", lang))
+        if j["status"] not in ("done", "cancelled"):
+            akcije += _gumb("posao-status", {"id": j["id"], "status": "cancelled"},
+                            i18n.t("otkazi", lang))
+            akcije += _gumb("posao-status", {"id": j["id"], "status": "skipped"},
+                            i18n.t("preskoci", lang))
+        redovi.append(
+            f'<tr><td><strong>{e(j["domainname"])}</strong><br>'
+            f'<span class="meta">#{j["id"]} · {e(j["val"])} · {e(j["source"] or "")}'
+            f'{"<br>" + e(j["last_error"]) if j["last_error"] else ""}</span></td>'
+            f'<td>{_status(j["status"], lang)}</td>'
+            f'<td>{j["stranice_gotove"]}/{j["stranice"]}</td>'
+            f'<td>{j["resursi"]}</td><td>{j["dokumenti"]}</td>'
+            f'<td><form method="post" action="/upravljanje/posao-prioritet">'
+            f'<input type="hidden" name="id" value="{j["id"]}">'
+            f'<input name="prioritet" type="number" value="{j["priority"]}" size="3">'
+            f'<button type="submit">{i18n.t("spremi", lang)}</button></form></td>'
+            f'<td>{akcije}</td></tr>')
+    return f"""<h1>{i18n.t("nav_red", lang)} · {i18n.t("uzivo", lang)}</h1>
+<div class="kartice">{kartice}</div>
+<p class="meta">{e(json.dumps(uzivo["poslovi_po_statusu"], ensure_ascii=False))}</p>
+<ul>{tijeku}</ul>
+{_filtri("/red", [("q", i18n.t("domena", lang), par.get("q", ""), None),
+                  ("status", i18n.t("status", lang), par.get("status", ""),
+                   [("", i18n.t("sve", lang))] + [(s, i18n.t(f"status_{s}", lang)) for s in
+                    ("queued", "running", "paused", "done", "failed", "cancelled", "skipped")]),
+                  ("val", i18n.t("val", lang), par.get("val", ""),
+                   [("", i18n.t("sve", lang))] + [(v["id"], v["name"]) for v in valovi]),
+                  ("kategorija", i18n.t("kategorija", lang), par.get("kategorija", ""),
+                   [("", i18n.t("sve", lang))] + [(k["code"], k["name_hr"]) for k in kategorije])], lang)}
+{_tablica([i18n.t("domena", lang), i18n.t("status", lang), i18n.t("nav_stranice", lang),
+           "resursi", i18n.t("nav_dokumenti", lang), i18n.t("prioritet", lang),
+           i18n.t("akcije", lang)], redovi)}
+{_stranicenje(par, rez, "/red", lang)}
+<script>setTimeout(function(){{if(!document.querySelector('input:focus,textarea:focus'))location.reload();}},30000);</script>"""
+
+
+def ekran_stranice(par, lang):
+    with _spoji() as conn:
+        rez = api.list_pages(conn, search=par.get("q", ""),
+                             job_id=int(par["posao"]) if par.get("posao") else None,
+                             level=int(par["razina"]) if par.get("razina") else None,
+                             status_code=int(par["http"]) if par.get("http") else None,
+                             page=int(par.get("page", 1) or 1))
+    redovi = []
+    for p in rez["items"]:
+        uvlaka = "&nbsp;&nbsp;&nbsp;" * max(int(p["level"] or 1) - 1, 0)
+        redovi.append(
+            f'<tr><td>{uvlaka}<a href="{e(p["url"])}">{e(p["title"] or p["url"])}</a><br>'
+            f'<span class="meta">{e(p["url"])}</span></td>'
+            f'<td>{e(p["domainname"])}</td><td>{p["level"]}</td>'
+            f'<td>{e(str(p["status_code"] or ""))}</td>'
+            f'<td>{e(p["lang"] or "")}</td>'
+            f'<td>{e(str(p["html_bytes"] or ""))}</td></tr>')
+    return f"""<h1>{i18n.t("nav_stranice", lang)}</h1>
+{_filtri("/stranice", [("q", i18n.t("pretraga_oznaka", lang), par.get("q", ""), None),
+                       ("posao", i18n.t("poslovi", lang) + " #", par.get("posao", ""), None),
+                       ("razina", i18n.t("razina", lang), par.get("razina", ""),
+                        [("", i18n.t("sve", lang)), ("1", "1"), ("2", "2"), ("3", "3")]),
+                       ("http", "HTTP", par.get("http", ""), None)], lang)}
+{_tablica([i18n.t("naslov_stranice", lang), i18n.t("domena", lang),
+           i18n.t("razina", lang), "HTTP", i18n.t("jezik_stranice", lang), "HTML B"], redovi)}
+{_stranicenje(par, rez, "/stranice", lang)}"""
+
+
+def ekran_dokumenti(par, lang):
+    with _spoji() as conn:
+        rez = api.list_documents(conn, search=par.get("q", ""),
+                                 job_id=int(par["posao"]) if par.get("posao") else None,
+                                 page=int(par.get("page", 1) or 1))
+    redovi = [f'<tr><td><a href="{e(d["resource_url"])}">{e(d["resource_url"])}</a><br>'
+              f'<span class="meta">{e(d["local_path"] or "")}</span></td>'
+              f'<td>{e(d["file_type"] or "")}</td>'
+              f'<td>{e(str(d["file_size_bytes"] or ""))}</td>'
+              f'<td>{e(d["tekst_status"] or "—")} '
+              f'({e(str(d["char_count"] or 0))} {i18n.t("znakova", lang)})</td></tr>'
+              for d in rez["items"]]
+    return f"""<h1>{i18n.t("nav_dokumenti", lang)}</h1>
+{_filtri("/dokumenti", [("q", i18n.t("pretraga_oznaka", lang), par.get("q", ""), None),
+                        ("posao", i18n.t("poslovi", lang) + " #", par.get("posao", ""), None)], lang)}
+{_tablica([i18n.t("datoteka", lang), i18n.t("tip", lang), i18n.t("velicina", lang),
+           i18n.t("tekst_status", lang)], redovi)}
+{_stranicenje(par, rez, "/dokumenti", lang)}"""
+
+
+def _embedding_upita(upit):
+    req = urllib.request.Request(
+        OLLAMA + "/api/embed",
+        data=json.dumps({"model": "bge-m3", "input": [upit]}).encode(),
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)["embeddings"][0]
+
+
+def ekran_rag(par, lang):
+    upit = par.get("q", "").strip()
+    rezultati, nacin = [], ""
+    if upit:
+        with _spoji() as conn:
+            try:
+                rezultati = api.search_chunks_vector(
+                    conn, _embedding_upita(upit), limit=20)
+                nacin = "bge-m3 vector"
+            except Exception:
+                rezultati = api.search_chunks(conn, upit)["items"]
+                nacin = "tekst / text"
+    redovi = []
+    for r in rezultati:
+        veza = r.get("page_url") or r.get("document_url") or ""
+        slicnost = (f'{r["slicnost"]:.3f}' if r.get("slicnost") is not None else "")
+        redovi.append(
+            f'<tr><td>{e(r["isjecak"])}<br><span class="meta">'
+            f'<a href="{e(veza)}">{e(veza)}</a></span></td>'
+            f'<td>{slicnost}</td></tr>')
+    tijelo = (_tablica([i18n.t("nav_rag", lang), i18n.t("slicnost", lang)], redovi)
+              if redovi else
+              (f'<p>{i18n.t("nema_rezultata", lang)}</p>' if upit else ""))
+    return f"""<h1>{i18n.t("nav_rag", lang)}</h1>
+<p class="meta">{i18n.t("rag_upit", lang)}{" · " + e(nacin) if nacin else ""}</p>
+{_filtri("/rag", [("q", i18n.t("pretraga_oznaka", lang), upit, None)], lang)}
+{tijelo}"""
+
+
+def ekran_posluzitelj(par, lang):
+    with _spoji() as conn:
+        zadnje = api.latest_server_metric(conn) or {}
+        povijest = api.list_server_metrics(conn, page=int(par.get("page", 1) or 1),
+                                           per_page=50)
+    def vrijednost(k):
+        v = zadnje.get(k)
+        return e(json.dumps(v, ensure_ascii=False)[:600] if isinstance(v, (dict, list))
+                 else str(v if v is not None else ""))
+    kljucevi = [k for k in zadnje if k not in ("id",)]
+    kartice = "".join(
+        f'<div class="kartica-stat"><div class="naziv">{e(k)}</div>'
+        f'<div>{vrijednost(k)}</div></div>' for k in kljucevi[:14])
+    redovi = [f'<tr><td>{e(str(m.get("measured_at", ""))[:16])}</td>'
+              f'<td>{e(str(m.get("cpu_percent", "")))}</td>'
+              f'<td>{round((m.get("ram_used_bytes") or 0)/2**30,1)} GiB</td>'
+              f'<td>{e(str(m.get("load1", "")))}</td></tr>'
+              for m in povijest["items"]]
+    return f"""<h1>{i18n.t("nav_posluzitelj", lang)}</h1>
+<h2>{i18n.t("posluzitelj_uzivo", lang)}</h2>
+<div class="kartice">{kartice}</div>
+<h2>{i18n.t("posluzitelj_povijest", lang)}</h2>
+{_tablica([i18n.t("mjerenje", lang), "CPU %", "RAM", "load"], redovi)}
+{_stranicenje(par, povijest, "/posluzitelj", lang)}
+<script>setTimeout(function(){{location.reload();}},60000);</script>"""
+
+
+def ekran_sifrarnici(par, lang):
+    with _spoji() as conn:
+        kategorije = api.list_categories(conn, search=par.get("q", ""),
+                                         per_page=100)["items"]
+        strucnjaci = api.list_experts(conn, per_page=100)["items"]
+    redovi_kat = [
+        f'<tr><td>{e(k["code"])}</td><td>{e(k["name_hr"])}</td>'
+        f'<td>{e(k["name_en"] or "")}</td><td>{e(k["name_uk"] or "")}</td>'
+        f'<td>{k["sort_order"]}</td><td>{"✓" if k["is_active"] else "—"}</td></tr>'
+        for k in kategorije]
+    redovi_str = [
+        f'<tr><td>{e(s["slug"])}</td><td>{e(s["full_name"])}</td>'
+        f'<td>{e(s["area"] or "")}</td><td>{"admin" if s["is_admin"] else ""}</td>'
+        f'<td>{"✓" if s["is_active"] else "—"}</td></tr>' for s in strucnjaci]
+    return f"""<h1>{i18n.t("nav_sifrarnici", lang)}</h1>
+<h2>{i18n.t("kategorije", lang)}</h2>
+{_tablica([i18n.t("kod", lang), "hr", "en", "uk", i18n.t("redoslijed", lang),
+           i18n.t("aktivan", lang)], redovi_kat)}
+<form method="post" action="/upravljanje/kategorija">
+<label>{i18n.t("kod", lang)} <input name="kod" required></label>
+<label>hr <input name="name_hr" required></label>
+<label>en <input name="name_en"></label>
+<label>uk <input name="name_uk"></label>
+<label>{i18n.t("redoslijed", lang)} <input name="sort_order" type="number" value="0"></label>
+<button type="submit">{i18n.t("spremi", lang)}</button></form>
+<h2>{i18n.t("strucnjaci", lang)}</h2>
+{_tablica(["slug", i18n.t("naziv", lang), i18n.t("podrucje", lang), "admin",
+           i18n.t("aktivan", lang)], redovi_str)}
+<form method="post" action="/upravljanje/strucnjak">
+<label>slug <input name="slug" required></label>
+<label>{i18n.t("naziv", lang)} <input name="full_name" required></label>
+<label>{i18n.t("podrucje", lang)} <input name="area"></label>
+<button type="submit">{i18n.t("spremi", lang)}</button></form>"""
+
+
+EKRANI = {
+    "/valovi": ekran_valovi,
+    "/domene": ekran_domene,
+    "/red": ekran_red,
+    "/stranice": ekran_stranice,
+    "/dokumenti": ekran_dokumenti,
+    "/rag": ekran_rag,
+    "/posluzitelj": ekran_posluzitelj,
+    "/sifrarnici": ekran_sifrarnici,
+}
+
+
+def obradi_akciju(akcija, podaci, actor):
+    """POST akcije upravljanja; vraca putanju za preusmjeravanje."""
+    def v(ime, zadano=""):
+        return podaci.get(ime, [zadano])[0]
+    with _spoji() as conn:
+        if akcija == "val-novi":
+            api.create_wave(conn, v("naziv"), int(v("razine", "2") or 2),
+                            v("opis") or None, actor=actor)
+            return "/valovi"
+        if akcija == "val-status":
+            api.set_wave_status(conn, int(v("id")), v("status"), actor=actor)
+            return "/valovi"
+        if akcija == "val-uvoz":
+            domene = [d for d in v("domene").replace(",", "\n").splitlines()
+                      if d.strip()]
+            api.import_domains(conn, int(v("id")), domene,
+                               category=v("kategorija", "nepoznata"),
+                               source="uvoz", actor=actor)
+            return "/red"
+        if akcija == "posao-status":
+            api.set_job_status(conn, int(v("id")), v("status"), actor=actor)
+            return "/red"
+        if akcija == "posao-prioritet":
+            api.set_job_priority(conn, int(v("id")),
+                                 int(v("prioritet", "0") or 0), actor=actor)
+            return "/red"
+        if akcija == "kategorija":
+            api.upsert_category(conn, v("kod"), v("name_hr"), v("name_en"),
+                                v("name_uk"),
+                                sort_order=int(v("sort_order", "0") or 0),
+                                actor=actor)
+            return "/sifrarnici"
+        if akcija == "strucnjak":
+            api.upsert_expert(conn, v("slug"), v("full_name"), v("area"),
+                              actor=actor)
+            return "/sifrarnici"
+    raise ValueError(f"nepoznata akcija: {akcija}")

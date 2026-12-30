@@ -132,20 +132,22 @@ def set_wave_status(conn, wave_id, status, actor="sustav"):
 
 
 # ---------------------------------------------------------------- domene
-def list_domains(conn, search="", category="", page=1, per_page=20):
+def list_domains(conn, search="", category="", source="", page=1, per_page=20):
     uvjeti, parametri = ["TRUE"], []
     if search:
         uvjeti.append("d.domainname ILIKE %s"); parametri.append(f"%{search}%")
     if category:
         uvjeti.append("kat.code = %s"); parametri.append(category)
+    if source:
+        uvjeti.append("d.source = %s"); parametri.append(source)
     sql = (
-        "SELECT d.id, d.domainname, kat.code AS kategorija, "
+        "SELECT d.id, d.domainname, d.source AS izvor, kat.code AS kategorija, "
         "count(DISTINCT cd.id) AS poslovi, max(cd.enddate) AS zadnje_pobiranje "
         "FROM domains d "
         "LEFT JOIN domain_history dh ON dh.domain_id = d.id "
         "LEFT JOIN crawling_domain cd ON cd.domain_history_id = dh.id "
         "LEFT JOIN domain_category kat ON kat.id = cd.category_id "
-        f"WHERE {' AND '.join(uvjeti)} GROUP BY d.id, kat.code "
+        f"WHERE {' AND '.join(uvjeti)} GROUP BY d.id, d.source, kat.code "
         "ORDER BY d.domainname")
     return _popis(conn, sql, parametri, page, per_page)
 
@@ -341,9 +343,28 @@ def list_documents(conn, search="", job_id=None, page=1, per_page=20):
     return _popis(conn, sql, parametri, page, per_page)
 
 
+def search_chunks_vector(conn, embedding, limit=20):
+    """RAG vektorska pretraga: kosinusna udaljenost (pgvector HNSW)."""
+    literal = "[" + ",".join(repr(float(x)) for x in embedding) + "]"
+    sql = (
+        "SELECT tc.id, tc.page_id, tc.document_text_id, tc.chunk_index, "
+        "left(tc.chunk_text, 500) AS isjecak, tc.embedding_model, "
+        "p.url AS page_url, pr.resource_url AS document_url, "
+        "1 - (tc.embedding <=> %s::vector) AS slicnost "
+        "FROM text_chunk tc "
+        "LEFT JOIN page p ON p.id = tc.page_id "
+        "LEFT JOIN document_text dt ON dt.id = tc.document_text_id "
+        "LEFT JOIN page_resource pr ON pr.id = dt.page_resource_id "
+        "WHERE tc.embedding IS NOT NULL "
+        "ORDER BY tc.embedding <=> %s::vector LIMIT %s")
+    with conn.cursor() as cur:
+        cur.execute(sql, (literal, literal, int(limit)))
+        stupci = [d.name for d in cur.description]
+        return [dict(zip(stupci, r)) for r in cur.fetchall()]
+
+
 def search_chunks(conn, query, page=1, per_page=20):
-    """RAG pretraga: tekstualna sada, vektorska kad embeddingi budu punjeni
-    (text_chunk.embedding vector(1024) + HNSW indeks već postoje)."""
+    """RAG tekstualna pretraga chunkova (rezerva uz vektorsku)."""
     sql = (
         "SELECT tc.id, tc.page_id, tc.document_text_id, tc.chunk_index, "
         "left(tc.chunk_text, 500) AS isjecak, tc.embedding_model, "

@@ -36,8 +36,9 @@ try:
     import saml_prijava
     import branding
     import i18n
+    import upravljanje_ui
 except ImportError:  # pokretanje iz korijena repozitorija (testovi)
-    from tvrdnje import saml_prijava, branding, i18n
+    from tvrdnje import saml_prijava, branding, i18n, upravljanje_ui
 
 KOD = os.environ.get("TVRDNJE_KOD", "")
 KODOVI_ENV = os.environ.get("TVRDNJE_KODOVI", "")
@@ -109,7 +110,33 @@ def slug_iz_kolacica(vrijednost):
                          hashlib.sha256).hexdigest()[:32]
     return slug if hmac.compare_digest(potpis, ocekivani) else ""
 
+def tvrdnje_iz_baze():
+    """Tvrdnje iz baze (claim + expert + dokaz FK), korak 7."""
+    if not DATABASE_URL:
+        return []
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            redovi = conn.execute(
+                "SELECT cl.legacy_id AS id, cl.area AS podrucje, "
+                "cl.domain_name AS domena, cl.url, cl.claim_text AS tvrdnja, "
+                "cl.evidence_text AS dokaz, cl.source AS izvor_tip, "
+                "e.slug AS strucnjak, e.full_name AS strucnjak_ime, "
+                "kat.code AS kategorija, ev.page_id, ev.crawling_domain_id "
+                "FROM claim cl JOIN expert e ON e.id = cl.expert_id "
+                "LEFT JOIN claim_evidence ev ON ev.claim_id = cl.id "
+                "LEFT JOIN crawling_domain cd ON cd.id = ev.crawling_domain_id "
+                "LEFT JOIN domain_category kat ON kat.id = cd.category_id "
+                "WHERE cl.status <> 'withdrawn' ORDER BY cl.legacy_id").fetchall()
+        return [dict(r) for r in redovi]
+    except Exception:
+        return []
+
 def tvrdnje():
+    iz_baze = tvrdnje_iz_baze()
+    if iz_baze:
+        return iz_baze
     for datoteka in (DATOTEKA, PILOT_DATOTEKA):
         try:
             with open(datoteka, encoding="utf-8") as f:
@@ -139,7 +166,30 @@ def baza():
     c.commit()
     return c
 
+def odgovori_iz_baze():
+    """{slug: {legacy_id: odgovor}} iz claim_answer (korak 7)."""
+    if not DATABASE_URL:
+        return {}
+    try:
+        import psycopg
+        rez = {}
+        with psycopg.connect(DATABASE_URL) as conn:
+            for tid, slug, odluka, ispravak, ts in conn.execute(
+                    "SELECT cl.legacy_id, e.slug, ca.decision, "
+                    "ca.correction_text, ca.updated_at FROM claim_answer ca "
+                    "JOIN claim cl ON cl.id = ca.claim_id "
+                    "JOIN expert e ON e.id = ca.expert_id"):
+                rez.setdefault(slug, {})[tid] = {
+                    "odluka": odluka, "ispravak": ispravak or "",
+                    "ts": str(ts)}
+        return rez
+    except Exception:
+        return {}
+
 def odgovori(slug):
+    iz_baze = odgovori_iz_baze()
+    if iz_baze:
+        return iz_baze.get(slug, {})
     c = baza()
     return {r[0]: {"odluka": r[1], "ispravak": r[2] or "", "ts": r[3]}
             for r in c.execute(
@@ -147,6 +197,9 @@ def odgovori(slug):
 
 def odgovori_svi():
     """{slug: {tvrdnja_id: odgovor}} za sve stručnjake (admin statistika)."""
+    iz_baze = odgovori_iz_baze()
+    if iz_baze:
+        return iz_baze
     c = baza()
     rez = {}
     for tid, slug, odluka, ispravak, ts in c.execute(
@@ -1158,11 +1211,18 @@ class Handler(BaseHTTPRequestHandler):
         postotak = int(100 * st["obradeno"] / max(st["ukupno"], 1))
         stavke = [("/", i18n.t("nav_nadzorna", lang), ""), ("/tvrdnje", i18n.t("nav_tvrdnje", lang), st["neobradeno"]),
                   ("/pobiranje", i18n.t("nav_pobiranje", lang), ""), ("/promjene", i18n.t("nav_promjene", lang), ""),
-                  ("/nove-domene", "Nove domene", ""),
+                  ("/nove-domene", i18n.t("nav_nove_domene", lang), ""),
                   ("/statistika", i18n.t("nav_statistika", lang), ""),
                   ("/w3c", i18n.t("nav_w3c", lang), ""),
                   ("/postkvantna", i18n.t("nav_postkvantna", lang), ""),
                   ("/izvoz", i18n.t("nav_izvoz", lang), "")]
+        if je_admin(slug):
+            stavke += [(u, i18n.t(k, lang), "") for u, k in (
+                ("/valovi", "nav_valovi"), ("/domene", "nav_domene"),
+                ("/red", "nav_red"), ("/stranice", "nav_stranice"),
+                ("/dokumenti", "nav_dokumenti"), ("/rag", "nav_rag"),
+                ("/posluzitelj", "nav_posluzitelj"),
+                ("/sifrarnici", "nav_sifrarnici"))]
         nav = "".join(
             f'<a href="{u}" class="{"aktivno" if aktivno == u else ""}">{n}'
             f'{f"<span class=broj>{b}</span>" if b != "" else ""}</a>' for u, n, b in stavke)
@@ -1292,6 +1352,21 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
             self._nove_domene(slug, sve, odg, par)
         elif url.path in ("/nove-domene/izvoz.csv", "/nove-domene/izvoz.json"):
             self._nove_domene_izvoz(par, url.path.endswith(".csv"))
+        elif url.path in upravljanje_ui.EKRANI:
+            lang = self._jezik()
+            if not je_admin(slug):
+                self._posalji(self._okvir(
+                    slug, i18n.t("upravljanje", lang),
+                    f"<h1>{i18n.t('upravljanje', lang)}</h1>"
+                    f"<p>{i18n.t('samo_admin', lang)}</p>",
+                    url.path, sve, odg))
+            else:
+                try:
+                    sadrzaj = upravljanje_ui.EKRANI[url.path](par, lang)
+                except Exception as ex:
+                    sadrzaj = f'<p class="greska">{e(ex)}</p>'
+                self._posalji(self._okvir(slug, i18n.t("upravljanje", lang),
+                                          sadrzaj, url.path, sve, odg))
         elif url.path == "/statistika":
             self._statistika(slug, sve, odg)
         elif url.path == "/w3c":
@@ -2236,6 +2311,19 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
                                     "Set-Cookie": f"strucnjak={potpisani_kolacic(slug)}; "
                                                   "Path=/; HttpOnly; SameSite=Lax"})
             return
+        if self.path.startswith("/upravljanje/"):
+            slug = self._slug()
+            if not slug or not je_admin(slug):
+                self._posalji("Samo voditelj projekta.", 403)
+                return
+            try:
+                cilj = upravljanje_ui.obradi_akciju(
+                    self.path[len("/upravljanje/"):], podaci, slug)
+            except Exception as ex:
+                self._posalji(f"Greška: {e(ex)}", 400)
+                return
+            self._posalji("", 303, {"Location": cilj})
+            return
         if self.path == "/odgovor":
             slug = self._slug()
             if not slug:
@@ -2258,10 +2346,28 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
             if tvrdnja.get("strucnjak") != slug:
                 self._posalji("Ova tvrdnja pripada drugom stručnjaku.", 403)
                 return
+            ispravak = podaci.get("ispravak", [""])[0].strip()
+            # primarno claim_answer u PostgreSQL-u (korak 7)
+            try:
+                import psycopg
+                with psycopg.connect(DATABASE_URL) as conn:
+                    conn.execute(
+                        "INSERT INTO claim_answer (claim_id, expert_id, "
+                        "decision, correction_text) SELECT cl.id, e.id, %s, %s "
+                        "FROM claim cl, expert e WHERE cl.legacy_id = %s "
+                        "AND e.slug = %s ON CONFLICT (claim_id, expert_id) "
+                        "DO UPDATE SET decision = EXCLUDED.decision, "
+                        "correction_text = EXCLUDED.correction_text, "
+                        "updated_at = CURRENT_TIMESTAMP",
+                        (odluka, ispravak, tid, slug))
+                    conn.execute(
+                        "UPDATE claim SET status = 'answered' "
+                        "WHERE legacy_id = %s", (tid,))
+            except Exception:
+                pass
             c = baza()
             c.execute("INSERT OR REPLACE INTO odgovori(tvrdnja_id,strucnjak,odluka,ispravak) "
-                      "VALUES (?,?,?,?)",
-                      (tid, slug, odluka, podaci.get("ispravak", [""])[0].strip()))
+                      "VALUES (?,?,?,?)", (tid, slug, odluka, ispravak))
             c.commit()
             kontekst = podaci.get("kontekst", [""])[0]
             if not re.fullmatch(r"(\?[A-Za-z0-9_=&%+.-]*)?", kontekst):
