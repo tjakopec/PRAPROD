@@ -1,0 +1,70 @@
+# Migracije baze
+
+Vlasnikova shema je `database.sql` (izvor istine za izvorne tablice).
+`praprod_snapshot` je arhiva dnevnog pulsa početnih stranica i ne dira se.
+Promjene sheme idu kao idempotentne SQL datoteke u ovoj mapi, redom po broju.
+
+## Pokretanje (ffosai)
+
+Migracije se pokreću kao vlasnik baze (`postgres`), jer su izvorne tablice
+u njegovu vlasništvu. Aplikacijska rola `praprod` dobiva DML prava u migraciji.
+
+```sh
+cd /opt/praprod/repo
+sudo -u postgres psql -d praprod_db -v ON_ERROR_STOP=1 -f migracije/001_shema_korak1.sql
+```
+
+Ili pokretač koji primjenjuje sve migracije redom i bilježi ih u
+`schema_migracija` (treba `DATABASE_URL` vlasnika baze u okolini):
+
+```sh
+DATABASE_URL=postgresql://postgres@localhost/praprod_db \
+  /opt/praprod/venv/bin/python scripts/primijeni_migracije.py
+```
+
+Provjera:
+
+```sh
+sudo -u postgres psql -d praprod_db -c "\dx" -c "\dt"
+sudo -u postgres psql -d praprod_db -Atc "select name, applied_at from schema_migracija order by name;"
+```
+
+## 001_shema_korak1.sql
+
+- `vector` ekstenzija (paket `postgresql-16-pgvector`).
+- `page_digital_continuity_security` prema `database.sql` (nedostajala je)
+  s HNSW indeksom na `page_text_vector vector(1024)`.
+- `page`: `title`, `meta_description`, `lang`, `final_url`,
+  `robots_allowed`, `html_local_path`, `html_bytes`;
+  jedinstveno `(crawling_domain_id, url)`.
+- `crawling_domain`: `status` (red poslova: queued/running/done/failed/
+  blocked_robots/skipped), `category_id` (FK na šifrarnik), `source`,
+  `priority`, `attempts`, `locked_by`, `locked_at`, `last_error`.
+- `domain_category`: šifrarnik kategorija (hr/en/uk), početno punjenje.
+- `page_resource`: `crawling_domain_id` (deduplikacija unutar vala),
+  `is_document`, `downloaded_at`; jedinstveno `(page_id, resource_url)`.
+- `external_link`: jedinstveno `(page_id, external_url)`.
+- `document_text`: izvučeni (anonimizirani) tekst dokumenta, alat i verzija,
+  broj stranica/znakova, hash; jedinstveno po resursu, alatu i verziji.
+- `text_chunk`: dio teksta stranice ili dokumenta (točno jedno),
+  `embedding vector(1024)` + HNSW indeks.
+- Tvrdnje u bazi: `expert` (početno punjenje stručnjaka), `claim`,
+  `claim_evidence` (FK na page/document_text/text_chunk/crawling_domain),
+  `claim_answer` (tocno/netocno/ispravak, jedinstveno po tvrdnji i stručnjaku).
+- Prava: rola `praprod` SELECT/INSERT/UPDATE/DELETE + sekvence,
+  i default privileges za buduće tablice.
+
+## Rollback
+
+Migracija je aditivna (nove tablice/stupci/indeksi, bez brisanja podataka),
+pa je siguran rollback: ne koristiti nove objekte. Fizičko uklanjanje samo
+ručno i tek nakon provjere da u novim tablicama nema podataka, npr.:
+
+```sql
+-- oprezno, samo ako su tablice prazne:
+-- DROP TABLE claim_answer, claim_evidence, claim, expert,
+--            text_chunk, document_text, page_digital_continuity_security;
+-- ALTER TABLE page DROP COLUMN title, DROP COLUMN meta_description, ...;
+```
+
+Ekstenzija `vector` se ne uklanja (koriste je i budući embeddingi).
