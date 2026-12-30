@@ -130,6 +130,13 @@ def main():
     ok=sum(1 for z in rezultati if z["status"]==200)
     print(f"snapshot {ts.isoformat()}: {len(rezultati)} domena, HTTP 200: {ok}, "
           f"embedding: {sum(1 for z in rezultati if z['embedding'])}")
+    # Dnevni puls i u tablice pobiranja (val Dnevni puls -> page, korak 5)
+    try:
+        import povezi_puls
+        with psycopg.connect(DB) as conn:
+            print("povezi_puls:", povezi_puls.povezi(conn))
+    except Exception as e:
+        print(f"povezi_puls nije uspio: {e}")
 
 if __name__=="__main__":
     main()

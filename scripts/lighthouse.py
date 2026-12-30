@@ -194,9 +194,9 @@ def upisi(conn, r, status, rez=None, greska="", trajanje_ms=None):
         """INSERT INTO praprod_lighthouse(snapshot_id,ts,domena,url,status,
            final_url,performance,accessibility,best_practices,seo,lcp_ms,
            cls,tbt_ms,fcp_ms,si_ms,tti_ms,wcag,wcag_broj,
-           lighthouse_verzija,greska,trajanje_ms)
+           lighthouse_verzija,greska,trajanje_ms,page_id)
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
-           %s,%s,%s)
+           %s,%s,%s,(SELECT page_id FROM praprod_snapshot WHERE id=%s))
            ON CONFLICT (snapshot_id) DO UPDATE SET ts=EXCLUDED.ts,
            status=EXCLUDED.status, final_url=EXCLUDED.final_url,
            performance=EXCLUDED.performance,
@@ -207,7 +207,7 @@ def upisi(conn, r, status, rez=None, greska="", trajanje_ms=None):
            si_ms=EXCLUDED.si_ms, tti_ms=EXCLUDED.tti_ms,
            wcag=EXCLUDED.wcag, wcag_broj=EXCLUDED.wcag_broj,
            lighthouse_verzija=EXCLUDED.lighthouse_verzija,
-           greska=EXCLUDED.greska, trajanje_ms=EXCLUDED.trajanje_ms""",
+           greska=EXCLUDED.greska, trajanje_ms=EXCLUDED.trajanje_ms, page_id=EXCLUDED.page_id""",
         (r["id"], datetime.now(timezone.utc), r["domena"], r["url"], status,
          rez.get("final_url", ""), rez.get("performance"),
          rez.get("accessibility"), rez.get("best_practices"),
@@ -217,7 +217,7 @@ def upisi(conn, r, status, rez=None, greska="", trajanje_ms=None):
          json.dumps(rez["wcag"], ensure_ascii=False)
          if rez.get("wcag") is not None else None,
          rez.get("wcag_broj"), rez.get("lighthouse_verzija", ""),
-         greska, trajanje_ms))
+         greska, trajanje_ms, r["id"]))
 
 
 def main():
