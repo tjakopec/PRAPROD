@@ -501,3 +501,72 @@ STATUS_OZNAKE = {
 def status_oznaka(status, lang="hr"):
     lang = lang if lang in ("hr", "en") else "hr"
     return STATUS_OZNAKE.get(status, {}).get(lang, status)
+
+
+# ---------------------------------------------------------------- W3C
+def list_w3c_results(conn, search="", valid=None, job_id=None,
+                     page=1, per_page=20):
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("p.url ILIKE %s"); parametri.append(f"%{search}%")
+    if valid is not None:
+        uvjeti.append("r.html_valid = %s"); parametri.append(bool(valid))
+    if job_id:
+        uvjeti.append("p.crawling_domain_id = %s"); parametri.append(job_id)
+    sql = (
+        "SELECT r.id, r.page_id, p.url, p.title, r.html_valid, r.html_errors, "
+        "r.html_warnings, r.css_valid, r.css_errors, r.css_warnings, "
+        "r.css_files, r.tool, r.tool_version, r.checked_at "
+        "FROM page_w3c_result r JOIN page p ON p.id = r.page_id "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY r.html_errors DESC, r.id DESC")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def list_w3c_errors(conn, search="", kind="", type_="", page_id=None,
+                    page=1, per_page=20):
+    """Svaka W3C greška po stranici, filtri po vrsti (html/css) i tipu."""
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(e.message ILIKE %s OR p.url ILIKE %s)")
+        parametri += [f"%{search}%", f"%{search}%"]
+    if kind in ("html", "css"):
+        uvjeti.append("e.kind = %s"); parametri.append(kind)
+    if type_ in ("error", "warning", "info"):
+        uvjeti.append("e.type = %s"); parametri.append(type_)
+    if page_id:
+        uvjeti.append("e.page_id = %s"); parametri.append(page_id)
+    sql = (
+        "SELECT e.id, e.page_id, p.url, e.kind, e.type, e.subtype, e.message, "
+        "e.line_no, e.column_no, e.extract, e.resource_url "
+        "FROM page_w3c_error e JOIN page p ON p.id = e.page_id "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY e.page_id, e.kind, e.line_no")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def w3c_aggregates(conn, job_id=None):
+    """Agregati za dashboard: udio valjanih, prosjek grešaka, top greške."""
+    uvjet, parametri = "", []
+    if job_id:
+        uvjet = "WHERE p.crawling_domain_id = %s"
+        parametri = [job_id]
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) AS stranice, "
+            "count(*) FILTER (WHERE r.html_valid) AS html_valjane, "
+            "count(*) FILTER (WHERE r.css_valid) AS css_valjane, "
+            "coalesce(avg(r.html_errors),0) AS html_greske_prosjek, "
+            "coalesce(avg(r.css_errors),0) AS css_greske_prosjek, "
+            "coalesce(sum(r.html_errors),0) AS html_greske, "
+            "coalesce(sum(r.css_errors),0) AS css_greske "
+            "FROM page_w3c_result r JOIN page p ON p.id = r.page_id " + uvjet,
+            parametri)
+        agregati = dict(zip([d.name for d in cur.description], cur.fetchone()))
+        cur.execute(
+            "SELECT e.kind, e.type, left(e.message, 120) AS poruka, count(*) AS broj "
+            "FROM page_w3c_error e JOIN page p ON p.id = e.page_id " + uvjet +
+            " GROUP BY e.kind, e.type, left(e.message, 120) "
+            "ORDER BY broj DESC LIMIT 20", parametri)
+        agregati["top_greske"] = [
+            dict(zip([d.name for d in cur.description], r))
+            for r in cur.fetchall()]
+    return agregati

@@ -804,6 +804,7 @@ class Handler(BaseHTTPRequestHandler):
         stavke = [("/", i18n.t("nav_nadzorna", lang), ""), ("/tvrdnje", i18n.t("nav_tvrdnje", lang), st["neobradeno"]),
                   ("/pobiranje", i18n.t("nav_pobiranje", lang), ""), ("/promjene", i18n.t("nav_promjene", lang), ""),
                   ("/statistika", i18n.t("nav_statistika", lang), ""),
+                  ("/w3c", i18n.t("nav_w3c", lang), ""),
                   ("/izvoz", i18n.t("nav_izvoz", lang), "")]
         nav = "".join(
             f'<a href="{u}" class="{"aktivno" if aktivno == u else ""}">{n}'
@@ -917,6 +918,8 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
             self._snimka_datoteka(url.path.rsplit("/", 1)[1])
         elif url.path == "/statistika":
             self._statistika(slug, sve, odg)
+        elif url.path == "/w3c":
+            self._w3c_stranica(slug, sve, odg, par)
         elif url.path == "/izvoz":
             # stručnjak izvozi samo svoje odgovore, admin sve
             c = baza()
@@ -941,6 +944,77 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                                      "attachment; filename=praprod-odgovori.jsonl"})
         else:
             self._posalji("Nema", 404)
+
+
+    def _w3c_stranica(self, slug, sve, odg, par):
+        """W3C valjanost: agregati + svaka greška, filtri vrsta/tip/pretraga."""
+        lang = self._jezik()
+        vrsta = par.get("vrsta", "") if par.get("vrsta") in ("html", "css") else ""
+        tip = par.get("tip", "") if par.get("tip") in ("error", "warning", "info") else ""
+        q = par.get("q", "")
+        agregati, redovi, greska = {}, [], ""
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+            with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+                agregati = conn.execute(
+                    "SELECT count(*) AS stranice, "
+                    "count(*) FILTER (WHERE html_valid) AS html_valjane, "
+                    "count(*) FILTER (WHERE css_valid) AS css_valjane, "
+                    "coalesce(sum(html_errors),0) AS html_greske, "
+                    "coalesce(sum(css_errors),0) AS css_greske, "
+                    "coalesce(sum(html_warnings+css_warnings),0) AS upozorenja "
+                    "FROM page_w3c_result").fetchone()
+                uvjeti, parametri = ["TRUE"], []
+                if vrsta:
+                    uvjeti.append("e.kind=%s"); parametri.append(vrsta)
+                if tip:
+                    uvjeti.append("e.type=%s"); parametri.append(tip)
+                if q:
+                    uvjeti.append("(e.message ILIKE %s OR p.url ILIKE %s)")
+                    parametri += [f"%{q}%", f"%{q}%"]
+                redovi = conn.execute(
+                    "SELECT p.url, e.kind, e.type, e.message, e.line_no, "
+                    "e.column_no, e.resource_url FROM page_w3c_error e "
+                    "JOIN page p ON p.id=e.page_id WHERE " + " AND ".join(uvjeti) +
+                    " ORDER BY e.page_id, e.kind, e.line_no LIMIT 200",
+                    parametri).fetchall()
+        except Exception as ex:
+            greska = str(ex)
+        def opcije(vrijednosti, odabrano):
+            return "".join(
+                f'<option value="{v}"{" selected" if v == odabrano else ""}>'
+                f'{v or i18n.t("sve", lang)}</option>' for v in vrijednosti)
+        kartice = "".join(
+            f'<div class="kartica-stat"><div class="veliki">{e(str(v))}</div>'
+            f'<div class="naziv">{e(n)}</div></div>'
+            for n, v in [
+                (i18n.t("nav_stranice", lang), agregati.get("stranice", 0)),
+                ("HTML " + i18n.t("w3c_valjane", lang), agregati.get("html_valjane", 0)),
+                ("CSS " + i18n.t("w3c_valjane", lang), agregati.get("css_valjane", 0)),
+                ("HTML " + i18n.t("w3c_greske", lang), agregati.get("html_greske", 0)),
+                ("CSS " + i18n.t("w3c_greske", lang), agregati.get("css_greske", 0)),
+                (i18n.t("w3c_upozorenja", lang), agregati.get("upozorenja", 0))])
+        tablica = "".join(
+            f"<tr><td>{e(r['kind'])}</td><td>{e(r['type'])}</td>"
+            f"<td>{e(r['message'])}<br><span class=meta>{e(r['url'])}"
+            f"{' · ' + e(r['resource_url']) if r['resource_url'] else ''}</span></td>"
+            f"<td>{e(str(r['line_no'] or ''))}:{e(str(r['column_no'] or ''))}</td></tr>"
+            for r in redovi)
+        sadrzaj = f"""<h1>{i18n.t('w3c_naslov', lang)}</h1>
+{f'<p class="greska">{e(greska)}</p>' if greska else ''}
+<div class="kartice">{kartice}</div>
+<form class="filtri" method="get" action="/w3c">
+<label>{i18n.t('vrsta', lang)} <select name="vrsta">{opcije(['', 'html', 'css'], vrsta)}</select></label>
+<label>{i18n.t('tip', lang)} <select name="tip">{opcije(['', 'error', 'warning', 'info'], tip)}</select></label>
+<input type="search" name="q" value="{e(q)}" placeholder="{i18n.t('poruka', lang)}">
+<button type="submit">{i18n.t('pretraga_oznaka', lang)}</button></form>
+<div class="tab-omot"><table><thead><tr><th>{i18n.t('vrsta', lang)}</th>
+<th>{i18n.t('tip', lang)}</th><th>{i18n.t('poruka', lang)}</th>
+<th>{i18n.t('redak_stupac', lang)}</th></tr></thead>
+<tbody>{tablica}</tbody></table></div>"""
+        self._posalji(self._okvir(slug, i18n.t("nav_w3c", lang), sadrzaj,
+                                  "/w3c", sve, odg))
 
     def _snimka_datoteka(self, id_tekst):
         snimka = next((x for x in snimke_sve()
