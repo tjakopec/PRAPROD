@@ -1,0 +1,14 @@
+# ADR — odluke (Architecture Decision Records)
+
+Kratke odluke vlasnika i razlozi. Nova odluka = nova datoteka, stara se
+ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
+
+- 0001 Shema baze: vlasnikov database.sql izvor istine, migracije
+- 0002 Razina pobiranja i dokumenti izuzeti od razine
+- 0003 Sirovi HTML i datoteke uvijek na disk (content-addressed)
+- 0004 Dnevni puls početnih stranica ostaje (praprod_snapshot arhiva)
+- 0005 Kategorije domena: šifrarnik u bazi
+- 0006 Upravljački sustav i red poslova sa statusima/pauzom
+- 0007 Ekran Poslužitelj: mjerenja ffosaija u bazi
+- 0008 i18n hr/en od početka, prekidač jezika
+- 0009 EU vidljivost i Knjiga grafičkih standarda
