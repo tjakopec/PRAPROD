@@ -27,6 +27,10 @@ def main(argv=None):
     p.add_argument("--max-jobs", type=int, default=0, help="0 = dok ima posla")
     p.add_argument("--crawling-domain-id", type=int, default=None,
                    help="pobiri točno taj posao")
+    p.add_argument("--val-id", type=int, default=None,
+                   help="worker uzima poslove samo iz tog vala")
+    p.add_argument("--bez-poddomena", action="store_true",
+                   help="worker preskace poslove poddomena (cekaju u redu)")
     args = p.parse_args(argv)
 
     settings = Settings.from_env()
@@ -42,7 +46,8 @@ def main(argv=None):
     if args.worker or args.crawling_domain_id:
         rezultati = run_worker(max_jobs=args.max_jobs,
                                crawling_domain_id=args.crawling_domain_id,
-                               settings=settings)
+                               settings=settings, crawling_id=args.val_id,
+                               bez_poddomena=args.bez_poddomena)
         print(json.dumps(rezultati, ensure_ascii=False))
         return 0 if all("greska" not in r for r in rezultati) else 1
     p.print_help()

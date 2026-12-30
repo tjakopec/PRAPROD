@@ -85,8 +85,14 @@ def stavi_u_red(conn, domena, naziv_vala, razine, kategorija="nepoznata",
     return crawling_id, cd_id, True
 
 
-def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6):
-    """Atomski uzima sljedeći posao iz reda (FOR UPDATE SKIP LOCKED)."""
+def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6,
+               crawling_id=None, bez_poddomena=False):
+    """Atomski uzima sljedeći posao iz reda (FOR UPDATE SKIP LOCKED).
+
+    crawling_id ogranicava worker na jedan val; bez_poddomena preskace
+    poslove nastale otkrivanjem poddomena (source='poddomena'), da val
+    ne naraste nekontrolirano - poddomene cekaju u redu za odluku.
+    """
     with conn.cursor() as cur:
         if crawling_domain_id:
             uvjet, parametri = "cd.id = %s AND cd.status IN ('queued','failed','paused')", \
@@ -96,6 +102,11 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6):
                 "(cd.status = 'queued' OR (cd.status = 'running' AND "
                 "cd.locked_at < CURRENT_TIMESTAMP - (%s || ' hours')::interval))",
                 (str(zastarjeli_sati),))
+            if crawling_id:
+                uvjet += " AND cd.crawling_id = %s"
+                parametri += (crawling_id,)
+            if bez_poddomena:
+                uvjet += " AND COALESCE(cd.source, '') <> 'poddomena'"
         cur.execute(
             "UPDATE crawling_domain cd SET status = 'running', locked_by = %s, "
             "locked_at = CURRENT_TIMESTAMP, attempts = attempts + 1, "
@@ -197,13 +208,16 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
     return statistika
 
 
-def run_worker(max_jobs=0, crawling_domain_id=None, settings=None):
+def run_worker(max_jobs=0, crawling_domain_id=None, settings=None,
+               crawling_id=None, bez_poddomena=False):
     """Obrađuje poslove iz reda dok ih ima (ili do max_jobs)."""
     settings = settings or Settings.from_env()
     rezultati = []
     with _spoji(settings) as conn:
         while not max_jobs or len(rezultati) < max_jobs:
-            cd_id = uzmi_posao(conn, settings.worker_id, crawling_domain_id)
+            cd_id = uzmi_posao(conn, settings.worker_id, crawling_domain_id,
+                               crawling_id=crawling_id,
+                               bez_poddomena=bez_poddomena)
             if cd_id is None:
                 print("[+] Red je prazan.", flush=True)
                 break
