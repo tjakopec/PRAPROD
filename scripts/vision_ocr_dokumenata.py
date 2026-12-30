@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -184,7 +185,8 @@ def _u_pdf(sadrzaj, ext):
 
 def preuzmi(url):
     req = urllib.request.Request(
-        url, headers={"User-Agent": "PRAPROD/1.0 (vision-ocr)"})
+        urllib.parse.quote(url, safe=":/?&=%#"),
+        headers={"User-Agent": "PRAPROD/1.0 (vision-ocr)"})
     with urllib.request.urlopen(req, timeout=300) as r:
         return r.read()
 
