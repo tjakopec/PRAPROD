@@ -187,8 +187,14 @@ def preuzmi(url):
     req = urllib.request.Request(
         urllib.parse.quote(url, safe=":/?&=%#"),
         headers={"User-Agent": "PRAPROD/1.0 (vision-ocr)"})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        return r.read()
+    zadnja = None
+    for _ in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                return r.read()
+        except Exception as e:  # npr. IncompleteRead na velikom PDF-u
+            zadnja = e
+    raise zadnja
 
 
 def spremi_datoteku(sadrzaj, ext, data_dir):
