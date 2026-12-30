@@ -12,3 +12,5 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0007 Ekran Poslužitelj: mjerenja ffosaija u bazi
 - 0008 i18n hr/en od početka, prekidač jezika
 - 0009 EU vidljivost i Knjiga grafičkih standarda
+- 0010 W3C valjanost lokalnim validatorom, svaka greška u bazi
+- 0011 Postkvantna spremnost servera domena (MLKEM proba)
