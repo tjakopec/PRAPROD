@@ -126,6 +126,7 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
 
     if tekst:
         statistika["chunkovi"] += _upisi_chunkove(cur, tekst, page_id=page_id)
+    conn.commit()  # stranica je vidljiva odmah, resursi idu jedan po jedan
 
     # Resursi stranice (slike, skripte, stilovi...) uvijek na disk
     vidjeni = set()
@@ -140,6 +141,7 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
         process_and_save_resource(
             conn, cur, cd_id, page_id, puni, oznaka, ctx["etika"],
             ctx["settings"], ctx["user_agent"], statistika)
+        conn.commit()
 
     # Poveznice
     for href, tekst_poveznice in parsirano.links:
@@ -158,6 +160,7 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
                 process_and_save_resource(
                     conn, cur, cd_id, page_id, puni, "a", ctx["etika"],
                     ctx["settings"], ctx["user_agent"], statistika)
+                conn.commit()
             continue
 
         if is_internal_link(parsed.netloc, ctx["base_domain"], ctx["root_domain"]):

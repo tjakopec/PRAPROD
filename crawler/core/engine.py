@@ -166,7 +166,7 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
                 break
             crawl_single_page(conn, cur, ctx, cilj[0], cilj[1], cilj[2],
                               statistika)
-            if statistika["stranice"] % 25 == 0 and statistika["stranice"]:
+            if statistika["stranice"] % 10 == 0 and statistika["stranice"]:
                 print(f"    stranice={statistika['stranice']} "
                       f"resursi={statistika['resursi']} "
                       f"dokumenti={statistika['dokumenti']} "
