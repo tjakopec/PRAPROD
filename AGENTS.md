@@ -1,0 +1,46 @@
+# AGENTS.md — pravila rada AI agenata na PRAPROD-u
+
+PRAPROD: Praćenje i analiza promjena na .hr domeni (581-UNIOS-66),
+EU projekt (NextGenerationEU). Vlasnik: Tomislav Jakopec. Sustav na
+ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
+
+## Prije rada pročitaj
+
+1. `docs/knjiga-grafickih-standarda.md` — kanonski izgled, boje, logotipovi, EU vidljivost.
+2. `docs/adr/` — odluke vlasnika; ne mijenjaj ih bez njegove riječi, novu odluku dodaj kao ADR.
+3. `migracije/README.md`, `crawler/README.md`, `api/README.md`.
+
+## Pravila
+
+- **Shema je vlasnikova**: `database.sql` izvor istine; promjene samo
+  idempotentnim migracijama u `migracije/` (redom, bez DROP-a podataka),
+  primjena kao postgres, rola `praprod` za aplikaciju. `praprod_snapshot`
+  je arhiva dnevnog pulsa — ne dira se, dnevni puls ostaje.
+- **Pobiranje**: robots.txt + 2 s/host, anonimizacija prije pohrane,
+  sirovi HTML i datoteke uvijek na disk (content-addressed), dokumenti
+  se preuzimaju bez obzira na razinu i domenu, deduplikacija resursa
+  unutar vala, red poslova sa statusima i pauzom/otkazivanjem iz sučelja.
+- **Upravljanje, ne samo pregled**: svaki ekran mora podržati radnju
+  (CRUD, pokretanje/pauza, uvoz), search/filter/pagination; API u
+  `api/upravljanje.py`, mutacije se bilježe u `upravljanje_log`.
+- **i18n hr/en od početka**: svaka oznaka/poruka/izvoz na oba jezika
+  (`tvrdnje/i18n.py`), prekidač jezika, EU logotip prema jeziku.
+- **EU vidljivost obavezna**: amblem barem jednako istaknut kao PRAPROD
+  logotip, zaseban blok sa zaštitnim prostorom, obavezan tekst
+  financiranja — prijava, sustav, javni dashboard, izvozi/izvještaji.
+- **Grafički standardi**: crvena `#cc2229` / sive iz logotipa; EU plava
+  samo za EU oznake. Svi ekrani prema Knjizi.
+- **Tajne nikad u repo/chat/log**: `/etc/praprod/*.env` (600) i kodovi
+  stručnjaka žive samo na poslužitelju. Konfiguracija iz okoline.
+- **ffosai**: bez restarta stroja bez fizičkog pristupa vlasnika; ne
+  dirati Ollamu/Open WebUI/vLLM osim mjerenja; radni klonovi na disku
+  (`/opt/praprod/...`, lokalno `~/workspace/tmp`), ne u `/tmp`.
+- **GitHub** tjakopec/PRAPROD (račun tjakopec provjeriti), PR po PR,
+  testovi zeleni prije mergea, Gitea CI na ffosaiju sinkronizira main.
+  Deploy na ffosai bez restarta stroja; ne prepisivati necommitani rad
+  u `/opt/praprod/repo` (dashboard/CT) — primjenjivati ciljano.
+- **Stručnjaci nisu IT ljudi**: jednostavnost potvrde tvrdnji je
+  proizvod; velika slova, jasne odluke (točno/netočno/ispravak).
+- **Podaci**: CARNET popis domena nikad u javni repo; javno samo
+  agregati; osobni podaci anonimizirani; tvrdnje/odgovori u bazi.
+- Završen posao = konkretno što vlasnik treba testirati, s brojkama.

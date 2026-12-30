@@ -1,107 +1,245 @@
-import datetime
+"""Motor pobiranja: red poslova (crawling_domain.status) + BFS po domeni.
+
+Worker uzima posao s FOR UPDATE SKIP LOCKED, pa više workera može raditi
+istodobno bez sudaranja. Statusi: queued -> running -> done | failed
+(blocked_robots/skipped postavlja čovjek ili buduća pravila).
+"""
+import time
 from urllib.parse import urlparse
 
-import psycopg
-import requests
-
-from config.settings import DB_CONFIG, MAX_FILE_SIZE_BYTES
-from utils.url_tools import normalize_url
-from utils.http_tools import parse_http_date
+from config.settings import Settings
 from core.page_processor import crawl_single_page
-from core.resource_handler import process_and_save_resource
+from utils.etika import USER_AGENT, EtikaPobiranja
+from utils.url_tools import normalize_url
+
+NOVA_STATISTIKA = {
+    "stranice": 0, "stranice_ok": 0, "resursi": 0, "resursi_dedup": 0,
+    "dokumenti": 0, "dokumenti_tekst": 0, "chunkovi": 0,
+    "vanjske_poveznice": 0, "robots_blokirano": 0, "poddomene_u_red": 0,
+    "greske": 0, "disk_novi_bajtovi": 0,
+}
+
+
+def _spoji(settings):
+    import psycopg
+    return psycopg.connect(settings.database_url)
+
+
+def stavi_u_red(conn, domena, naziv_vala, razine, kategorija="nepoznata",
+                izvor="rucno", url=None, opis=None, prioritet=0):
+    """Stvara (ili pronalazi) val i posao za domenu u statusu queued.
+
+    Vraća (crawling_id, crawling_domain_id, je_li_novi_posao).
+    """
+    domena = domena.strip().lower()
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO domains (domainname) VALUES (%s) "
+            "ON CONFLICT (domainname) DO UPDATE SET domainname = EXCLUDED.domainname "
+            "RETURNING id", (domena,))
+        domain_id = cur.fetchone()[0]
+        cur.execute(
+            "SELECT id FROM domain_history WHERE domain_id = %s "
+            "ORDER BY date_obtained DESC, id DESC LIMIT 1", (domain_id,))
+        red = cur.fetchone()
+        if red:
+            domain_history_id = red[0]
+        else:
+            cur.execute(
+                "INSERT INTO domain_history (domain_id, date_obtained) "
+                "VALUES (%s, CURRENT_DATE) RETURNING id", (domain_id,))
+            domain_history_id = cur.fetchone()[0]
+        cur.execute("SELECT id FROM crawling WHERE name = %s ORDER BY id LIMIT 1",
+                    (naziv_vala,))
+        red = cur.fetchone()
+        if red:
+            crawling_id = red[0]
+            cur.execute(
+                "UPDATE crawling SET levels_crawling = %s, is_active = TRUE, "
+                "status = 'active', enddate = NULL WHERE id = %s", (razine, crawling_id))
+        else:
+            cur.execute(
+                "INSERT INTO crawling (name, description, startdate, "
+                "levels_crawling, user_agent, is_active, status) VALUES "
+                "(%s,%s,CURRENT_TIMESTAMP,%s,%s,TRUE,'active') RETURNING id",
+                (naziv_vala, opis, razine, USER_AGENT))
+            crawling_id = cur.fetchone()[0]
+        realurl = normalize_url(url or f"https://www.{domena}/")
+        cur.execute(
+            "SELECT id, status FROM crawling_domain WHERE crawling_id = %s "
+            "AND domain_history_id = %s AND is_subdomain = FALSE "
+            "ORDER BY id LIMIT 1", (crawling_id, domain_history_id))
+        red = cur.fetchone()
+        if red:
+            conn.commit()
+            return crawling_id, red[0], False
+        cur.execute(
+            "INSERT INTO crawling_domain (domain_history_id, crawling_id, "
+            "realurl, domain_type, tld, status, source, priority, category_id) "
+            "VALUES (%s,%s,%s,'free_hr','hr','queued',%s,%s,"
+            "(SELECT id FROM domain_category WHERE code = %s)) RETURNING id",
+            (domain_history_id, crawling_id, realurl, izvor, prioritet,
+             kategorija))
+        cd_id = cur.fetchone()[0]
+    conn.commit()
+    return crawling_id, cd_id, True
+
+
+def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6):
+    """Atomski uzima sljedeći posao iz reda (FOR UPDATE SKIP LOCKED)."""
+    with conn.cursor() as cur:
+        if crawling_domain_id:
+            uvjet, parametri = "cd.id = %s AND cd.status IN ('queued','failed','paused')", \
+                (crawling_domain_id,)
+        else:
+            uvjet, parametri = (
+                "(cd.status = 'queued' OR (cd.status = 'running' AND "
+                "cd.locked_at < CURRENT_TIMESTAMP - (%s || ' hours')::interval))",
+                (str(zastarjeli_sati),))
+        cur.execute(
+            "UPDATE crawling_domain cd SET status = 'running', locked_by = %s, "
+            "locked_at = CURRENT_TIMESTAMP, attempts = attempts + 1, "
+            "startdate = COALESCE(cd.startdate, CURRENT_TIMESTAMP), "
+            "enddate = NULL, last_error = NULL "
+            "WHERE cd.id = (SELECT cd2.id FROM crawling_domain cd2 "
+            "JOIN crawling c2 ON c2.id = cd2.crawling_id "
+            f"WHERE c2.status = 'active' AND {uvjet.replace('cd.', 'cd2.')} "
+            "ORDER BY cd2.priority DESC, cd2.id FOR UPDATE SKIP LOCKED LIMIT 1) "
+            "RETURNING cd.id",
+            (worker_id, *parametri))
+        red = cur.fetchone()
+    conn.commit()
+    return red[0] if red else None
+
+
+def pobiri_domenu(conn, crawling_domain_id, settings):
+    """BFS pobiranje jedne domene iz reda; vraća statistiku."""
+    pocetak = time.monotonic()
+    statistika = dict(NOVA_STATISTIKA)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT cd.realurl, d.domainname, c.user_agent, c.levels_crawling, "
+            "cd.crawling_id, cd.domain_history_id FROM crawling_domain cd "
+            "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+            "JOIN domains d ON d.id = dh.domain_id "
+            "JOIN crawling c ON c.id = cd.crawling_id WHERE cd.id = %s",
+            (crawling_domain_id,))
+        red = cur.fetchone()
+        if not red:
+            raise RuntimeError(f"crawling_domain {crawling_domain_id} ne postoji")
+        realurl, root_domain, user_agent, max_level, crawling_id, dh_id = red
+        realurl = normalize_url(realurl or f"https://www.{root_domain}/")
+        user_agent = settings.user_agent or user_agent or USER_AGENT
+        cur.execute(
+            "INSERT INTO page (crawling_domain_id, url, parent_id, level, "
+            "is_crawled) VALUES (%s,%s,NULL,1,FALSE) "
+            "ON CONFLICT (crawling_domain_id, url) DO NOTHING",
+            (crawling_domain_id, realurl))
+    conn.commit()
+
+    ctx = {
+        "crawling_domain_id": crawling_domain_id,
+        "crawling_id": crawling_id,
+        "domain_history_id": dh_id,
+        "base_domain": urlparse(realurl).netloc,
+        "root_domain": root_domain,
+        "max_level": max_level,
+        "etika": EtikaPobiranja(min_razmak_s=settings.rate_limit_s,
+                                user_agent=user_agent),
+        "settings": settings,
+        "user_agent": user_agent,
+    }
+    print(f"[+] Pobiranje {root_domain} ({realurl}), razine={max_level}, "
+          f"razmak={settings.rate_limit_s}s/host, worker={settings.worker_id}",
+          flush=True)
+    with conn.cursor() as cur:
+        while True:
+            # Upravljanje iz sučelja: pauza/otkazivanje posla ili vala
+            cur.execute(
+                "SELECT cd.status, c.status FROM crawling_domain cd "
+                "JOIN crawling c ON c.id = cd.crawling_id WHERE cd.id = %s",
+                (crawling_domain_id,))
+            status_posla, status_vala = cur.fetchone()
+            if status_posla in ("paused", "cancelled") or status_vala == "paused":
+                statistika["zaustavljeno"] = (
+                    status_posla if status_posla in ("paused", "cancelled")
+                    else "val_pauziran")
+                if status_vala == "paused" and status_posla == "running":
+                    cur.execute(
+                        "UPDATE crawling_domain SET status = 'paused', "
+                        "locked_by = NULL, locked_at = NULL WHERE id = %s",
+                        (crawling_domain_id,))
+                    conn.commit()
+                print(f"[!] Posao zaustavljen iz sučelja: "
+                      f"{statistika['zaustavljeno']}", flush=True)
+                break
+            if settings.max_pages and statistika["stranice"] >= settings.max_pages:
+                print(f"[!] Dosegnut strop od {settings.max_pages} stranica.",
+                      flush=True)
+                break
+            cur.execute(
+                "SELECT id, url, level FROM page WHERE crawling_domain_id = %s "
+                "AND is_crawled = FALSE ORDER BY level ASC, id ASC LIMIT 1",
+                (crawling_domain_id,))
+            cilj = cur.fetchone()
+            if not cilj:
+                break
+            crawl_single_page(conn, cur, ctx, cilj[0], cilj[1], cilj[2],
+                              statistika)
+            if statistika["stranice"] % 10 == 0 and statistika["stranice"]:
+                print(f"    stranice={statistika['stranice']} "
+                      f"resursi={statistika['resursi']} "
+                      f"dokumenti={statistika['dokumenti']} "
+                      f"proslo={time.monotonic() - pocetak:.0f}s", flush=True)
+    statistika["trajanje_s"] = round(time.monotonic() - pocetak, 1)
+    statistika["crawling_domain_id"] = crawling_domain_id
+    statistika["domena"] = root_domain
+    return statistika
+
+
+def run_worker(max_jobs=0, crawling_domain_id=None, settings=None):
+    """Obrađuje poslove iz reda dok ih ima (ili do max_jobs)."""
+    settings = settings or Settings.from_env()
+    rezultati = []
+    with _spoji(settings) as conn:
+        while not max_jobs or len(rezultati) < max_jobs:
+            cd_id = uzmi_posao(conn, settings.worker_id, crawling_domain_id)
+            if cd_id is None:
+                print("[+] Red je prazan.", flush=True)
+                break
+            try:
+                statistika = pobiri_domenu(conn, cd_id, settings)
+            except Exception as e:
+                conn.rollback()
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "UPDATE crawling_domain SET status = 'failed', "
+                        "last_error = %s, locked_by = NULL, locked_at = NULL "
+                        "WHERE id = %s", (str(e)[:1000], cd_id))
+                conn.commit()
+                print(f"[-] Posao {cd_id} pao: {e}", flush=True)
+                rezultati.append({"crawling_domain_id": cd_id, "greska": str(e)})
+                if crawling_domain_id:
+                    break
+                continue
+            if statistika.get("zaustavljeno"):
+                rezultati.append(statistika)
+                if crawling_domain_id:
+                    break
+                continue
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE crawling_domain SET status = 'done', "
+                    "enddate = CURRENT_TIMESTAMP, locked_by = NULL, "
+                    "locked_at = NULL WHERE id = %s", (cd_id,))
+            conn.commit()
+            print(f"[+] Gotovo {statistika}", flush=True)
+            rezultati.append(statistika)
+            if crawling_domain_id:
+                break
+    return rezultati
+
 
 def run_page_crawler(crawling_domain_id):
-    try:
-        conn = psycopg.connect(DB_CONFIG)
-        cursor = conn.cursor()
-    except Exception as e:
-        print(f"[-] Veza na bazu neuspješna: {e}")
-        return
-
-    select_query = """
-        SELECT cd.id, cd.realurl, d.domainname, c.user_agent, c.levels_crawling, cd.crawling_id, cd.domain_history_id
-        FROM crawling_domain cd
-        JOIN domain_history dh ON cd.domain_history_id = dh.id
-        JOIN domains d ON dh.domain_id = d.id
-        JOIN crawling c ON cd.crawling_id = c.id
-        WHERE cd.id = %s AND cd.realurl IS NOT NULL AND cd.enddate IS NULL AND c.is_active = TRUE;
-    """
-    cursor.execute(select_query, (crawling_domain_id,))
-    row = cursor.fetchone()
-    
-    if not row:
-        print(f"[-] Zapis {crawling_domain_id} ne zadovoljava uvjete.")
-        cursor.close()
-        conn.close()
-        return
-        
-    cd_id, real_url, root_domain, user_agent, max_level, crawling_id, domain_history_id = row
-    real_url = normalize_url(real_url)
-    base_domain = urlparse(real_url).netloc
-    
-    print(f"[+] Pokrećem izolirano BFS skeniranje za domenu: {base_domain} (Krovna domena: {root_domain})")
-
-    cursor.execute("SELECT id FROM page WHERE crawling_domain_id = %s LIMIT 1;", (cd_id,))
-    if not cursor.fetchone():
-        cursor.execute("INSERT INTO page (crawling_domain_id, url, parent_id, level, is_crawled) VALUES (%s, %s, NULL, 1, FALSE);", (cd_id, real_url))
-        conn.commit()
-
-    with requests.Session() as session:
-        headers = {"User-Agent": user_agent}
-        
-        while True:
-            cursor.execute("""
-                SELECT id, url, level FROM page 
-                WHERE crawling_domain_id = %s AND is_crawled = FALSE 
-                ORDER BY level ASC, id ASC LIMIT 1 FOR UPDATE SKIP LOCKED;
-            """, (cd_id,))
-            target_page = cursor.fetchone()
-            
-            if not target_page:
-                print(f"\n[+] Uspjeh! Sve unutrašnje podstranice za domenu {base_domain} su u potpunosti obrađene.")
-                break
-                
-            page_id, page_url, current_level = target_page
-            
-            try:
-                head_resp = session.head(page_url, headers=headers, timeout=5, allow_redirects=True)
-                content_type = head_resp.headers.get("Content-Type", "").lower()
-                content_length = int(head_resp.headers.get("Content-Length", 0))
-                response_headers_dict = dict(head_resp.headers)
-                
-                if head_resp.status_code in [404, 405, 501]:
-                    raise requests.exceptions.RequestException
-            except requests.exceptions.RequestException:
-                try:
-                    get_stream = session.get(page_url, headers=headers, timeout=5, stream=True)
-                    content_type = get_stream.headers.get("Content-Type", "").lower()
-                    content_length = int(get_stream.headers.get("Content-Length", 0))
-                    response_headers_dict = dict(get_stream.headers)
-                    get_stream.close()
-                except Exception:
-                    cursor.execute("UPDATE page SET is_crawled = TRUE, status_code = 999 WHERE id = %s;", (page_id,))
-                    conn.commit()
-                    continue
-
-            file_modified_at = parse_http_date(response_headers_dict)
-
-            if "text/html" in content_type:
-                crawl_single_page(conn, cursor, cd_id, crawling_id, domain_history_id, page_id, page_url, current_level, base_domain, root_domain, session, user_agent, max_level)
-            else:
-                print(f"  [DATOTEKA] Detektiran binarni resurs: {page_url} ({content_length / 1024 / 1024:.2f} MB)")
-                
-                if content_length > MAX_FILE_SIZE_BYTES:
-                    cursor.execute("UPDATE page SET is_crawled = TRUE, content_type = %s, remarks = 'Skipped: Exceeds 100MB' WHERE id = %s;", (content_type, page_id))
-                else:
-                    process_and_save_resource(conn, cursor, cd_id, page_id, page_url, 'a', session, user_agent, forced_modified_at=file_modified_at)
-                    cursor.execute("UPDATE page SET is_crawled = TRUE, content_type = %s, remarks = 'Moved to page_resource', content_modified_at = %s WHERE id = %s;", (content_type, file_modified_at, page_id))
-                
-                conn.commit()
-
-        end_time = datetime.datetime.now(datetime.timezone.utc)
-        cursor.execute("UPDATE crawling_domain SET enddate = %s WHERE id = %s;", (end_time, cd_id))
-        conn.commit()
-        print(f"\n[+] Val pobiranja za crawling_domain_id {cd_id} je uspješno zatvoren.")
-
-    cursor.close()
-    conn.close()
+    """Sukladnost sa starim ulazom: pobiri točno taj posao iz reda."""
+    return run_worker(max_jobs=1, crawling_domain_id=crawling_domain_id)

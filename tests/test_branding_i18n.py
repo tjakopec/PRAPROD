@@ -1,0 +1,54 @@
+import os
+import sys
+
+KORIJEN = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, os.path.join(KORIJEN, "tvrdnje"))
+
+import branding
+import i18n
+
+
+def test_logotip_i_boje():
+    assert branding.LOGO_PNG[:8] == b"\x89PNG\r\n\x1a\n"
+    assert branding.FAVICON_PNG[:8] == b"\x89PNG\r\n\x1a\n"
+    assert branding.CRVENA == "#cc2229"
+    assert branding.SIVA == "#929496"
+    assert "/static/praprod_logo.png" in branding.LOGO_HTML
+
+
+def test_eu_vidljivost_hr_en():
+    for lang in ("hr", "en"):
+        assert branding.EU_LOGO_PNG[lang][:8] == b"\x89PNG\r\n\x1a\n"
+        footer = branding.eu_footer(lang)
+        assert branding.EU_LOGO_URL[lang] in footer
+        assert branding.EU_ALT[lang] in footer
+        assert "NextGenerationEU" in footer or "Next Generation EU" in footer
+    assert "Financira Europska unija" in branding.EU_ALT["hr"]
+    assert "Funded by the European Union" in branding.EU_ALT["en"]
+    # zaštitni prostor i minimalna istaknutost u stilu
+    assert "padding:1rem" in branding.EU_STIL
+    assert "min-width:230px" in branding.EU_STIL
+
+
+def test_i18n_svi_kljucevi_na_oba_jezika():
+    for kljuc, zapis in i18n.PRIJEVODI.items():
+        assert zapis.get("hr"), kljuc
+        assert zapis.get("en"), kljuc
+    assert i18n.t("nav_posluzitelj", "hr") == "Poslužitelj"
+    assert i18n.t("nav_posluzitelj", "en") == "Server"
+    assert i18n.t("status_paused", "en") == "Paused"
+    assert i18n.jezik_iz_kolacica("en") == "en"
+    assert i18n.jezik_iz_kolacica("de") == "hr"
+    prekidac = i18n.prekidac("en")
+    assert "/jezik/hr" in prekidac and "/jezik/en" in prekidac
+
+
+def test_app_koristi_logo_eu_i_jezik():
+    tekst = open(os.path.join(KORIJEN, "tvrdnje/app.py"),
+                 encoding="utf-8").read()
+    for dio in ("branding.LOGO_HTML", "branding.eu_footer",
+                "branding.FAVICON_LINK", "i18n.prekidac",
+                "/static/eu-financira-hr.png", "/static/eu-funded-en.png",
+                "#cc2229"):
+        assert dio in tekst, dio
+    assert "#37c8a3" not in tekst  # stara tirkizna uklonjena
