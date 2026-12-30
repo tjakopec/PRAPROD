@@ -1,120 +1,180 @@
-import os
+"""Obrada resursa i dokumenata stranice.
+
+- Datoteke uvijek idu na disk (content-addressed po SHA-256).
+- Dokumenti se preuzimaju bez obzira na razinu pobiranja i domenu.
+- Deduplikacija unutar vala: isti URL resursa u istom valu preuzima se
+  samo jednom; za svaku stranicu na kojoj se pojavljuje upisuje se red
+  (pojavljivanje), ali bez ponovnog dohvata.
+- Iz dokumenata se izvlači anonimizirani tekst u document_text i
+  dijeli u text_chunk (embedding se puni u sljedećem koraku).
+"""
 import json
 import mimetypes
-import re
-from urllib.parse import urlparse
 
-from config.settings import RESOURCE_STORAGE_DIR, SAVE_RESOURCES_LOCALLY
-from utils.hashing import compute_sha256
+from utils.anonimizator import anonimiziraj
+from utils.dokumenti import chunkovi, izvuci_tekst
+from utils.dohvat import dohvati, sha256, spremi_content_addressed
 from utils.http_tools import parse_http_date
+from utils.url_tools import ekstenzija, je_dokument
 
-def process_and_save_resource(conn, cursor, crawling_id, page_id, resource_url, tag_name, session, user_agent, forced_modified_at=None):
-    cursor.execute("""
-        SELECT content_hash_sha256, mime_type, file_size_bytes, local_path, status_code, response_headers_jsonb, content_modified_at
-        FROM page_resource 
-        WHERE resource_url = %s LIMIT 1;
-    """, (resource_url,))
-    existing_url_record = cursor.fetchone()
+_MIME_EXT = {
+    "application/pdf": "pdf", "text/css": "css",
+    "application/javascript": "js", "text/javascript": "js",
+    "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif",
+    "image/svg+xml": "svg", "image/webp": "webp", "image/x-icon": "ico",
+    "font/woff2": "woff2", "font/woff": "woff",
+    "application/msword": "doc",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.ms-excel": "xls",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    "application/vnd.ms-powerpoint": "ppt",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+}
 
-    res_type = 'image' if tag_name == 'img' else ('script' if tag_name == 'script' else ('stylesheet' if tag_name == 'link' else 'other'))
 
-    if existing_url_record:
-        hash_val, mime, size, l_path, status, headers, db_modified_at = existing_url_record
-        headers_json = json.dumps(headers) if isinstance(headers, dict) else headers
-        
-        f_type = mimetypes.guess_extension(mime.split(';')[0].strip().lower()) if mime else None
-        f_type = f_type.lstrip('.') if f_type else 'unknown'
+def _vrsta_resursa(oznaka, url):
+    if je_dokument(url):
+        return "document"
+    return {"img": "image", "script": "script", "link": "stylesheet",
+            "source": "media", "video": "media", "audio": "media"}.get(
+                oznaka, "other")
 
-        cursor.execute("""
-            INSERT INTO page_resource (page_id, resource_url, resource_type, file_type, file_size_bytes, mime_type, content_length_bytes, content_hash_sha256, local_path, status_code, response_headers_jsonb, content_modified_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
-        """, (page_id, resource_url, res_type, f_type, size, mime, size, hash_val, l_path, status, headers_json, db_modified_at))
+
+def _ekstenzija(url, mime):
+    ext = ekstenzija(url)
+    if ext and len(ext) <= 8:
+        return ext
+    cisti = (mime or "").split(";")[0].strip().lower()
+    if cisti in _MIME_EXT:
+        return _MIME_EXT[cisti]
+    pogodak = mimetypes.guess_extension(cisti) if cisti else None
+    return pogodak.lstrip(".") if pogodak else "bin"
+
+
+def _upisi_chunkove(cur, tekst, page_id=None, document_text_id=None):
+    dijelovi = chunkovi(tekst)
+    for i, dio in enumerate(dijelovi):
+        cur.execute(
+            "INSERT INTO text_chunk (page_id, document_text_id, chunk_index, "
+            "chunk_text, char_count) VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT DO NOTHING",
+            (page_id, document_text_id, i, dio, len(dio)))
+    return len(dijelovi)
+
+
+def _obradi_dokument(cur, resource_id, sadrzaj, ext, statistika):
+    tekst, alat, verzija, stranice, status, greska = izvuci_tekst(sadrzaj, ext)
+    anon = anonimiziraj(tekst) if tekst else None
+    cur.execute(
+        "INSERT INTO document_text (page_resource_id, extracted_text, tool, "
+        "tool_version, page_count, char_count, text_hash_sha256, anonymized, "
+        "status, error) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+        "ON CONFLICT (page_resource_id, tool, tool_version) DO NOTHING "
+        "RETURNING id",
+        (resource_id, anon, alat, verzija, stranice,
+         len(anon) if anon else 0,
+         sha256(anon.encode("utf-8")) if anon else None,
+         bool(anon), status, greska))
+    red = cur.fetchone()
+    if red and anon:
+        statistika["chunkovi"] += _upisi_chunkove(
+            cur, anon, document_text_id=red[0])
+    if status == "done":
+        statistika["dokumenti_tekst"] += 1
+
+
+def process_and_save_resource(conn, cur, crawling_domain_id, page_id,
+                              resource_url, oznaka, etika, settings,
+                              user_agent, statistika):
+    """Preuzima (ili deduplicira) resurs i upisuje pojavljivanje na stranici."""
+    dokument = je_dokument(resource_url)
+    vrsta = _vrsta_resursa(oznaka, resource_url)
+
+    # Deduplikacija unutar vala: već preuzet isti URL u ovom valu?
+    cur.execute(
+        "SELECT id, resource_type, file_type, file_size_bytes, mime_type, "
+        "content_hash_sha256, local_path, status_code, response_headers_jsonb, "
+        "content_modified_at, is_document FROM page_resource "
+        "WHERE crawling_domain_id = %s AND resource_url = %s "
+        "AND local_path IS NOT NULL ORDER BY id LIMIT 1",
+        (crawling_domain_id, resource_url))
+    postojeci = cur.fetchone()
+    if postojeci:
+        cur.execute(
+            "INSERT INTO page_resource (page_id, crawling_domain_id, resource_url, "
+            "resource_type, file_type, file_size_bytes, mime_type, "
+            "content_length_bytes, content_hash_sha256, local_path, status_code, "
+            "response_headers_jsonb, content_modified_at, is_document, downloaded_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, CURRENT_TIMESTAMP) "
+            "ON CONFLICT (page_id, resource_url) DO NOTHING",
+            (page_id, crawling_domain_id, resource_url, postojeci[1],
+             postojeci[2], postojeci[3], postojeci[4], postojeci[3],
+             postojeci[5], postojeci[6], postojeci[7],
+             json.dumps(postojeci[8]) if isinstance(postojeci[8], dict)
+             else postojeci[8],
+             postojeci[9], postojeci[10]))
+        statistika["resursi_dedup"] += 1
         return
 
-    headers = {"User-Agent": user_agent}
+    if not etika.smije_pobirati(resource_url):
+        cur.execute(
+            "INSERT INTO page_resource (page_id, crawling_domain_id, resource_url, "
+            "resource_type, file_type, is_document, remarks) "
+            "VALUES (%s,%s,%s,%s,%s,%s,'Blocked by robots.txt') "
+            "ON CONFLICT (page_id, resource_url) DO NOTHING",
+            (page_id, crawling_domain_id, resource_url, vrsta,
+             ekstenzija(resource_url) or None, dokument))
+        statistika["robots_blokirano"] += 1
+        return
+
+    etika.cekaj_red(resource_url)
     try:
-        res_response = session.get(resource_url, headers=headers, timeout=10, stream=True)
-        status_code = res_response.status_code
-        response_headers_dict = dict(res_response.headers)
-        response_headers_json = json.dumps(response_headers_dict)
-        
-        content = b""
-        if status_code == 200:
-            content = res_response.content
-            
-        raw_mime = response_headers_dict.get("Content-Type", "")
-        clean_mime = raw_mime.split(';')[0].strip().lower() if raw_mime else "application/octet-stream"
-        
-        content_len = len(content) or int(response_headers_dict.get("Content-Length", 0))
-        content_hash = compute_sha256(content) if content else None
-        content_modified_at = parse_http_date(response_headers_dict) or forced_modified_at
-
-        # =========================================================================
-        # REFORMA LOGIKE: LINEARNI, STROGO IZOLIRANI MEHANIZAM ZA FILE_TYPE
-        # =========================================================================
-        MIME_FALLBACK_MAP = {
-            'application/javascript': 'js',
-            'application/x-javascript': 'js',
-            'text/javascript': 'js',
-            'text/css': 'css',
-            'image/svg+xml': 'svg',
-            'image/webp': 'webp',
-            'image/png': 'png',
-            'image/jpeg': 'jpg',
-            'image/gif': 'gif'
-        }
-
-        # Korak 1: Provjera kroz naš statički map rječnik
-        if clean_mime in MIME_FALLBACK_MAP:
-            file_type = MIME_FALLBACK_MAP[clean_mime]
-            
-        # Korak 2: Ako rječnik nema, pitaj ugrađeni OS modul
-        else:
-            guessed_ext = mimetypes.guess_extension(clean_mime)
-            if guessed_ext:
-                file_type = guessed_ext.lstrip('.')
-            else:
-                # Korak 3: Zadnja linija obrane - čupanje iz same staze URL-a (reže query parametre poput ?ver=)
-                parsed_path = urlparse(resource_url).path
-                extracted_ext = parsed_path.split('.')[-1].lower() if '.' in parsed_path else 'unknown'
-                
-                # Očišćena ekstenzija (samo slova i brojke)
-                cleaned_ext = re.sub(r'[^a-z0-9]', '', extracted_ext)
-                if len(cleaned_ext) > 8 or not cleaned_ext:
-                    file_type = 'unknown'
-                else:
-                    file_type = cleaned_ext
-        # =========================================================================
-
-        # Priprema putanja za pohranu
-        target_dir = os.path.join(RESOURCE_STORAGE_DIR, str(crawling_id), str(page_id))
-        file_name = f"{content_hash}.{file_type}" if file_type != 'unknown' else content_hash
-        calculated_local_path = os.path.join(target_dir, file_name)
-
-        if content_hash:
-            cursor.execute("SELECT local_path FROM page_resource WHERE content_hash_sha256 = %s LIMIT 1;", (content_hash,))
-            existing_hash_record = cursor.fetchone()
-            if existing_hash_record:
-                cursor.execute("""
-                    INSERT INTO page_resource (page_id, resource_url, resource_type, file_type, file_size_bytes, mime_type, content_length_bytes, content_hash_sha256, local_path, status_code, response_headers_jsonb, content_modified_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
-                """, (page_id, resource_url, res_type, file_type, content_len, raw_mime, content_len, content_hash, existing_hash_record[0], status_code, response_headers_json, content_modified_at))
-                return
-
-        final_local_path = None
-        if SAVE_RESOURCES_LOCALLY and status_code == 200 and content:
-            os.makedirs(target_dir, exist_ok=True)
-            with open(calculated_local_path, "wb") as f:
-                f.write(content)
-            final_local_path = calculated_local_path
-
-        cursor.execute("""
-            INSERT INTO page_resource (page_id, resource_url, resource_type, file_type, file_size_bytes, mime_type, content_length_bytes, content_hash_sha256, local_path, status_code, response_headers_jsonb, content_modified_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
-        """, (page_id, resource_url, res_type, file_type, content_len, raw_mime, content_len, content_hash, final_local_path, status_code, response_headers_json, content_modified_at))
-        
+        odg = dohvati(resource_url, user_agent, settings.timeout_s,
+                      settings.max_file_bytes)
     except Exception as e:
-        cursor.execute("""
-            INSERT INTO page_resource (page_id, resource_url, resource_type, status_code, remarks)
-            VALUES (%s, %s, %s, 999, %s);
-        """, (page_id, resource_url, res_type, f"Failed: {str(e)[:100]}"))
+        cur.execute(
+            "INSERT INTO page_resource (page_id, crawling_domain_id, resource_url, "
+            "resource_type, file_type, is_document, status_code, remarks) "
+            "VALUES (%s,%s,%s,%s,%s,%s,999,%s) "
+            "ON CONFLICT (page_id, resource_url) DO NOTHING",
+            (page_id, crawling_domain_id, resource_url, vrsta,
+             ekstenzija(resource_url) or None, dokument,
+             f"Failed: {str(e)[:200]}"))
+        statistika["greske"] += 1
+        return
+
+    mime = odg.content_type
+    ext = _ekstenzija(odg.final_url or resource_url, mime)
+    if not dokument and je_dokument("x." + ext):
+        dokument = True
+        vrsta = "document"
+    putanja = otisak = None
+    novo = False
+    napomena = None
+    if odg.prevelik:
+        napomena = f"Skipped: Exceeds {settings.max_file_bytes} bytes"
+    elif odg.status == 200 and odg.sadrzaj:
+        putanja, otisak, novo = spremi_content_addressed(
+            settings.data_dir, "resursi", odg.sadrzaj, ext)
+        if novo:
+            statistika["disk_novi_bajtovi"] += len(odg.sadrzaj)
+
+    cur.execute(
+        "INSERT INTO page_resource (page_id, crawling_domain_id, resource_url, "
+        "resource_type, file_type, file_size_bytes, mime_type, "
+        "content_length_bytes, content_hash_sha256, local_path, status_code, "
+        "response_headers_jsonb, content_modified_at, is_document, remarks, "
+        "downloaded_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, "
+        "CURRENT_TIMESTAMP) ON CONFLICT (page_id, resource_url) DO NOTHING "
+        "RETURNING id",
+        (page_id, crawling_domain_id, resource_url, vrsta, ext,
+         len(odg.sadrzaj) if not odg.prevelik else None, mime,
+         len(odg.sadrzaj) if not odg.prevelik else None, otisak, putanja,
+         odg.status, json.dumps(odg.headers), parse_http_date(odg.headers),
+         dokument, napomena))
+    red = cur.fetchone()
+    statistika["resursi"] += 1
+    if dokument:
+        statistika["dokumenti"] += 1
+        if red and odg.status == 200 and odg.sadrzaj and not odg.prevelik:
+            _obradi_dokument(cur, red[0], odg.sadrzaj, ext, statistika)

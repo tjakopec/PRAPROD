@@ -1,0 +1,622 @@
+"""Servisni sloj upravljanja PRAPROD-om za sučelje (korak 6).
+
+Puni upravljački sustav, ne samo pregled: valovi CRUD + pokretanje/pauza,
+domene CRUD/uvoz, red poslova i statusi uživo, stranice/dokumenti/RAG/
+tvrdnje, šifrarnici — sve sa search/filter/pagination.
+
+Ovaj modul je API koji sučelje poziva (u koraku 6 iza prijave u postojećoj
+aplikaciji tvrdnji, port 3100; ovdje se ne otvara novi javni port).
+Svaka funkcija prima psycopg vezu i vraća dict/list spremne za JSON.
+Mutacije se bilježe u upravljanje_log (actor = tko je radnju izveo).
+"""
+import json
+import math
+
+STATUSI_VALA = ("draft", "active", "paused", "done")
+STATUSI_POSLA = ("queued", "running", "paused", "done", "failed",
+                 "blocked_robots", "skipped", "cancelled")
+
+
+def _stranica(page, per_page):
+    page = max(1, int(page or 1))
+    per_page = min(200, max(1, int(per_page or 20)))
+    return page, per_page
+
+
+def _rezultat(items, total, page, per_page):
+    return {"items": items, "total": total, "page": page,
+            "per_page": per_page, "pages": max(1, math.ceil(total / per_page))}
+
+
+def _popis(conn, sql, parametri, page, per_page):
+    page, per_page = _stranica(page, per_page)
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT count(*) FROM ({sql}) t", parametri)
+        total = cur.fetchone()[0]
+        cur.execute(sql + " LIMIT %s OFFSET %s",
+                    (*parametri, per_page, (page - 1) * per_page))
+        stupci = [d.name for d in cur.description]
+        items = [dict(zip(stupci, red)) for red in cur.fetchall()]
+    return _rezultat(items, total, page, per_page)
+
+
+def _log(cur, actor, action, entity, entity_id, details=None):
+    cur.execute(
+        "INSERT INTO upravljanje_log (actor, action, entity, entity_id, details) "
+        "VALUES (%s,%s,%s,%s,%s)",
+        (actor, action, entity, entity_id,
+         json.dumps(details) if details is not None else None))
+
+
+def _jedan(conn, sql, parametri):
+    with conn.cursor() as cur:
+        cur.execute(sql, parametri)
+        red = cur.fetchone()
+        if not red:
+            return None
+        return dict(zip([d.name for d in cur.description], red))
+
+
+# ---------------------------------------------------------------- valovi
+def list_waves(conn, search="", status="", page=1, per_page=20):
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("c.name ILIKE %s"); parametri.append(f"%{search}%")
+    if status in STATUSI_VALA:
+        uvjeti.append("c.status = %s"); parametri.append(status)
+    sql = (
+        "SELECT c.id, c.name, c.description, c.status, c.levels_crawling, "
+        "c.startdate, c.enddate, count(cd.id) AS poslovi, "
+        "count(cd.id) FILTER (WHERE cd.status='done') AS gotovi, "
+        "count(cd.id) FILTER (WHERE cd.status='running') AS u_tijeku, "
+        "count(cd.id) FILTER (WHERE cd.status='queued') AS u_redu, "
+        "count(cd.id) FILTER (WHERE cd.status='failed') AS pali "
+        "FROM crawling c LEFT JOIN crawling_domain cd ON cd.crawling_id = c.id "
+        f"WHERE {' AND '.join(uvjeti)} GROUP BY c.id ORDER BY c.id DESC")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def create_wave(conn, name, levels=2, description=None, actor="sustav"):
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO crawling (name, description, startdate, levels_crawling, "
+            "status, is_active) VALUES (%s,%s,CURRENT_TIMESTAMP,%s,'draft',FALSE) "
+            "RETURNING id", (name, description, levels))
+        wave_id = cur.fetchone()[0]
+        _log(cur, actor, "create", "crawling", wave_id, {"name": name})
+    conn.commit()
+    return {"id": wave_id, "status": "draft"}
+
+
+def update_wave(conn, wave_id, name=None, levels=None, description=None,
+                actor="sustav"):
+    polja, parametri = [], []
+    for stupac, vrijednost in (("name", name), ("levels_crawling", levels),
+                               ("description", description)):
+        if vrijednost is not None:
+            polja.append(f"{stupac} = %s"); parametri.append(vrijednost)
+    if not polja:
+        return {"id": wave_id, "izmijenjeno": 0}
+    with conn.cursor() as cur:
+        cur.execute(f"UPDATE crawling SET {', '.join(polja)} WHERE id = %s",
+                    (*parametri, wave_id))
+        _log(cur, actor, "update", "crawling", wave_id)
+        izmijenjeno = cur.rowcount
+    conn.commit()
+    return {"id": wave_id, "izmijenjeno": izmijenjeno}
+
+
+def set_wave_status(conn, wave_id, status, actor="sustav"):
+    """Pokretanje/pauza/završetak vala. Pauza vala zaustavlja i poslove u tijeku
+    (worker provjerava status prije svake stranice) i vraća ih u paused."""
+    if status not in STATUSI_VALA:
+        raise ValueError(f"nepoznat status vala: {status}")
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE crawling SET status = %s, is_active = %s, "
+            "enddate = CASE WHEN %s = 'done' THEN CURRENT_TIMESTAMP "
+            "WHEN %s = 'active' THEN NULL ELSE enddate END WHERE id = %s",
+            (status, status == "active", status, status, wave_id))
+        if status == "paused":
+            cur.execute(
+                "UPDATE crawling_domain SET status = 'paused' "
+                "WHERE crawling_id = %s AND status = 'running'", (wave_id,))
+        if status == "active":
+            cur.execute(
+                "UPDATE crawling_domain SET status = 'queued', locked_by = NULL, "
+                "locked_at = NULL WHERE crawling_id = %s AND status = 'paused'",
+                (wave_id,))
+        _log(cur, actor, f"status:{status}", "crawling", wave_id)
+    conn.commit()
+    return {"id": wave_id, "status": status}
+
+
+# ---------------------------------------------------------------- domene
+def list_domains(conn, search="", category="", page=1, per_page=20):
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("d.domainname ILIKE %s"); parametri.append(f"%{search}%")
+    if category:
+        uvjeti.append("kat.code = %s"); parametri.append(category)
+    sql = (
+        "SELECT d.id, d.domainname, kat.code AS kategorija, "
+        "count(DISTINCT cd.id) AS poslovi, max(cd.enddate) AS zadnje_pobiranje "
+        "FROM domains d "
+        "LEFT JOIN domain_history dh ON dh.domain_id = d.id "
+        "LEFT JOIN crawling_domain cd ON cd.domain_history_id = dh.id "
+        "LEFT JOIN domain_category kat ON kat.id = cd.category_id "
+        f"WHERE {' AND '.join(uvjeti)} GROUP BY d.id, kat.code "
+        "ORDER BY d.domainname")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def import_domains(conn, wave_id, domain_names, category="nepoznata",
+                   source="uvoz", actor="sustav"):
+    """Uvoz popisa domena u val: svaka domena postaje posao u redu."""
+    uvezeno = preskoceno = 0
+    with conn.cursor() as cur:
+        for sirovo in domain_names:
+            domena = (sirovo or "").strip().lower().removeprefix("www.")
+            if not domena or "." not in domena:
+                preskoceno += 1
+                continue
+            cur.execute(
+                "INSERT INTO domains (domainname) VALUES (%s) "
+                "ON CONFLICT (domainname) DO UPDATE SET domainname = EXCLUDED.domainname "
+                "RETURNING id", (domena,))
+            domain_id = cur.fetchone()[0]
+            cur.execute(
+                "SELECT id FROM domain_history WHERE domain_id = %s "
+                "ORDER BY date_obtained DESC, id DESC LIMIT 1", (domain_id,))
+            red = cur.fetchone()
+            if red:
+                dh_id = red[0]
+            else:
+                cur.execute(
+                    "INSERT INTO domain_history (domain_id, date_obtained) "
+                    "VALUES (%s, CURRENT_DATE) RETURNING id", (domain_id,))
+                dh_id = cur.fetchone()[0]
+            cur.execute(
+                "SELECT id FROM crawling_domain WHERE crawling_id = %s "
+                "AND domain_history_id = %s AND is_subdomain = FALSE",
+                (wave_id, dh_id))
+            if cur.fetchone():
+                preskoceno += 1
+                continue
+            cur.execute(
+                "INSERT INTO crawling_domain (domain_history_id, crawling_id, "
+                "realurl, domain_type, tld, status, source, category_id) VALUES "
+                "(%s,%s,%s,'free_hr','hr','queued',%s,"
+                "(SELECT id FROM domain_category WHERE code = %s))",
+                (dh_id, wave_id, f"https://www.{domena}/", source, category))
+            uvezeno += 1
+        _log(cur, actor, "import_domains", "crawling", wave_id,
+             {"uvezeno": uvezeno, "preskoceno": preskoceno})
+    conn.commit()
+    return {"uvezeno": uvezeno, "preskoceno": preskoceno}
+
+
+# ---------------------------------------------------------------- red poslova
+def list_jobs(conn, search="", status="", wave_id=None, category="",
+              page=1, per_page=20):
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("d.domainname ILIKE %s"); parametri.append(f"%{search}%")
+    if status in STATUSI_POSLA:
+        uvjeti.append("cd.status = %s"); parametri.append(status)
+    if wave_id:
+        uvjeti.append("cd.crawling_id = %s"); parametri.append(wave_id)
+    if category:
+        uvjeti.append("kat.code = %s"); parametri.append(category)
+    sql = (
+        "SELECT cd.id, cd.crawling_id, c.name AS val, d.domainname, cd.realurl, "
+        "cd.status, cd.source, cd.priority, cd.attempts, cd.locked_by, "
+        "cd.locked_at, cd.startdate, cd.enddate, cd.last_error, "
+        "kat.code AS kategorija, cd.is_subdomain, "
+        "(SELECT count(*) FROM page p WHERE p.crawling_domain_id = cd.id) AS stranice, "
+        "(SELECT count(*) FROM page p WHERE p.crawling_domain_id = cd.id "
+        " AND p.is_crawled) AS stranice_gotove, "
+        "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id = cd.id) AS resursi, "
+        "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id = cd.id "
+        " AND r.is_document) AS dokumenti "
+        "FROM crawling_domain cd "
+        "JOIN crawling c ON c.id = cd.crawling_id "
+        "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+        "JOIN domains d ON d.id = dh.domain_id "
+        "LEFT JOIN domain_category kat ON kat.id = cd.category_id "
+        f"WHERE {' AND '.join(uvjeti)} "
+        "ORDER BY cd.priority DESC, cd.id DESC")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def set_job_status(conn, job_id, status, actor="sustav"):
+    """Pauza/nastavak/otkazivanje/ponovni pokušaj posla iz sučelja."""
+    if status not in ("queued", "paused", "cancelled", "skipped"):
+        raise ValueError(f"status se iz sučelja ne postavlja: {status}")
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE crawling_domain SET status = %s, "
+            "locked_by = CASE WHEN %s = 'queued' THEN NULL ELSE locked_by END, "
+            "locked_at = CASE WHEN %s = 'queued' THEN NULL ELSE locked_at END, "
+            "last_error = CASE WHEN %s = 'queued' THEN NULL ELSE last_error END "
+            "WHERE id = %s", (status, status, status, status, job_id))
+        _log(cur, actor, f"status:{status}", "crawling_domain", job_id)
+        izmijenjeno = cur.rowcount
+    conn.commit()
+    return {"id": job_id, "status": status, "izmijenjeno": izmijenjeno}
+
+
+def set_job_priority(conn, job_id, priority, actor="sustav"):
+    with conn.cursor() as cur:
+        cur.execute("UPDATE crawling_domain SET priority = %s WHERE id = %s",
+                    (int(priority), job_id))
+        _log(cur, actor, "priority", "crawling_domain", job_id,
+             {"priority": int(priority)})
+    conn.commit()
+    return {"id": job_id, "priority": int(priority)}
+
+
+def set_job_category(conn, job_id, category_code, actor="sustav"):
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE crawling_domain SET category_id = "
+            "(SELECT id FROM domain_category WHERE code = %s) WHERE id = %s",
+            (category_code, job_id))
+        _log(cur, actor, "category", "crawling_domain", job_id,
+             {"category": category_code})
+    conn.commit()
+    return {"id": job_id, "category": category_code}
+
+
+def live_status(conn):
+    """Statusi uživo za nadzornu ploču sučelja."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT status, count(*) FROM crawling_domain GROUP BY status")
+        poslovi = {r[0]: r[1] for r in cur.fetchall()}
+        cur.execute("SELECT status, count(*) FROM crawling GROUP BY status")
+        valovi = {r[0]: r[1] for r in cur.fetchall()}
+        cur.execute(
+            "SELECT cd.id, d.domainname, cd.locked_by, cd.locked_at, "
+            "(SELECT count(*) FROM page p WHERE p.crawling_domain_id = cd.id "
+            " AND p.is_crawled) AS gotove, "
+            "(SELECT count(*) FROM page p WHERE p.crawling_domain_id = cd.id) AS ukupno "
+            "FROM crawling_domain cd "
+            "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+            "JOIN domains d ON d.id = dh.domain_id "
+            "WHERE cd.status = 'running' ORDER BY cd.locked_at")
+        stupci = [d.name for d in cur.description]
+        u_tijeku = [dict(zip(stupci, r)) for r in cur.fetchall()]
+        cur.execute(
+            "SELECT (SELECT count(*) FROM page) AS stranice, "
+            "(SELECT count(*) FROM page_resource) AS resursi, "
+            "(SELECT count(*) FROM page_resource WHERE is_document) AS dokumenti, "
+            "(SELECT count(*) FROM document_text WHERE status='done') AS dokumenti_tekst, "
+            "(SELECT count(*) FROM text_chunk) AS chunkovi, "
+            "(SELECT count(*) FROM text_chunk WHERE embedding IS NOT NULL) AS embeddingi, "
+            "(SELECT count(*) FROM claim) AS tvrdnje, "
+            "(SELECT count(*) FROM claim_answer) AS odgovori")
+        ukupno = dict(zip([d.name for d in cur.description], cur.fetchone()))
+    return {"poslovi_po_statusu": poslovi, "valovi_po_statusu": valovi,
+            "u_tijeku": u_tijeku, "ukupno": ukupno}
+
+
+# ------------------------------------------------- stranice/dokumenti/RAG
+def list_pages(conn, search="", job_id=None, level=None, status_code=None,
+               page=1, per_page=20):
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(p.url ILIKE %s OR p.title ILIKE %s)")
+        parametri += [f"%{search}%", f"%{search}%"]
+    if job_id:
+        uvjeti.append("p.crawling_domain_id = %s"); parametri.append(job_id)
+    if level:
+        uvjeti.append("p.level = %s"); parametri.append(level)
+    if status_code:
+        uvjeti.append("p.status_code = %s"); parametri.append(status_code)
+    sql = (
+        "SELECT p.id, p.crawling_domain_id, p.url, p.final_url, p.title, "
+        "p.lang, p.level, p.status_code, p.robots_allowed, p.html_local_path, "
+        "p.html_bytes, p.timestamp, d.domainname "
+        "FROM page p JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+        "JOIN domains d ON d.id = dh.domain_id "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY p.id DESC")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def list_documents(conn, search="", job_id=None, page=1, per_page=20):
+    uvjeti, parametri = ["r.is_document = TRUE"], []
+    if search:
+        uvjeti.append("r.resource_url ILIKE %s"); parametri.append(f"%{search}%")
+    if job_id:
+        uvjeti.append("r.crawling_domain_id = %s"); parametri.append(job_id)
+    sql = (
+        "SELECT r.id, r.crawling_domain_id, r.page_id, r.resource_url, "
+        "r.file_type, r.file_size_bytes, r.local_path, r.status_code, "
+        "dt.id AS document_text_id, dt.status AS tekst_status, "
+        "dt.char_count, dt.page_count, dt.tool "
+        "FROM page_resource r "
+        "LEFT JOIN document_text dt ON dt.page_resource_id = r.id "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY r.id DESC")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def search_chunks(conn, query, page=1, per_page=20):
+    """RAG pretraga: tekstualna sada, vektorska kad embeddingi budu punjeni
+    (text_chunk.embedding vector(1024) + HNSW indeks već postoje)."""
+    sql = (
+        "SELECT tc.id, tc.page_id, tc.document_text_id, tc.chunk_index, "
+        "left(tc.chunk_text, 500) AS isjecak, tc.embedding_model, "
+        "p.url AS page_url FROM text_chunk tc "
+        "LEFT JOIN page p ON p.id = tc.page_id "
+        "WHERE tc.chunk_text ILIKE %s ORDER BY tc.id DESC")
+    return _popis(conn, sql, [f"%{query}%"], page, per_page)
+
+
+# ---------------------------------------------------------------- tvrdnje
+def list_claims(conn, search="", expert_slug="", status="", page=1, per_page=20):
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(cl.claim_text ILIKE %s OR cl.domain_name ILIKE %s)")
+        parametri += [f"%{search}%", f"%{search}%"]
+    if expert_slug:
+        uvjeti.append("e.slug = %s"); parametri.append(expert_slug)
+    if status:
+        uvjeti.append("cl.status = %s"); parametri.append(status)
+    sql = (
+        "SELECT cl.id, cl.legacy_id, cl.area, cl.domain_name, cl.url, "
+        "cl.claim_text, cl.evidence_text, cl.status, e.slug AS strucnjak, "
+        "ca.decision AS odluka FROM claim cl "
+        "LEFT JOIN expert e ON e.id = cl.expert_id "
+        "LEFT JOIN claim_answer ca ON ca.claim_id = cl.id "
+        " AND ca.expert_id = cl.expert_id "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY cl.id")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def answer_claim(conn, claim_id, expert_slug, decision, correction=None,
+                 actor=None):
+    if decision not in ("tocno", "netocno", "ispravak"):
+        raise ValueError(f"nepoznata odluka: {decision}")
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM expert WHERE slug = %s", (expert_slug,))
+        red = cur.fetchone()
+        if not red:
+            raise ValueError(f"nepoznat stručnjak: {expert_slug}")
+        cur.execute(
+            "INSERT INTO claim_answer (claim_id, expert_id, decision, "
+            "correction_text) VALUES (%s,%s,%s,%s) "
+            "ON CONFLICT (claim_id, expert_id) DO UPDATE SET "
+            "decision = EXCLUDED.decision, "
+            "correction_text = EXCLUDED.correction_text, "
+            "updated_at = CURRENT_TIMESTAMP",
+            (claim_id, red[0], decision, correction))
+        cur.execute("UPDATE claim SET status = 'answered' WHERE id = %s",
+                    (claim_id,))
+        _log(cur, actor or expert_slug, f"answer:{decision}", "claim", claim_id)
+    conn.commit()
+    return {"claim_id": claim_id, "decision": decision}
+
+
+# ---------------------------------------------------------------- šifrarnici
+def list_categories(conn, search="", page=1, per_page=50):
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(code ILIKE %s OR name_hr ILIKE %s)")
+        parametri += [f"%{search}%", f"%{search}%"]
+    sql = ("SELECT id, code, name_hr, name_en, name_uk, description, "
+           "sort_order, is_active FROM domain_category "
+           f"WHERE {' AND '.join(uvjeti)} ORDER BY sort_order, code")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def upsert_category(conn, code, name_hr, name_en=None, name_uk=None,
+                    description=None, sort_order=0, is_active=True,
+                    actor="sustav"):
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO domain_category (code, name_hr, name_en, name_uk, "
+            "description, sort_order, is_active) VALUES (%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (code) DO UPDATE SET name_hr = EXCLUDED.name_hr, "
+            "name_en = EXCLUDED.name_en, name_uk = EXCLUDED.name_uk, "
+            "description = EXCLUDED.description, "
+            "sort_order = EXCLUDED.sort_order, is_active = EXCLUDED.is_active "
+            "RETURNING id",
+            (code, name_hr, name_en, name_uk, description, sort_order, is_active))
+        category_id = cur.fetchone()[0]
+        _log(cur, actor, "upsert", "domain_category", category_id, {"code": code})
+    conn.commit()
+    return {"id": category_id, "code": code}
+
+
+def list_experts(conn, search="", page=1, per_page=50):
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(slug ILIKE %s OR full_name ILIKE %s OR area ILIKE %s)")
+        parametri += [f"%{search}%"] * 3
+    sql = ("SELECT id, slug, full_name, area, is_admin, is_active FROM expert "
+           f"WHERE {' AND '.join(uvjeti)} ORDER BY full_name")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def upsert_expert(conn, slug, full_name, area=None, is_admin=False,
+                  is_active=True, actor="sustav"):
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO expert (slug, full_name, area, is_admin, is_active) "
+            "VALUES (%s,%s,%s,%s,%s) ON CONFLICT (slug) DO UPDATE SET "
+            "full_name = EXCLUDED.full_name, area = EXCLUDED.area, "
+            "is_admin = EXCLUDED.is_admin, is_active = EXCLUDED.is_active "
+            "RETURNING id", (slug, full_name, area, is_admin, is_active))
+        expert_id = cur.fetchone()[0]
+        _log(cur, actor, "upsert", "expert", expert_id, {"slug": slug})
+    conn.commit()
+    return {"id": expert_id, "slug": slug}
+
+
+# ---------------------------------------------------------------- poslužitelj
+def latest_server_metric(conn, hostname=None):
+    """Zadnje mjerenje za ekran Poslužitelj (uživo)."""
+    uvjet, parametri = "", []
+    if hostname:
+        uvjet, parametri = "WHERE hostname = %s", [hostname]
+    return _jedan(conn, f"SELECT * FROM server_metric {uvjet} "
+                        "ORDER BY measured_at DESC LIMIT 1", parametri)
+
+
+def list_server_metrics(conn, hostname=None, od=None, do=None,
+                        page=1, per_page=100):
+    """Povijest mjerenja za grafove (CPU/RAM/GPU/disk kroz vrijeme)."""
+    uvjeti, parametri = ["TRUE"], []
+    if hostname:
+        uvjeti.append("hostname = %s"); parametri.append(hostname)
+    if od:
+        uvjeti.append("measured_at >= %s"); parametri.append(od)
+    if do:
+        uvjeti.append("measured_at <= %s"); parametri.append(do)
+    sql = ("SELECT id, measured_at, hostname, uptime_s, cpu_percent, "
+           "load1, load5, load15, ram_total_bytes, ram_used_bytes, "
+           "disk, gpu, models, ai_activity, services, cron, network "
+           f"FROM server_metric WHERE {' AND '.join(uvjeti)} "
+           "ORDER BY measured_at DESC")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+# Oznake statusa za sučelje/izvoze na oba jezika (i18n od početka)
+STATUS_OZNAKE = {
+    "queued": {"hr": "U redu", "en": "Queued"},
+    "running": {"hr": "U tijeku", "en": "Running"},
+    "paused": {"hr": "Pauzirano", "en": "Paused"},
+    "done": {"hr": "Gotovo", "en": "Done"},
+    "failed": {"hr": "Palo", "en": "Failed"},
+    "cancelled": {"hr": "Otkazano", "en": "Cancelled"},
+    "blocked_robots": {"hr": "Blokirano (robots.txt)",
+                       "en": "Blocked (robots.txt)"},
+    "skipped": {"hr": "Preskočeno", "en": "Skipped"},
+    "draft": {"hr": "Nacrt", "en": "Draft"},
+    "active": {"hr": "Aktivno", "en": "Active"},
+}
+
+
+def status_oznaka(status, lang="hr"):
+    lang = lang if lang in ("hr", "en") else "hr"
+    return STATUS_OZNAKE.get(status, {}).get(lang, status)
+
+
+# ---------------------------------------------------------------- W3C
+def list_w3c_results(conn, search="", valid=None, job_id=None,
+                     page=1, per_page=20):
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("p.url ILIKE %s"); parametri.append(f"%{search}%")
+    if valid is not None:
+        uvjeti.append("r.html_valid = %s"); parametri.append(bool(valid))
+    if job_id:
+        uvjeti.append("p.crawling_domain_id = %s"); parametri.append(job_id)
+    sql = (
+        "SELECT r.id, r.page_id, p.url, p.title, r.html_valid, r.html_errors, "
+        "r.html_warnings, r.css_valid, r.css_errors, r.css_warnings, "
+        "r.css_files, r.tool, r.tool_version, r.checked_at "
+        "FROM page_w3c_result r JOIN page p ON p.id = r.page_id "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY r.html_errors DESC, r.id DESC")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def list_w3c_errors(conn, search="", kind="", type_="", page_id=None,
+                    page=1, per_page=20):
+    """Svaka W3C greška po stranici, filtri po vrsti (html/css) i tipu."""
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(e.message ILIKE %s OR p.url ILIKE %s)")
+        parametri += [f"%{search}%", f"%{search}%"]
+    if kind in ("html", "css"):
+        uvjeti.append("e.kind = %s"); parametri.append(kind)
+    if type_ in ("error", "warning", "info"):
+        uvjeti.append("e.type = %s"); parametri.append(type_)
+    if page_id:
+        uvjeti.append("e.page_id = %s"); parametri.append(page_id)
+    sql = (
+        "SELECT e.id, e.page_id, p.url, e.kind, e.type, e.subtype, e.message, "
+        "e.line_no, e.column_no, e.extract, e.resource_url "
+        "FROM page_w3c_error e JOIN page p ON p.id = e.page_id "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY e.page_id, e.kind, e.line_no")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def w3c_aggregates(conn, job_id=None):
+    """Agregati za dashboard: udio valjanih, prosjek grešaka, top greške."""
+    uvjet, parametri = "", []
+    if job_id:
+        uvjet = "WHERE p.crawling_domain_id = %s"
+        parametri = [job_id]
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) AS stranice, "
+            "count(*) FILTER (WHERE r.html_valid) AS html_valjane, "
+            "count(*) FILTER (WHERE r.css_valid) AS css_valjane, "
+            "coalesce(avg(r.html_errors),0) AS html_greske_prosjek, "
+            "coalesce(avg(r.css_errors),0) AS css_greske_prosjek, "
+            "coalesce(sum(r.html_errors),0) AS html_greske, "
+            "coalesce(sum(r.css_errors),0) AS css_greske "
+            "FROM page_w3c_result r JOIN page p ON p.id = r.page_id " + uvjet,
+            parametri)
+        agregati = dict(zip([d.name for d in cur.description], cur.fetchone()))
+        cur.execute(
+            "SELECT e.kind, e.type, left(e.message, 120) AS poruka, count(*) AS broj "
+            "FROM page_w3c_error e JOIN page p ON p.id = e.page_id " + uvjet +
+            " GROUP BY e.kind, e.type, left(e.message, 120) "
+            "ORDER BY broj DESC LIMIT 20", parametri)
+        agregati["top_greske"] = [
+            dict(zip([d.name for d in cur.description], r))
+            for r in cur.fetchall()]
+    return agregati
+
+
+# ------------------------------------------------------- postkvantna TLS
+def list_pq_tls(conn, search="", supported=None, wave_id=None,
+                page=1, per_page=20):
+    """Zadnje mjerenje po domeni u valu + povijest kroz valove."""
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(d.domainname ILIKE %s OR q.hostname ILIKE %s)")
+        parametri += [f"%{search}%", f"%{search}%"]
+    if supported is not None:
+        uvjeti.append("q.pq_supported = %s"); parametri.append(bool(supported))
+    if wave_id:
+        uvjeti.append("cd.crawling_id = %s"); parametri.append(wave_id)
+    sql = (
+        "SELECT q.id, q.crawling_domain_id, cd.crawling_id, d.domainname, "
+        "q.hostname, q.measured_at, q.tls_version, q.cipher, "
+        "q.pq_supported, q.pq_groups, q.cert_issuer, q.cert_not_after, "
+        "q.cert_signature_algorithm, q.cert_public_key_algorithm, "
+        "q.cert_key_size, q.error FROM domain_pq_tls q "
+        "JOIN crawling_domain cd ON cd.id = q.crawling_domain_id "
+        "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+        "JOIN domains d ON d.id = dh.domain_id "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY q.measured_at DESC, q.id DESC")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def pq_aggregates(conn, wave_id=None):
+    uvjet, parametri = "", []
+    if wave_id:
+        uvjet = "WHERE cd.crawling_id = %s"
+        parametri = [wave_id]
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(DISTINCT q.crawling_domain_id) AS domene, "
+            "count(DISTINCT q.crawling_domain_id) FILTER "
+            " (WHERE q.pq_supported) AS pq_spremne, "
+            "count(*) AS mjerenja FROM domain_pq_tls q "
+            "JOIN crawling_domain cd ON cd.id = q.crawling_domain_id " + uvjet,
+            parametri)
+        agregati = dict(zip([d.name for d in cur.description], cur.fetchone()))
+        cur.execute(
+            "SELECT q.tls_version, count(DISTINCT q.crawling_domain_id) AS broj "
+            "FROM domain_pq_tls q JOIN crawling_domain cd "
+            "ON cd.id = q.crawling_domain_id " + uvjet +
+            " GROUP BY q.tls_version ORDER BY broj DESC", parametri)
+        agregati["tls_verzije"] = [
+            dict(zip([d.name for d in cur.description], r))
+            for r in cur.fetchall()]
+    return agregati
