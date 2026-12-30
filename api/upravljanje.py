@@ -480,3 +480,24 @@ def list_server_metrics(conn, hostname=None, od=None, do=None,
            f"FROM server_metric WHERE {' AND '.join(uvjeti)} "
            "ORDER BY measured_at DESC")
     return _popis(conn, sql, parametri, page, per_page)
+
+
+# Oznake statusa za sučelje/izvoze na oba jezika (i18n od početka)
+STATUS_OZNAKE = {
+    "queued": {"hr": "U redu", "en": "Queued"},
+    "running": {"hr": "U tijeku", "en": "Running"},
+    "paused": {"hr": "Pauzirano", "en": "Paused"},
+    "done": {"hr": "Gotovo", "en": "Done"},
+    "failed": {"hr": "Palo", "en": "Failed"},
+    "cancelled": {"hr": "Otkazano", "en": "Cancelled"},
+    "blocked_robots": {"hr": "Blokirano (robots.txt)",
+                       "en": "Blocked (robots.txt)"},
+    "skipped": {"hr": "Preskočeno", "en": "Skipped"},
+    "draft": {"hr": "Nacrt", "en": "Draft"},
+    "active": {"hr": "Aktivno", "en": "Active"},
+}
+
+
+def status_oznaka(status, lang="hr"):
+    lang = lang if lang in ("hr", "en") else "hr"
+    return STATUS_OZNAKE.get(status, {}).get(lang, status)
