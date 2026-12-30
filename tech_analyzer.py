@@ -32,8 +32,25 @@ def download_wappalyzer_rules():
         print(f"[+] Uspješno učitano {len(full_technologies)} globalnih tehnoloških otisaka.")
         return categories, full_technologies
     except Exception as e:
-        print(f"[-] Greška pri dohvaćanju Wappalyzer pravila: {e}")
-        sys.exit(1)
+        # Izvor pravila nedostupan (repo je preseljen/privatan): lokalni
+        # fallback uzorci, isti kao dnevni puls (scripts/snapshot.py).
+        print(f"[-] Wappalyzer pravila nedostupna ({e}); lokalni fallback.")
+        uzorci = {
+            "WordPress": r"wp-content|wp-includes",
+            "Drupal": r"sites/default/files|Drupal\.settings",
+            "Joomla": r"/media/jui/|Joomla!",
+            "React": r"data-reactroot|react", "Next.js": r"__NEXT_DATA__",
+            "Vue": r"data-v-[0-9a-f]{8}|vue\.js", "Angular": r"ng-version",
+            "jQuery": r"jquery[.-]",
+            "Bootstrap": r"bootstrap(\.min)?\.(css|js)",
+            "Tailwind": r"tailwind",
+            "Google Analytics": r"googletagmanager|google-analytics",
+            "Cloudflare": r"cloudflare", "WebP": r"\.webp",
+            "AVIF": r"\.avif",
+        }
+        tehnologije = {ime: {"cats": [0], "html": [uz]}
+                       for ime, uz in uzorci.items()}
+        return {"0": {"name": "Lokalni fallback"}}, tehnologije
 
 
 def parse_wappalyzer_pattern(pattern_str):
