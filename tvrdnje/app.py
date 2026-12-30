@@ -805,6 +805,7 @@ class Handler(BaseHTTPRequestHandler):
                   ("/pobiranje", i18n.t("nav_pobiranje", lang), ""), ("/promjene", i18n.t("nav_promjene", lang), ""),
                   ("/statistika", i18n.t("nav_statistika", lang), ""),
                   ("/w3c", i18n.t("nav_w3c", lang), ""),
+                  ("/postkvantna", i18n.t("nav_postkvantna", lang), ""),
                   ("/izvoz", i18n.t("nav_izvoz", lang), "")]
         nav = "".join(
             f'<a href="{u}" class="{"aktivno" if aktivno == u else ""}">{n}'
@@ -920,6 +921,8 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
             self._statistika(slug, sve, odg)
         elif url.path == "/w3c":
             self._w3c_stranica(slug, sve, odg, par)
+        elif url.path == "/postkvantna":
+            self._postkvantna_stranica(slug, sve, odg, par)
         elif url.path == "/izvoz":
             # stručnjak izvozi samo svoje odgovore, admin sve
             c = baza()
@@ -1015,6 +1018,62 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
 <tbody>{tablica}</tbody></table></div>"""
         self._posalji(self._okvir(slug, i18n.t("nav_w3c", lang), sadrzaj,
                                   "/w3c", sve, odg))
+
+
+    def _postkvantna_stranica(self, slug, sve, odg, par):
+        """Postkvantna spremnost: agregati + mjerenja po domeni/valu."""
+        lang = self._jezik()
+        q = par.get("q", "")
+        agregati, redovi, greska = {}, [], ""
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+            with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+                agregati = conn.execute(
+                    "SELECT count(DISTINCT crawling_domain_id) AS domene, "
+                    "count(DISTINCT crawling_domain_id) FILTER "
+                    "(WHERE pq_supported) AS spremne, count(*) AS mjerenja "
+                    "FROM domain_pq_tls").fetchone()
+                redovi = conn.execute(
+                    "SELECT d.domainname, q.hostname, q.measured_at, "
+                    "q.tls_version, q.cipher, q.pq_supported, q.pq_groups, "
+                    "q.cert_issuer, q.cert_not_after, "
+                    "q.cert_signature_algorithm, q.cert_public_key_algorithm, "
+                    "q.cert_key_size, q.error FROM domain_pq_tls q "
+                    "JOIN crawling_domain cd ON cd.id=q.crawling_domain_id "
+                    "JOIN domain_history dh ON dh.id=cd.domain_history_id "
+                    "JOIN domains d ON d.id=dh.domain_id "
+                    "WHERE (%s='' OR d.domainname ILIKE %s) "
+                    "ORDER BY q.measured_at DESC LIMIT 200",
+                    (q, f"%{q}%")).fetchall()
+        except Exception as ex:
+            greska = str(ex)
+        kartice = "".join(
+            f'<div class="kartica-stat"><div class="veliki">{e(str(v))}</div>'
+            f'<div class="naziv">{e(n)}</div></div>'
+            for n, v in [(i18n.t("nav_domene", lang), agregati.get("domene", 0)),
+                         (i18n.t("pq_spremne", lang), agregati.get("spremne", 0)),
+                         ("mjerenja / measurements", agregati.get("mjerenja", 0))])
+        tablica = "".join(
+            f"<tr><td>{e(r['domainname'])}<br><span class=meta>{e(r['hostname'])}</span></td>"
+            f"<td>{e(r['tls_version'] or '')}<br><span class=meta>{e(r['cipher'] or '')}</span></td>"
+            f"<td>{i18n.t('pq_podrzano', lang) if r['pq_supported'] else i18n.t('pq_nije', lang)}"
+            f"<br><span class=meta>{e(', '.join(r['pq_groups'] or []))}</span></td>"
+            f"<td>{e(r['cert_public_key_algorithm'] or '')} {e(str(r['cert_key_size'] or ''))}"
+            f"<br><span class=meta>{e(r['cert_signature_algorithm'] or '')} · "
+            f"{e(str(r['cert_not_after'] or '')[:10])}</span></td>"
+            f"<td>{e(str(r['measured_at'])[:16])}</td></tr>" for r in redovi)
+        sadrzaj = f"""<h1>{i18n.t('pq_naslov', lang)}</h1>
+{f'<p class="greska">{e(greska)}</p>' if greska else ''}
+<div class="kartice">{kartice}</div>
+<form class="filtri" method="get" action="/postkvantna">
+<input type="search" name="q" value="{e(q)}" placeholder="{i18n.t('nav_domene', lang)}">
+<button type="submit">{i18n.t('pretraga_oznaka', lang)}</button></form>
+<div class="tab-omot"><table><thead><tr><th>{i18n.t('nav_domene', lang)}</th>
+<th>TLS</th><th>X25519MLKEM768</th><th>{i18n.t('certifikat', lang)}</th>
+<th>measured_at</th></tr></thead><tbody>{tablica}</tbody></table></div>"""
+        self._posalji(self._okvir(slug, i18n.t("nav_postkvantna", lang),
+                                  sadrzaj, "/postkvantna", sve, odg))
 
     def _snimka_datoteka(self, id_tekst):
         snimka = next((x for x in snimke_sve()

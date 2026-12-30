@@ -570,3 +570,53 @@ def w3c_aggregates(conn, job_id=None):
             dict(zip([d.name for d in cur.description], r))
             for r in cur.fetchall()]
     return agregati
+
+
+# ------------------------------------------------------- postkvantna TLS
+def list_pq_tls(conn, search="", supported=None, wave_id=None,
+                page=1, per_page=20):
+    """Zadnje mjerenje po domeni u valu + povijest kroz valove."""
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(d.domainname ILIKE %s OR q.hostname ILIKE %s)")
+        parametri += [f"%{search}%", f"%{search}%"]
+    if supported is not None:
+        uvjeti.append("q.pq_supported = %s"); parametri.append(bool(supported))
+    if wave_id:
+        uvjeti.append("cd.crawling_id = %s"); parametri.append(wave_id)
+    sql = (
+        "SELECT q.id, q.crawling_domain_id, cd.crawling_id, d.domainname, "
+        "q.hostname, q.measured_at, q.tls_version, q.cipher, "
+        "q.pq_supported, q.pq_groups, q.cert_issuer, q.cert_not_after, "
+        "q.cert_signature_algorithm, q.cert_public_key_algorithm, "
+        "q.cert_key_size, q.error FROM domain_pq_tls q "
+        "JOIN crawling_domain cd ON cd.id = q.crawling_domain_id "
+        "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+        "JOIN domains d ON d.id = dh.domain_id "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY q.measured_at DESC, q.id DESC")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def pq_aggregates(conn, wave_id=None):
+    uvjet, parametri = "", []
+    if wave_id:
+        uvjet = "WHERE cd.crawling_id = %s"
+        parametri = [wave_id]
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(DISTINCT q.crawling_domain_id) AS domene, "
+            "count(DISTINCT q.crawling_domain_id) FILTER "
+            " (WHERE q.pq_supported) AS pq_spremne, "
+            "count(*) AS mjerenja FROM domain_pq_tls q "
+            "JOIN crawling_domain cd ON cd.id = q.crawling_domain_id " + uvjet,
+            parametri)
+        agregati = dict(zip([d.name for d in cur.description], cur.fetchone()))
+        cur.execute(
+            "SELECT q.tls_version, count(DISTINCT q.crawling_domain_id) AS broj "
+            "FROM domain_pq_tls q JOIN crawling_domain cd "
+            "ON cd.id = q.crawling_domain_id " + uvjet +
+            " GROUP BY q.tls_version ORDER BY broj DESC", parametri)
+        agregati["tls_verzije"] = [
+            dict(zip([d.name for d in cur.description], r))
+            for r in cur.fetchall()]
+    return agregati
