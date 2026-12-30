@@ -1,0 +1,188 @@
+"""Ploča poslova na nadzornoj ploči (samo prijavljeni).
+
+Sažetak svih poslova u redu čekanja s okvirnom procjenom vremena iz
+tempa zadnjeg sata, razrada po vrsti i grafovi (inline SVG, bez
+vanjskih biblioteka): preostalo po vrsti i završeno pobiranje po satu
+zadnja 24 sata. Procjena nije točna: ovisi o veličini domena,
+opterećenju stroja i poslovima koji tek nastaju (npr. novi chunkovi).
+"""
+import html
+import math
+
+try:
+    import i18n
+except ImportError:
+    from tvrdnje import i18n
+
+# Izmjereni tempo embedding servisa 2026-12-30 (~2.100 chunkova/min);
+# koristi se dok embedded_at (migracija 008) ne skupi sat mjerenja.
+EMBEDDING_TEMPO_SAT = 126000
+
+
+def e(x):
+    return html.escape(str(x if x is not None else ""))
+
+
+def procjena_sati(ceka, tempo_sat):
+    """Sati do kraja uz tempo zadnjeg sata; None ako tempo nepoznat."""
+    if not ceka:
+        return 0.0
+    if not tempo_sat:
+        return None
+    return ceka / tempo_sat
+
+
+def oblikuj_trajanje(sati, lang):
+    if sati is None:
+        return i18n.t("poslovi_nepoznato", lang)
+    if sati <= 0:
+        return i18n.t("poslovi_gotovo", lang)
+    if sati < 1:
+        return f"~{max(1, round(sati * 60))} min"
+    if sati < 48:
+        return f"~{sati:.1f} h".replace(".", ",")
+    return f"~{sati / 24:.1f} d".replace(".", ",")
+
+
+def sazetak(vrste):
+    """Ukupno čeka i ukupna procjena (poslovi rade usporedo: najdulja vrsta)."""
+    ukupno = sum(v["ceka"] for v in vrste)
+    procjene = [v["procjena_sati"] for v in vrste
+                if v["procjena_sati"] is not None]
+    nepoznato = any(v["ceka"] and v["procjena_sati"] is None for v in vrste)
+    return {"ukupno": ukupno,
+            "procjena_sati": max(procjene) if procjene else None,
+            "ima_nepoznato": nepoznato}
+
+
+def _broj(cur, sql, parametri=()):
+    cur.execute(sql, parametri)
+    red = cur.fetchone()
+    return int(red[0] or 0) if red else 0
+
+
+def podaci_iz_baze(conn):
+    """Brojke po vrsti posla; conn je psycopg veza."""
+    vrste = []
+    with conn.cursor() as cur:
+        vrste.append({
+            "kljuc": "pobiranje",
+            "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain "
+                               "WHERE status IN ('queued','running')"),
+            "radi": _broj(cur, "SELECT count(*) FROM crawling_domain "
+                               "WHERE status='running'"),
+            "tempo_sat": _broj(cur, "SELECT count(*) FROM crawling_domain "
+                                    "WHERE status='done' AND enddate > "
+                                    "now() - interval '1 hour'")})
+        ceka_emb = _broj(cur, "SELECT count(*) FROM text_chunk "
+                              "WHERE embedding IS NULL")
+        tempo_emb = 0
+        try:
+            tempo_emb = _broj(cur, "SELECT count(*) FROM text_chunk "
+                                   "WHERE embedded_at > now() - interval '1 hour'")
+        except Exception:
+            conn.rollback()
+        vrste.append({"kljuc": "embedding", "ceka": ceka_emb, "radi": 0,
+                      "tempo_sat": tempo_emb or EMBEDDING_TEMPO_SAT})
+        vrste.append({
+            "kljuc": "ocr",
+            "ceka": _broj(cur, "SELECT count(*) FROM page_resource pr "
+                               "WHERE pr.is_document AND NOT EXISTS "
+                               "(SELECT 1 FROM document_text dt WHERE "
+                               "dt.page_resource_id=pr.id AND dt.status='done')"),
+            "radi": 0,
+            "tempo_sat": _broj(cur, "SELECT count(*) FROM document_text "
+                                    "WHERE extraction_method='vision-ocr' "
+                                    "AND created_at > now() - interval '1 hour'")})
+        vrste.append({
+            "kljuc": "snimke",
+            "ceka": _broj(cur, "SELECT count(*) FROM page "
+                               "WHERE level=1 AND screenshot_path IS NULL"),
+            "radi": 0,
+            "tempo_sat": _broj(cur, "SELECT count(*) FROM praprod_snimka "
+                                    "WHERE ts > now() - interval '1 hour'")})
+        vrste.append({
+            "kljuc": "lighthouse",
+            "ceka": _broj(cur, "SELECT count(*) FROM page p WHERE p.level=1 "
+                               "AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse l "
+                               "WHERE l.page_id=p.id)"),
+            "radi": 0,
+            "tempo_sat": _broj(cur, "SELECT count(*) FROM praprod_lighthouse "
+                                    "WHERE ts > now() - interval '1 hour'")})
+        cur.execute(
+            "SELECT date_trunc('hour', enddate) AS sat, count(*) "
+            "FROM crawling_domain WHERE status='done' AND enddate > "
+            "now() - interval '24 hours' GROUP BY sat ORDER BY sat")
+        po_satu = [(str(r[0])[11:16], int(r[1])) for r in cur.fetchall()]
+    for v in vrste:
+        v["procjena_sati"] = procjena_sati(v["ceka"], v["tempo_sat"])
+    return vrste, po_satu
+
+
+def _graf_preostalo(vrste, lang):
+    """Stupci preostalog po vrsti, logaritamska širina (embedding je velik)."""
+    najveci = max([v["ceka"] for v in vrste] + [1])
+    redovi = []
+    for v in vrste:
+        sirina = (math.log10(v["ceka"] + 1) / math.log10(najveci + 1) * 100
+                  if v["ceka"] else 0)
+        redovi.append(
+            f'<div style="display:flex;align-items:center;gap:.6rem;margin:.25rem 0">'
+            f'<span style="width:9rem">{e(i18n.t("poslovi_" + v["kljuc"], lang))}</span>'
+            f'<span style="flex:1;background:#eee;height:1.1rem">'
+            f'<span style="display:block;height:100%;width:{sirina:.1f}%;'
+            f'background:#b00020"></span></span>'
+            f'<strong style="width:7rem;text-align:right">{v["ceka"]:,}</strong></div>'
+            .replace(",", "."))
+    return "".join(redovi)
+
+
+def _graf_po_satu(po_satu, lang):
+    if not po_satu:
+        return f'<p class="meta">{e(i18n.t("poslovi_nema_podataka", lang))}</p>'
+    najveci = max(n for _, n in po_satu) or 1
+    stupci = "".join(
+        f'<div title="{e(sat)}: {n}" style="flex:1;display:flex;'
+        f'flex-direction:column;justify-content:flex-end;height:6rem">'
+        f'<div style="background:#2050a0;height:{max(2, n / najveci * 100):.0f}%"></div>'
+        f'<div style="font-size:.65rem;text-align:center">{e(sat[:2])}</div></div>'
+        for sat, n in po_satu)
+    return f'<div style="display:flex;gap:2px;align-items:flex-end">{stupci}</div>'
+
+
+def panel(lang, vrste=None, po_satu=None):
+    """HTML panel; bez podataka čita bazu (DATABASE_URL)."""
+    if vrste is None:
+        import os
+        import psycopg
+        with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+            vrste, po_satu = podaci_iz_baze(conn)
+    uk = sazetak(vrste)
+    napomena = (f' {e(i18n.t("poslovi_dio_nepoznat", lang))}'
+                if uk["ima_nepoznato"] else "")
+    redovi = "".join(
+        f'<tr><td>{e(i18n.t("poslovi_" + v["kljuc"], lang))}</td>'
+        f'<td style="text-align:right"><strong>{v["ceka"]:,}</strong></td>'
+        f'<td style="text-align:right">{v["radi"]}</td>'
+        f'<td style="text-align:right">{v["tempo_sat"]:,}</td>'
+        f'<td style="text-align:right">{e(oblikuj_trajanje(v["procjena_sati"], lang))}</td></tr>'
+        .replace(",", ".") for v in vrste)
+    return f"""<div class="panel" style="margin-bottom:1.4rem">
+<h2>{e(i18n.t("poslovi_naslov", lang))}</h2>
+<p style="font-size:1.3rem"><strong>{uk["ukupno"]:,}</strong>
+{e(i18n.t("poslovi_ceka", lang))} ·
+{e(i18n.t("poslovi_procjena", lang))}
+<strong>{e(oblikuj_trajanje(uk["procjena_sati"], lang))}</strong>{napomena}</p>
+<p class="meta">{e(i18n.t("poslovi_napomena", lang))}</p>
+<div class="tab-omot"><table><tr>
+<th>{e(i18n.t("vrsta", lang))}</th>
+<th style="text-align:right">{e(i18n.t("poslovi_ceka_stupac", lang))}</th>
+<th style="text-align:right">{e(i18n.t("status_running", lang))}</th>
+<th style="text-align:right">{e(i18n.t("poslovi_tempo", lang))}</th>
+<th style="text-align:right">{e(i18n.t("poslovi_procjena", lang))}</th></tr>
+{redovi}</table></div>
+<h3>{e(i18n.t("poslovi_graf_preostalo", lang))}</h3>
+{_graf_preostalo(vrste, lang)}
+<h3>{e(i18n.t("poslovi_graf_sat", lang))}</h3>
+{_graf_po_satu(po_satu or [], lang)}
+</div>""".replace(f'{uk["ukupno"]:,}', f'{uk["ukupno"]:,}'.replace(",", "."))

@@ -37,8 +37,9 @@ try:
     import branding
     import i18n
     import upravljanje_ui
+    import poslovi_ploca
 except ImportError:  # pokretanje iz korijena repozitorija (testovi)
-    from tvrdnje import saml_prijava, branding, i18n, upravljanje_ui
+    from tvrdnje import saml_prijava, branding, i18n, upravljanje_ui, poslovi_ploca
 
 KOD = os.environ.get("TVRDNJE_KOD", "")
 KODOVI_ENV = os.environ.get("TVRDNJE_KODOVI", "")
@@ -1577,7 +1578,11 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                 "možete filtrirati po stručnjaku.</p></div>")
         naslov_paketa = ("Svi paketi tvrdnji" if je_admin(slug) else
                          f"Vaš paket: {STRUCNJACI[slug][1]}")
-        sadrzaj = (f"<h1>Nadzorna ploča</h1><p>{e(naslov_paketa)} — "
+        try:
+            panel_poslova = poslovi_ploca.panel(self._jezik())
+        except Exception as ex:
+            panel_poslova = f'<p class="greska">{e(ex)}</p>'
+        sadrzaj = (f"<h1>Nadzorna ploča</h1>{panel_poslova}<p>{e(naslov_paketa)} — "
                    f"{e(ime_strucnjaka(slug))}.</p>"
                    f"<div class='kartice'>{kartice}</div>{nastavi}"
                    f"<div class='raspored-stupac'>{tablica('Tvrdnje po području', podrucja)}"
