@@ -8,6 +8,7 @@ _TELEFON = re.compile(r"(?<!\d)(?:\+385|00385|0)[\s/-]?\d{2,3}[\s/-]?\d{3,4}[\s/
 def anonimiziraj(tekst: str) -> str:
     if not tekst:
         return tekst
+    tekst = tekst.replace("\x00", "")  # PostgreSQL text ne prima NUL
     tekst = _EMAIL.sub("[EMAIL]", tekst)
     tekst = _TELEFON.sub("[TELEFON]", tekst)
     tekst = _OIB.sub("[OIB]", tekst)

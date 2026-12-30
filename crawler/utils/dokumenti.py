@@ -68,7 +68,7 @@ def izvuci_tekst(sadrzaj: bytes, ext: str):
         if ext == "rtf":
             sirovi = sadrzaj.decode("latin-1", "ignore")
             tekst = re.sub(r"\\[a-z]+-?\d* ?|[{}]", " ", sirovi)
-            return (re.sub(r"\s+", " ", tekst).strip(),
+            return (re.sub(r"\s+", " ", tekst.replace("\x00", "")).strip(),
                     "stdlib-rtf", "1.0", None, "done", None)
         return None, "nepoznato", "", None, "unsupported", f"ekstenzija {ext}"
     except Exception as e:  # oštećen dokument ne smije srušiti pobiranje
