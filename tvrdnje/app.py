@@ -5,6 +5,13 @@ trenutna tvrdnja s dokazom, prethodna/sljedeća, statistika, izvoz JSONL.
 Promjene: link rot i semantički drift iz dnevnih snapshotova pobiranja.
 Snimke: snimka naslovnice i vision opis dizajna uz snapshot (praprod_snimka,
 datoteke u SNIMKE_DIR, prikaz u detalju Pobiranja i Promjena).
+Javni dashboard: agregati bez prijave na /javno i /javno.json
+(bez imena domena, tvrdnji i osobnih podataka), hr/en, SVG grafovi.
+Nove domene: .hr domene prvi put viđene u Certificate Transparency
+logovima (vlastiti CertStream poslužitelj, scripts/nove_domene_ct.py, tablice praprod_nova_domena
+i praprod_ct_certifikat) na /nove-domene iza prijave; na /javno samo
+agregat po danu, bez imena. "Nova" znači prvi put viđena u našem
+praćenju, ne nužno tek registrirana (certifikat može biti obnova).
 Lighthouse: ocjene, metrike i WCAG prekršaji uz snapshot
 (praprod_lighthouse, panel u detalju Pobiranja, prosjeci/najbolji/najgori
 u Statistici pobiranja, filtar najmanje ocjene u popisu Pobiranja).
@@ -672,6 +679,354 @@ def filtriraj_min_ocjena(redovi, auditi, vrsta="performance",
             rez.append(r)
     return rez
 
+# --- Nove .hr domene iz CT logova (praprod_nova_domena) ---
+
+def nove_domene_sve():
+    """Sve domene viđene u CT logovima, najnovije prve; prazno bez tablice."""
+    if not DATABASE_URL:
+        return []
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            if not conn.execute(
+                    "SELECT to_regclass('praprod_nova_domena') AS t"
+                    ).fetchone()["t"]:
+                return []
+            return conn.execute(
+                "SELECT d.domena,d.prvi_put_videno,d.zadnji_put_videno,"
+                "d.izvor,d.primjer_host,d.u_uzorku,d.prvi_dohvat,"
+                "count(c.cert_kljuc) AS broj_certifikata,"
+                "array_agg(DISTINCT c.izdavatelj) FILTER "
+                "(WHERE c.izdavatelj IS NOT NULL) AS izdavatelji "
+                "FROM praprod_nova_domena d "
+                "LEFT JOIN praprod_ct_certifikat c ON c.domena=d.domena "
+                "GROUP BY d.domena "
+                "ORDER BY d.prvi_put_videno DESC,d.domena").fetchall()
+    except Exception:
+        return []
+
+def dan_nove_domene(r):
+    ts = _u_zagrebu(r.get("prvi_put_videno"))
+    return ts.date().isoformat() if hasattr(ts, "date") else str(ts or "")[:10]
+
+def filtriraj_nove_domene(redovi, q="", dan="", uzorak=""):
+    """Pretraga po domeni/hostu/izdavatelju, filtar dana prvog viđenja i
+    uzorka (uzorak='ne' samo izvan uzorka, 'da' samo u uzorku)."""
+    q = q.strip().lower(); rez = []
+    for r in redovi:
+        if dan and dan_nove_domene(r) != dan:
+            continue
+        if uzorak == "ne" and r.get("u_uzorku"):
+            continue
+        if uzorak == "da" and not r.get("u_uzorku"):
+            continue
+        if q and q not in " ".join(
+                [str(r.get("domena") or ""), str(r.get("primjer_host") or "")]
+                + [str(x) for x in (r.get("izdavatelji") or [])]).lower():
+            continue
+        rez.append(r)
+    return rez
+
+def statistika_novih_domena(redovi):
+    po_danu = Counter(dan_nove_domene(r) for r in redovi if dan_nove_domene(r))
+    po_danu_nove = Counter(dan_nove_domene(r) for r in redovi
+                           if not r.get("u_uzorku") and dan_nove_domene(r))
+    return {
+        "ukupno": len(redovi),
+        "izvan_uzorka": sum(1 for r in redovi if not r.get("u_uzorku")),
+        "u_uzorku": sum(1 for r in redovi if r.get("u_uzorku")),
+        "certifikata": sum(r.get("broj_certifikata") or 0 for r in redovi),
+        "dana": len(po_danu),
+        "po_danu": [{"dan": dan, "ukupno": po_danu[dan],
+                     "izvan_uzorka": po_danu_nove.get(dan, 0)}
+                    for dan in sorted(po_danu)],
+        "izdavatelji": Counter(x for r in redovi
+                               for x in (r.get("izdavatelji") or [])),
+    }
+
+# --- Javni dashboard (bez prijave, samo agregati) ---
+# Agregatni longitudinalni podaci .hr uzorka na /javno (hr) i
+# /javno?lang=en (en) te strojno citljiv /javno.json. Nikad ne izlaze
+# imena domena, naslovi, tekst, whois, tvrdnje ni odgovori strucnjaka:
+# samo brojevi po statusu/kategoriji/tehnologiji/TLS-u, prosjeci
+# Lighthouse/WCAG i trend promjena (link rot, drift) kroz vrijeme.
+# Grafovi su serverski SVG (bez vanjskih CDN-a i bez JavaScripta),
+# uz svaki graf ide tablica s istim brojevima (pristupacnost).
+
+JAVNI_TEKST = {
+ "hr": {"naslov": "PRAPROD — javni pregled .hr domene",
+  "podnaslov": "Praćenje i analiza promjena na .hr domeni (projekt 581-UNIOS-66). Agregatni podaci dnevnog pobiranja uzorka naslovnica, bez pojedinačnih domena.",
+  "domena": "Domene u uzorku", "snapshotova": "Snapshotova ukupno",
+  "dana": "Dana pobiranja", "http200": "Dostupno (HTTP 200)",
+  "tls13": "TLS 1.3", "robots": "Robots zabrana pobiranja",
+  "statusi": "HTTP statusi (najnoviji snapshot)", "kategorije": "Po kategoriji",
+  "tehnologije": "Tehnologije", "tls": "TLS verzije", "jezici": "Jezici naslovnica",
+  "lh": "Lighthouse i WCAG (najnoviji audit po domeni)",
+  "lh_opis": "Mobilna emulacija i simulirano usporavanje, kao PageSpeed Insights. Domene kojima robots.txt zabranjuje pobiranje ne auditiraju se.",
+  "auditirano": "Auditirano", "greska": "Audit nije uspio",
+  "prosjek": "Prosjek", "wcag_prosjek": "WCAG prekršaja po domeni (prosjek)",
+  "wcag_bez": "Bez WCAG prekršaja", "najcesci_wcag": "Najčešći WCAG prekršaji (axe)",
+  "trend": "Trend kroz vrijeme", "dan": "Dan", "dostupnost": "Dostupnost %",
+  "promjene": "Promjene između pobiranja (link rot i drift)",
+  "razdoblje": "Razdoblje", "nestala": "Nestala", "vratila": "Vratila se",
+  "promijenjena": "Promijenjena", "drift": "Semantički drift",
+  "lh_trend": "Prosjeci Lighthouse po danu audita",
+  "nove": "Nove .hr domene iz CT logova",
+  "nove_opis": "Domene čiji je certifikat prvi put viđen u Certificate Transparency logovima (CertStream) otkako ih pratimo, bez imena domena. Certifikat može biti obnova, pa to nije broj novih registracija.",
+  "nove_ukupno": "Viđeno domena ukupno", "nove_izvan": "Izvan uzorka",
+  "nove_dan": "Prvi put viđeno tog dana",
+  "metodologija": "Metodologija i ograničenja",
+  "metodologija_tekst": "Uzorak čini 100 .hr domena odabranih za razvoj sustava; rezultati opisuju uzorak, ne cijelu .hr domenu. Snapshot naslovnice radi se dnevno, snimka i Lighthouse audit nakon njega. Semantički drift je kosinusna udaljenost embeddinga teksta naslovnice između uzastopnih pobiranja (prag 0,05). Prikazuju se samo agregati: bez imena domena, sadržaja stranica i osobnih podataka. Nove domene prate se dnevno iz Certificate Transparency logova (CertStream).",
+  "azurirano": "Podaci do", "bez_podataka": "Još nema podataka pobiranja.",
+  "preskoci": "Preskoči na sadržaj", "vrijednost": "Broj domena",
+  "json": "Strojno čitljivi agregati (JSON)"},
+ "en": {"naslov": "PRAPROD — public overview of the .hr domain",
+  "podnaslov": "Tracking and analysing changes in the .hr domain (project 581-UNIOS-66). Aggregate data from daily sampling of homepages, without individual domains.",
+  "domena": "Domains in sample", "snapshotova": "Snapshots total",
+  "dana": "Sampling days", "http200": "Reachable (HTTP 200)",
+  "tls13": "TLS 1.3", "robots": "Robots disallows sampling",
+  "statusi": "HTTP statuses (latest snapshot)", "kategorije": "By category",
+  "tehnologije": "Technologies", "tls": "TLS versions", "jezici": "Homepage languages",
+  "lh": "Lighthouse and WCAG (latest audit per domain)",
+  "lh_opis": "Mobile emulation with simulated throttling, as in PageSpeed Insights. Domains whose robots.txt disallows sampling are not audited.",
+  "auditirano": "Audited", "greska": "Audit failed",
+  "prosjek": "Average", "wcag_prosjek": "WCAG violations per domain (average)",
+  "wcag_bez": "Without WCAG violations", "najcesci_wcag": "Most common WCAG violations (axe)",
+  "trend": "Trend over time", "dan": "Day", "dostupnost": "Availability %",
+  "promjene": "Changes between samplings (link rot and drift)",
+  "razdoblje": "Period", "nestala": "Disappeared", "vratila": "Returned",
+  "promijenjena": "Changed", "drift": "Semantic drift",
+  "lh_trend": "Lighthouse averages by audit day",
+  "nove": "New .hr domains from CT logs",
+  "nove_opis": "Domains whose certificate was first seen in Certificate Transparency logs (crt.sh) since we started tracking, without domain names. A certificate may be a renewal, so this is not a count of new registrations.",
+  "nove_ukupno": "Domains seen in total", "nove_izvan": "Outside the sample",
+  "nove_dan": "First seen that day",
+  "metodologija": "Methodology and limitations",
+  "metodologija_tekst": "The sample consists of 100 .hr domains selected for system development; results describe the sample, not the whole .hr domain. Homepage snapshots run daily, followed by screenshots and Lighthouse audits. Semantic drift is the cosine distance between homepage text embeddings of consecutive samplings (threshold 0.05). Only aggregates are shown: no domain names, page content or personal data. New domains are tracked daily from Certificate Transparency logs (CertStream).",
+  "azurirano": "Data up to", "bez_podataka": "No sampling data yet.",
+  "preskoci": "Skip to content", "vrijednost": "Domains",
+  "json": "Machine-readable aggregates (JSON)"}}
+
+def javni_podaci(snapshotovi, auditi, nove=None):
+    """Samo agregati; ulaz su snapshotovi, Lighthouse auditi i CT domene."""
+    snapshotovi = sorted(snapshotovi, key=lambda x: (str(x.get("ts") or ""),
+                                                     x.get("id") or 0),
+                          reverse=True)  # najnoviji prvi
+    najnoviji = najnoviji_po_domeni(snapshotovi)
+    st = statistika_pobiranja(snapshotovi, najnoviji)
+    lh = statistika_lighthouse(auditi)
+    # trend dostupnosti: zadnji snapshot dana po domeni
+    po_danu = {}
+    for r in sorted(snapshotovi, key=lambda x: (str(x.get("ts") or ""),
+                                                x.get("id") or 0)):
+        dan = dan_snapshota(r)
+        if dan:
+            po_danu.setdefault(dan, {})[r["domena"]] = r
+    trend = [{"dan": dan, "domena": len(po_danu[dan]),
+              "http200": sum(1 for r in po_danu[dan].values()
+                             if r.get("status") == 200)}
+             for dan in sorted(po_danu)]
+    for t in trend:
+        t["dostupnost_pct"] = (round(100 * t["http200"] / t["domena"], 1)
+                               if t["domena"] else None)
+    promjene, parovi, _ = promjene_iz_snapshota(snapshotovi)
+    trend_promjena = []
+    for par in parovi:
+        s = statistika_promjena(
+            [p for p in promjene if p["kljuc_poslije"] == par["kljuc_poslije"]],
+            par)
+        trend_promjena.append({"prije": par["oznaka_prije"],
+                               "poslije": par["oznaka_poslije"], **s})
+    # Lighthouse prosjeci po danu audita (svi uspjeli auditi tog dana)
+    lh_po_danu = {}
+    for x in auditi:
+        if x.get("status") == "ok" and x.get("ts"):
+            lh_po_danu.setdefault(str(x["ts"])[:10], []).append(x)
+    lh_trend = []
+    for dan in sorted(lh_po_danu):
+        red = {"dan": dan, "auditirano": len(lh_po_danu[dan])}
+        for polje, _ in OCJENE_LH:
+            v = [x[polje] for x in lh_po_danu[dan] if x.get(polje) is not None]
+            red[polje] = round(sum(v) / len(v), 1) if v else None
+        lh_trend.append(red)
+    zadnji = max((str(r.get("ts") or "") for r in snapshotovi), default="")
+    nove_st = statistika_novih_domena(nove or [])
+    return {
+        "domena": st["domena"], "snapshotova": st["snapshotova"],
+        "dana": st["dana"], "http200": st["http200"],
+        "bez_odgovora": st["bez_odgovora"],
+        "robots_zabrana": st["robots_zabrana"], "tls13": st["tls13"],
+        "statusi": dict(st["statusi"].most_common()),
+        "kategorije": dict(st["kategorije"].most_common()),
+        "tehnologije": dict(st["tehnologije"].most_common(15)),
+        "tls": dict(Counter(r.get("tls") or "—"
+                            for r in najnoviji).most_common()),
+        "jezici": dict(st["jezici"].most_common(10)),
+        "lighthouse": {"auditirano": lh["auditirano"],
+                       "robots_zabrana": lh["robots_zabrana"],
+                       "greska": lh["greska"], "prosjeci": lh["prosjeci"],
+                       "wcag_prosjek": lh["wcag_prosjek"],
+                       "wcag_bez_preksaja": lh["wcag_bez_preksaja"],
+                       "najcesci_wcag": dict(lh["najcesci_wcag"].most_common(10))},
+        "trend_dostupnosti": trend, "trend_promjena": trend_promjena,
+        "trend_lighthouse": lh_trend, "podaci_do": zadnji[:16],
+        "nove_domene_ct": {"ukupno": nove_st["ukupno"],
+                           "izvan_uzorka": nove_st["izvan_uzorka"],
+                           "u_uzorku": nove_st["u_uzorku"],
+                           "certifikata": nove_st["certifikata"],
+                           "po_danu": nove_st["po_danu"]}}
+
+def _svg_stupci(brojac, oznaka):
+    """Vodoravni stupci kao SVG; tablica uz graf nosi iste brojeve."""
+    stavke = [(str(k), v) for k, v in brojac.items()][:15]
+    if not stavke:
+        return ""
+    najveci = max(v for _, v in stavke) or 1
+    visina = 26 * len(stavke) + 8
+    redovi = []
+    for i, (naziv, v) in enumerate(stavke):
+        y = 4 + i * 26
+        sirina = round(300 * v / najveci)
+        redovi.append(
+            f'<text x="0" y="{y + 15}" class="svg-tekst">{e(naziv[:28])}</text>'
+            f'<rect x="190" y="{y}" width="{sirina}" height="18" rx="4" '
+            f'fill="#cc2229"><title>{e(naziv)}: {v}</title></rect>'
+            f'<text x="{196 + sirina}" y="{y + 15}" class="svg-tekst">{v}</text>')
+    return (f'<svg viewBox="0 0 560 {visina}" role="img" '
+            f'aria-label="{e(oznaka)}" class="graf">{"".join(redovi)}</svg>')
+
+def _svg_linija(tocke, oznaka, maks=100):
+    """Linijski graf vrijednosti 0..maks (None se preskace)."""
+    valjane = [(i, v) for i, v in enumerate(tocke) if v is not None]
+    if len(valjane) < 2:
+        return ""
+    n = max(len(tocke) - 1, 1)
+    koord = " ".join(f"{20 + 520 * i / n:.0f},{170 - 150 * v / maks:.0f}"
+                     for i, v in valjane)
+    krugovi = "".join(
+        f'<circle cx="{20 + 520 * i / n:.0f}" cy="{170 - 150 * v / maks:.0f}" '
+        f'r="4" fill="#cc2229"><title>{v}</title></circle>'
+        for i, v in valjane)
+    return (f'<svg viewBox="0 0 560 190" role="img" aria-label="{e(oznaka)}" '
+            f'class="graf"><line x1="20" y1="170" x2="540" y2="170" '
+            f'stroke="#c9cbcc"/><polyline points="{koord}" fill="none" '
+            f'stroke="#cc2229" stroke-width="3"/>{krugovi}</svg>')
+
+def _javna_tablica(naslov, brojac, t):
+    if not brojac:
+        return ""
+    redovi = "".join(f"<tr><td>{e(k)}</td><td><strong>{v}</strong></td></tr>"
+                     for k, v in brojac.items())
+    return (f'<section class="panel"><h2>{e(naslov)}</h2>'
+            f'{_svg_stupci(brojac, naslov)}'
+            f'<div class="tab-omot"><table><caption class="sr-only">'
+            f'{e(naslov)}</caption><tr><th scope="col">{e(naslov)}</th>'
+            f'<th scope="col">{e(t["vrijednost"])}</th></tr>{redovi}'
+            f'</table></div></section>')
+
+def javna_stranica(podaci, lang="hr"):
+    t = JAVNI_TEKST.get(lang, JAVNI_TEKST["hr"])
+    lang = lang if lang in JAVNI_TEKST else "hr"
+    drugi = "en" if lang == "hr" else "hr"
+    kartice = "".join(
+        f'<div class="kartica-stat"><div class="naziv">{e(n)}</div>'
+        f'<div class="veliki">{v}</div></div>' for n, v in [
+            (t["domena"], podaci["domena"]),
+            (t["snapshotova"], podaci["snapshotova"]),
+            (t["dana"], podaci["dana"]), (t["http200"], podaci["http200"]),
+            (t["tls13"], podaci["tls13"]), (t["robots"], podaci["robots_zabrana"])])
+    lh = podaci["lighthouse"]
+    def broj(v):
+        if v is None:
+            return "—"
+        s = f"{v:.1f}" if isinstance(v, float) else str(v)
+        return s.replace(".", ",") if lang == "hr" else s
+    lh_kartice = "".join(
+        f'<div class="lh-ocjena {_ocjena_razred(lh["prosjeci"][p])}">'
+        f'<div class="lh-broj">{broj(lh["prosjeci"][p])}</div>'
+        f'<div>{naziv} · {e(t["prosjek"])}</div></div>'
+        for p, naziv in OCJENE_LH)
+    trend_redovi = "".join(
+        f'<tr><td>{e(x["dan"])}</td><td>{x["domena"]}</td>'
+        f'<td>{x["http200"]}</td><td>{broj(x["dostupnost_pct"])}</td></tr>'
+        for x in podaci["trend_dostupnosti"])
+    prom_redovi = "".join(
+        f'<tr><td>{e(x["prije"])} → {e(x["poslije"])}</td>'
+        f'<td>{x["nestala"]}</td><td>{x["vratila-se"]}</td>'
+        f'<td>{x["promijenjena"]}</td><td>{x["drift"]}</td></tr>'
+        for x in podaci["trend_promjena"])
+    lh_trend_redovi = "".join(
+        f'<tr><td>{e(x["dan"])}</td><td>{x["auditirano"]}</td>' + "".join(
+            f'<td>{broj(x[p])}</td>' for p, _ in OCJENE_LH) + "</tr>"
+        for x in podaci["trend_lighthouse"])
+    nove = podaci.get("nove_domene_ct") or {"ukupno": 0, "izvan_uzorka": 0,
+                                            "po_danu": []}
+    nove_redovi = "".join(
+        f'<tr><td>{e(x["dan"])}</td><td>{x["ukupno"]}</td>'
+        f'<td>{x["izvan_uzorka"]}</td></tr>' for x in nove["po_danu"])
+    sadrzaj = f"""<h1>{e(t['naslov'])}</h1><p>{e(t['podnaslov'])}</p>
+<p class="meta">{e(t['azurirano'])}: {e(podaci['podaci_do'])} ·
+<a href="/javno.json">{e(t['json'])}</a></p>
+{f'<p class="greska">{e(t["bez_podataka"])}</p>' if not podaci['domena'] else ''}
+<div class="kartice">{kartice}</div>
+<div class="detalji">{_javna_tablica(t['statusi'], podaci['statusi'], t)}
+{_javna_tablica(t['kategorije'], podaci['kategorije'], t)}
+{_javna_tablica(t['tehnologije'], podaci['tehnologije'], t)}
+{_javna_tablica(t['tls'], podaci['tls'], t)}
+{_javna_tablica(t['jezici'], podaci['jezici'], t)}</div>
+<section class="panel" style="margin-top:1.4rem"><h2>{e(t['lh'])}</h2>
+<p>{e(t['lh_opis'])} {e(t['auditirano'])}: <strong>{lh['auditirano']}</strong>,
+{e(t['robots'])}: <strong>{lh['robots_zabrana']}</strong>,
+{e(t['greska'])}: <strong>{lh['greska']}</strong>.
+{e(t['wcag_prosjek'])}: <strong>{broj(lh['wcag_prosjek'])}</strong>;
+{e(t['wcag_bez'])}: <strong>{lh['wcag_bez_preksaja']}</strong>.</p>
+<div class="lh-ocjene">{lh_kartice}</div>
+{_javna_tablica(t['najcesci_wcag'], lh['najcesci_wcag'], t)}</section>
+<section class="panel" style="margin-top:1.4rem"><h2>{e(t['trend'])}</h2>
+{_svg_linija([x['dostupnost_pct'] for x in podaci['trend_dostupnosti']], t['dostupnost'])}
+<div class="tab-omot"><table><tr><th scope="col">{e(t['dan'])}</th>
+<th scope="col">{e(t['domena'])}</th><th scope="col">HTTP 200</th>
+<th scope="col">{e(t['dostupnost'])}</th></tr>{trend_redovi}</table></div>
+<h3>{e(t['promjene'])}</h3><div class="tab-omot"><table>
+<tr><th scope="col">{e(t['razdoblje'])}</th><th scope="col">{e(t['nestala'])}</th>
+<th scope="col">{e(t['vratila'])}</th><th scope="col">{e(t['promijenjena'])}</th>
+<th scope="col">{e(t['drift'])}</th></tr>{prom_redovi}</table></div>
+<h3>{e(t['lh_trend'])}</h3>
+{_svg_linija([x['performance'] for x in podaci['trend_lighthouse']], 'Performance')}
+<div class="tab-omot"><table><tr><th scope="col">{e(t['dan'])}</th>
+<th scope="col">{e(t['auditirano'])}</th>
+{''.join(f'<th scope="col">{n}</th>' for _, n in OCJENE_LH)}</tr>
+{lh_trend_redovi}</table></div></section>
+<section class="panel" style="margin-top:1.4rem"><h2>{e(t['nove'])}</h2>
+<p>{e(t['nove_opis'])} {e(t['nove_ukupno'])}: <strong>{nove['ukupno']}</strong>;
+{e(t['nove_izvan'])}: <strong>{nove['izvan_uzorka']}</strong>.</p>
+{_svg_stupci({x['dan']: x['izvan_uzorka'] for x in nove['po_danu']}, t['nove_dan'])}
+<div class="tab-omot"><table><tr><th scope="col">{e(t['dan'])}</th>
+<th scope="col">{e(t['nove_dan'])}</th>
+<th scope="col">{e(t['nove_izvan'])}</th></tr>{nove_redovi}</table></div></section>
+<section class="panel" style="margin-top:1.4rem"><h2>{e(t['metodologija'])}</h2>
+<p>{e(t['metodologija_tekst'])}</p></section>"""
+    return f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+{branding.FAVICON_LINK}
+<meta name="description" content="{e(t['podnaslov'])}">
+<title>{e(t['naslov'])}</title><style>{STIL}{branding.EU_STIL}
+.graf{{width:100%;height:auto}}.svg-tekst{{font-size:13px;fill:#26282a}}
+.sr-only{{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
+.preskoci{{position:absolute;left:-9999px}}.preskoci:focus{{left:1rem;top:1rem;
+background:#fff;padding:.6rem 1rem;z-index:9}}
+.javni-vrh{{background:#3c3f41;color:#fff;padding:1rem 1.6rem;display:flex;
+justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:center}}
+.javni-vrh a{{color:#fff;font-weight:700}}</style></head><body>
+<a class="preskoci" href="#sadrzaj">{e(t['preskoci'])}</a>
+<header class="javni-vrh"><span class="logo">{branding.LOGO_HTML}</span>
+<nav aria-label="Language / Jezik"><a href="/javno?lang={drugi}" hreflang="{drugi}">
+{'English' if drugi == 'en' else 'Hrvatski'}</a></nav></header>
+<main id="sadrzaj" class="sadrzaj">{sadrzaj}</main>
+<footer class="sadrzaj"><p class="meta">PRAPROD · 581-UNIOS-66</p>{branding.eu_footer(lang)}</footer></body></html>"""
+
+
 STIL = """
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;
 background:#f4f4f5;color:#26282a;font-size:18px;line-height:1.5}
@@ -803,6 +1158,7 @@ class Handler(BaseHTTPRequestHandler):
         postotak = int(100 * st["obradeno"] / max(st["ukupno"], 1))
         stavke = [("/", i18n.t("nav_nadzorna", lang), ""), ("/tvrdnje", i18n.t("nav_tvrdnje", lang), st["neobradeno"]),
                   ("/pobiranje", i18n.t("nav_pobiranje", lang), ""), ("/promjene", i18n.t("nav_promjene", lang), ""),
+                  ("/nove-domene", "Nove domene", ""),
                   ("/statistika", i18n.t("nav_statistika", lang), ""),
                   ("/w3c", i18n.t("nav_w3c", lang), ""),
                   ("/postkvantna", i18n.t("nav_postkvantna", lang), ""),
@@ -843,6 +1199,7 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
 <label>{i18n.t('vas_kod', lang)}<input name="kod" type="password" required
  autocomplete="current-password" autofocus></label>
 <button>{i18n.t('prijava_gumb', lang)}</button></form>
+<p style="text-align:center"><a href="/javno">{i18n.t("javni_pregled", lang)}</a></p>
 <p class="meta">{i18n.t('kod_pomoc', lang)}</p>{branding.eu_footer(lang)}</div></body></html>"""
 
     def do_GET(self):
@@ -890,6 +1247,20 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
             self._posalji("", 303, {"Location": "/",
                                     "Set-Cookie": "strucnjak=; Path=/; Max-Age=0; HttpOnly"})
             return
+        if url.path in ("/javno", "/javno.json"):
+            snapshotovi, _ = snapshot_svi()
+            podaci = javni_podaci(snapshotovi, lighthouse_sve(),
+                                  nove_domene_sve())
+            zag = {"Cache-Control": "public, max-age=300",
+                   "X-Content-Type-Options": "nosniff"}
+            if url.path == "/javno.json":
+                self._posalji(json.dumps(podaci, ensure_ascii=False),
+                              tip="application/json; charset=utf-8",
+                              zaglavlja=zag)
+            else:
+                self._posalji(javna_stranica(podaci, par.get("lang", "hr")),
+                              zaglavlja=zag)
+            return
         if not slug:
             self._posalji(self._prijava_stranica())
             return
@@ -917,6 +1288,10 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                                   urllib.parse.unquote(url.path[len("/promjene/"):]))
         elif url.path.startswith("/snimka/"):
             self._snimka_datoteka(url.path.rsplit("/", 1)[1])
+        elif url.path == "/nove-domene":
+            self._nove_domene(slug, sve, odg, par)
+        elif url.path in ("/nove-domene/izvoz.csv", "/nove-domene/izvoz.json"):
+            self._nove_domene_izvoz(par, url.path.endswith(".csv"))
         elif url.path == "/statistika":
             self._statistika(slug, sve, odg)
         elif url.path == "/w3c":
@@ -1683,6 +2058,107 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
 </div>{nav}"""
         self._posalji(self._okvir(slug, f"Promjena {domena}", sadrzaj,
                                   "/promjene", sve, odg))
+
+    def _nove_domene(self, slug, sve, odg, par):
+        sve_nove = nove_domene_sve()
+        st = statistika_novih_domena(sve_nove)
+        rez = filtriraj_nove_domene(sve_nove, par.get("q", ""),
+                                    par.get("dan", ""), par.get("uzorak", ""))
+        kontekst = upit({k: par.get(k, "") for k in ("q", "dan", "uzorak")})
+        dani = [x["dan"] for x in reversed(st["po_danu"])]
+        def opcije(parovi, odabrano, sve_naziv):
+            return (f'<option value="">{sve_naziv}</option>' + "".join(
+                f'<option value="{e(v)}" {"selected" if v == odabrano else ""}>'
+                f'{e(n)}</option>' for v, n in parovi))
+        kartice = "".join(
+            f'<div class="kartica-stat"><div class="naziv">{n}</div>'
+            f'<div class="veliki">{v}</div></div>' for n, v in [
+                ("Viđeno domena", st["ukupno"]),
+                ("Izvan uzorka (nove)", st["izvan_uzorka"]),
+                ("U uzorku od 100", st["u_uzorku"]),
+                ("Certifikata", st["certifikata"]),
+                ("Dana praćenja", st["dana"])])
+        po_danu_redovi = "".join(
+            f'<tr><td><a href="/nove-domene{upit({"dan": x["dan"]})}">'
+            f'{e(oznaka_dana(x["dan"]))}</a></td><td>{x["ukupno"]}</td>'
+            f'<td><strong>{x["izvan_uzorka"]}</strong></td></tr>'
+            for x in reversed(st["po_danu"]))
+        izdavatelji_redovi = "".join(
+            f"<tr><td>{e(k)}</td><td><strong>{v}</strong></td></tr>"
+            for k, v in st["izdavatelji"].most_common(15))
+        # popis može biti velik (tisuće); prikazujemo prvih 200, filtri sužavaju
+        prikaz = rez[:200]
+        redovi = "".join(
+            f'<tr><td><strong>{e(r["domena"])}</strong>'
+            f'{" <span class=oznaka>u uzorku</span>" if r.get("u_uzorku") else ""}'
+            f'<br><span class="meta">{e(r.get("primjer_host"))}</span></td>'
+            f'<td>{e(oznaka_vremena(r.get("prvi_put_videno")))}</td>'
+            f'<td>{e(oznaka_vremena(r.get("zadnji_put_videno")))}</td>'
+            f'<td>{r.get("broj_certifikata") or 0}</td>'
+            f'<td>{e(", ".join(r.get("izdavatelji") or []))}</td>'
+            f'<td>{e(r.get("izvor"))}</td></tr>' for r in prikaz)
+        sadrzaj = f"""<h1>Nove .hr domene iz CT logova</h1>
+<p>Domene čiji je certifikat viđen u Certificate Transparency logovima
+(CertStream), a u našoj bazi ih još nije bilo. <strong>To nije dokaz nove
+registracije</strong> — certifikat može biti obnova ili prvi certifikat
+stare domene; što dulje pratimo, oznaka je pouzdanija. Sakupljanje je
+stalno (vlastiti CertStream poslužitelj prati CT logove), dnevni nadzor
+i izvještaj rade se cronom u 05:00. Povijest unatrag prije pokretanja
+praćenja nije obuhvaćena.</p>
+<div class="kartice">{kartice}</div>
+<div class="detalji">
+<div class="panel"><h2>Statistika po danu prvog viđenja</h2>
+<div class="tab-omot"><table><tr><th>Dan</th><th>Ukupno</th>
+<th>Izvan uzorka</th></tr>{po_danu_redovi}</table></div></div>
+<div class="panel"><h2>Izdavatelji certifikata</h2>
+<div class="tab-omot"><table><tr><th>Izdavatelj</th><th>Domena</th></tr>
+{izdavatelji_redovi}</table></div></div></div>
+<p style="margin-top:1.4rem"><a class="odjava"
+href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
+<a class="odjava" href="/nove-domene/izvoz.json{kontekst}">Izvoz JSON</a></p>
+<form class="filtri" method="get" action="/nove-domene">
+<input type="search" name="q" value="{e(par.get('q',''))}"
+ placeholder="Pretraga domena, hostova, izdavatelja…" aria-label="Pretraga novih domena">
+<select name="dan" aria-label="Dan prvog viđenja">
+{opcije([(d, oznaka_dana(d)) for d in dani], par.get('dan',''), 'Svi dani')}</select>
+<select name="uzorak" aria-label="Uzorak">
+{opcije([('ne','Samo izvan uzorka'),('da','Samo u uzorku')], par.get('uzorak',''), 'Sve domene')}</select>
+<button>Prikaži</button></form>
+<p>Prikazano <strong>{len(prikaz)}</strong> od {len(rez)} domena
+(najnovije prve{'; suzite filtrima ili pretraživanjem' if len(rez) > 200 else ''}).</p>
+<div class="tab-omot"><table><tr><th>Domena</th><th>Prvi put viđena (CT)</th>
+<th>Zadnji put viđena</th><th>Certifikata</th><th>Izdavatelj</th>
+<th>Izvor</th></tr>{redovi}</table></div>"""
+        self._posalji(self._okvir(slug, "Nove domene", sadrzaj,
+                                  "/nove-domene", sve, odg))
+
+    def _nove_domene_izvoz(self, par, csv_format):
+        rez = filtriraj_nove_domene(nove_domene_sve(), par.get("q", ""),
+                                    par.get("dan", ""), par.get("uzorak", ""))
+        stupci = ["domena", "prvi_put_videno", "zadnji_put_videno", "izvor",
+                  "primjer_host", "u_uzorku", "broj_certifikata",
+                  "izdavatelji"]
+        podaci = [{c: (str(r[c]) if c.endswith("_videno") else r.get(c))
+                   for c in stupci} for r in rez]
+        lang = self._jezik()
+        if csv_format:
+            izlaz = io.StringIO()
+            izlaz.write("# PRAPROD 581-UNIOS-66\n# "
+                        + branding.EU_TEKST[lang] + "\n")
+            pisac = csv.writer(izlaz)
+            pisac.writerow(stupci)
+            for r in podaci:
+                pisac.writerow([", ".join(r[c]) if isinstance(r[c], list)
+                                else r[c] for c in stupci])
+            self._posalji(izlaz.getvalue(), tip="text/csv; charset=utf-8",
+                          zaglavlja={"Content-Disposition":
+                                     "attachment; filename=praprod-nove-domene.csv"})
+        else:
+            self._posalji(json.dumps(podaci, ensure_ascii=False, indent=1,
+                                     default=str),
+                          tip="application/json; charset=utf-8",
+                          zaglavlja={"Content-Disposition":
+                                     "attachment; filename=praprod-nove-domene.json"})
 
     def _statistika(self, slug, sve, odg):
         st = statistika(sve, odg)
