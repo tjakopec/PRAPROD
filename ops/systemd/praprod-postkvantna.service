@@ -1,0 +1,17 @@
+[Unit]
+Description=PRAPROD trajni worker postkvantne spremnosti (vrsta posla pobiranja, ADR 0049)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/praprod/praprod.env
+WorkingDirectory=/opt/praprod/repo
+ExecStart=/opt/praprod/venv/bin/python scripts/postkvantna_provjera.py --trajni --limit 50 --poll-seconds 30
+Restart=always
+RestartSec=10
+Nice=10
+CPUWeight=20
+
+[Install]
+WantedBy=multi-user.target

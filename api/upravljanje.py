@@ -26,12 +26,13 @@ VRSTE_POSLOVA = {
     "lighthouse": "job_lighthouse",
     "tehnologije": "job_technologies",
     "w3c": "job_w3c",
+    "postkvantna": "job_post_quantum",
 }
 # Zadano pobiranje i tehnologije (jeftina lokalna analiza, ADR 0033);
 # skupe vrste vlasnik uključuje sam.
 ZADANE_VRSTE = {"pobiranje": True, "embedding": False, "ocr": False,
                 "snimke": False, "lighthouse": False,
-                "tehnologije": True, "w3c": False}
+                "tehnologije": True, "w3c": False, "postkvantna": False}
 OPSEZI = ("naslovnice", "sve")
 
 PREDLOZAK_CSV = ("domena,kategorija\n"
@@ -426,6 +427,14 @@ _UPITI_ZAVRSETKA = {
         "SELECT max(r.checked_at) FROM page_w3c_result r "
         "JOIN page p ON p.id = r.page_id "
         "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "WHERE cd.crawling_id = %s"),
+    "postkvantna": (
+        "SELECT count(*) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s AND NOT EXISTS "
+        "(SELECT 1 FROM domain_pq_tls q "
+        "WHERE q.crawling_domain_id = cd.id)",
+        "SELECT max(q.measured_at) FROM domain_pq_tls q "
+        "JOIN crawling_domain cd ON cd.id = q.crawling_domain_id "
         "WHERE cd.crawling_id = %s"),
 }
 

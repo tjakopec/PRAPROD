@@ -175,11 +175,67 @@ def izmjeri(host):
     return rez
 
 
+def _upisi(conn, cd_id, host, mjerenje):
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO domain_pq_tls (crawling_domain_id, hostname, "
+            "tls_version, cipher, pq_supported, pq_groups, "
+            "probed_groups, cert_subject, cert_issuer, "
+            "cert_not_before, cert_not_after, "
+            "cert_signature_algorithm, cert_public_key_algorithm, "
+            "cert_key_size, cert_san, error, raw) VALUES "
+            "(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (cd_id, host, mjerenje.get("tls_version"),
+             mjerenje.get("cipher"), mjerenje["pq_supported"],
+             mjerenje["pq_groups"], mjerenje["probed_groups"],
+             mjerenje.get("cert_subject"), mjerenje.get("cert_issuer"),
+             mjerenje.get("cert_not_before"),
+             mjerenje.get("cert_not_after"),
+             mjerenje.get("cert_signature_algorithm"),
+             mjerenje.get("cert_public_key_algorithm"),
+             mjerenje.get("cert_key_size"), mjerenje.get("cert_san"),
+             mjerenje.get("error"),
+             json.dumps(mjerenje, ensure_ascii=False)))
+    conn.commit()
+
+
+def kandidati(conn, limit=50):
+    """Domene aktivnih/završenih pobiranja s uključenom vrstom posla
+    postkvantne spremnosti (job_post_quantum, ADR 0049) bez mjerenja.
+    Pauzirano i nacrt se ne obrađuju (ADR 0022), završeno smije
+    dovršiti obradu."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT cd.id, cd.realurl, d.domainname FROM crawling_domain cd "
+            "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+            "JOIN domains d ON d.id = dh.domain_id "
+            "JOIN crawling c ON c.id = cd.crawling_id "
+            "AND c.job_post_quantum AND c.status IN ('active','done') "
+            "WHERE NOT EXISTS (SELECT 1 FROM domain_pq_tls q "
+            "WHERE q.crawling_domain_id = cd.id) "
+            "ORDER BY cd.id LIMIT %s", (limit,))
+        return cur.fetchall()
+
+
+def obradi_jednom(conn, limit=50):
+    """Jedan prolaz workera; vraća broj izmjerenih domena."""
+    broj = 0
+    for cd_id, realurl, domena in kandidati(conn, limit):
+        host = urlparse(realurl).hostname if realurl else f"www.{domena}"
+        _upisi(conn, cd_id, host, izmjeri(host))
+        broj += 1
+    return broj
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Postkvantna spremnost domena")
     p.add_argument("--crawling-domain-id", type=int, default=None)
     p.add_argument("--val", type=int, default=None, help="crawling id vala")
     p.add_argument("--host", default=None, help="samo izmjeri host, bez baze")
+    p.add_argument("--trajni", action="store_true",
+                   help="trajni worker vrste posla postkvantne spremnosti")
+    p.add_argument("--limit", type=int, default=50)
+    p.add_argument("--poll-seconds", type=int, default=30)
     args = p.parse_args(argv)
 
     if args.host:
@@ -192,6 +248,15 @@ def main(argv=None):
     import psycopg
 
     with psycopg.connect(url) as conn:
+        if args.trajni:
+            import time
+            while True:
+                try:
+                    obradi_jednom(conn, args.limit)
+                except Exception as e:  # greška ciklusa ne ruši worker
+                    conn.rollback()
+                    print(f"postkvantna: {e}", flush=True)
+                time.sleep(args.poll_seconds)
         with conn.cursor() as cur:
             uvjeti, parametri = ["TRUE"], []
             if args.crawling_domain_id:

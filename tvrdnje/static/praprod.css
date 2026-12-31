@@ -30,7 +30,8 @@ button:disabled{opacity:.55;cursor:wait}
 .obrazac-raspored{display:grid;grid-template-columns:minmax(300px,430px) 1fr;
 gap:1.8rem;align-items:start}
 .obrazac-stupac{display:flex;flex-direction:column;gap:1.1rem;min-width:0}
-.obrazac fieldset.vrste-poslova label{flex-wrap:wrap}
+.obrazac fieldset.vrste-poslova label{flex-direction:row;flex-wrap:nowrap;align-items:center}
+.obrazac fieldset.vrste-poslova input[type=checkbox]{width:1.5rem;height:1.5rem;flex:0 0 auto}
 .obrazac fieldset.vrste-poslova select{flex:1;min-width:190px}
 @media(max-width:900px){.obrazac-raspored{grid-template-columns:1fr}}
 .obrazac label{display:flex;flex-direction:column;gap:.45rem;font-size:1.1rem}

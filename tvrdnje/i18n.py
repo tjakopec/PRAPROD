@@ -231,6 +231,8 @@ PRIJEVODI = {
     "poslovi_lighthouse": {"hr": "Lighthouse/WCAG", "en": "Lighthouse/WCAG"},
     "poslovi_tehnologije": {"hr": "Tehnologije", "en": "Technologies"},
     "poslovi_w3c": {"hr": "W3C valjanost HTML i CSS", "en": "W3C HTML and CSS validity"},
+    "poslovi_postkvantna": {"hr": "Spremnost servera domena za postkvantnu kriptografiju",
+                            "en": "Domain server readiness for post-quantum cryptography"},
     "poslovi_samo_odabrano": {"hr": "Prikazano je samo odabrano pobiranje; ostalo pauzirano i gotovo je u sklopivim panelima ispod.", "en": "Only the selected crawling is shown; other paused and finished crawlings are in the collapsible panels below."},
     "pobiranje_odabir": {"hr": "Pobiranje", "en": "Crawling"},
     "red_odabrano": {"hr": "Odabrano pobiranje", "en": "Selected crawling"},

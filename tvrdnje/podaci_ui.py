@@ -180,7 +180,8 @@ VRSTE = (("pobiranje", "poslovi_pobiranje", "job_crawl"),
          ("snimke", "poslovi_snimke", "job_screenshots"),
          ("lighthouse", "poslovi_lighthouse", "job_lighthouse"),
          ("tehnologije", "poslovi_tehnologije", "job_technologies"),
-         ("w3c", "poslovi_w3c", "job_w3c"))
+         ("w3c", "poslovi_w3c", "job_w3c"),
+         ("postkvantna", "poslovi_postkvantna", "job_post_quantum"))
 
 
 def _opseg_select(ime, vrijednost, lang):

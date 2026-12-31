@@ -95,7 +95,7 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
     sql = (
         "SELECT c.id, c.name, c.description, c.status, c.levels_crawling, "
         "c.job_crawl, c.job_embedding, c.job_ocr, c.job_screenshots, "
-        "c.job_lighthouse, c.job_technologies, c.job_w3c, c.screenshot_scope, "
+        "c.job_lighthouse, c.job_technologies, c.job_w3c, c.job_post_quantum, c.screenshot_scope, "
         "c.lighthouse_scope, c.w3c_scope, "
         "c.startdate, c.enddate, "
         "count(DISTINCT cd.id) AS domene, "
@@ -168,7 +168,7 @@ def get_crawling(conn, crawling_id):
     return _jedan(conn,
                   "SELECT id, name, description, status, levels_crawling, "
                   "job_crawl, job_embedding, job_ocr, job_screenshots, "
-                  "job_lighthouse, job_technologies, job_w3c, screenshot_scope, "
+                  "job_lighthouse, job_technologies, job_w3c, job_post_quantum, screenshot_scope, "
                   "lighthouse_scope, w3c_scope, "
                   "startdate, enddate FROM crawling WHERE id = %s",
                   (crawling_id,))

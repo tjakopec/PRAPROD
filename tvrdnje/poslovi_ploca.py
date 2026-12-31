@@ -270,6 +270,21 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                        "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                        "WHERE r.checked_at > now() - interval '10 minutes'",
                   (u)))})
+    vrste.append({
+        "kljuc": "postkvantna",
+        "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
+                           "JOIN crawling c ON c.id=cd.crawling_id "
+                           "AND c.job_post_quantum AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                           "WHERE NOT EXISTS (SELECT 1 FROM domain_pq_tls q "
+                           "WHERE q.crawling_domain_id=cd.id)", (u)),
+        "radi": 0,
+        "tempo_sat": _broj(cur, "SELECT count(*) FROM domain_pq_tls q "
+                                "JOIN crawling_domain cd "
+                                "ON cd.id=q.crawling_domain_id "
+                                "JOIN crawling c ON c.id=cd.crawling_id "
+                                "AND c.job_post_quantum AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                                "WHERE q.measured_at > now() - interval '1 hour'",
+                           (u))})
     for v in vrste:
         if not v["ceka"]:
             v["tempo_sat"] = 0
