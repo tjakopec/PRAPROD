@@ -44,3 +44,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0082 Statistika domene: skraćivanje varchar polja i izolacija greške po domeni (restart petlja)
 - 0083 Panel pobiranja: vrste poslova u skrivenom hide/show panelu, statistika jedan ispod drugoga pune širine
 - 0084 Paneli statistike hide/show zatvoreni, opis desno od naslova, napredak desno od karte poslužitelja
+- 0085 Statistika pobiranja u jednom hide/show panelu "Statistika", inicijalno zatvorenom

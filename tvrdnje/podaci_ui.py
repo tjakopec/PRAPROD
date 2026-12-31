@@ -566,11 +566,12 @@ def _panel_pobiranja(c, lang, sada=None):
                       + int(c.get("pale") or 0))
     postotak = (round(100 * int(c.get("gotove") or 0) / ukupno_poslova)
                 if ukupno_poslova else 0)
-    # Paneli statistike u hide/show panelima kao vrste poslova,
-    # inicijalno zatvoreni (details bez open, ADR 0084).
+    # Sva statistika u jednom hide/show panelu "Statistika" kao
+    # vrste poslova, inicijalno zatvorenom (details bez open,
+    # ADR 0085); pojedinačne stavke nisu zasebni paneli.
     statistika = "".join(
-        f'<details class="stat"><summary>{e(naziv)}</summary>'
-        f'<div class="stat-broj">{e(vrijednost)}</div></details>'
+        f'<div class="stat"><span class="stat-naziv">{e(naziv)}</span>'
+        f'<div class="stat-broj">{e(vrijednost)}</div></div>'
         for naziv, vrijednost in (
             (i18n.t("podaci_domene", lang), broj(c["domene"], lang)),
             (i18n.t("podaci_poddomene", lang), broj(c["poddomene"], lang)),
@@ -599,7 +600,8 @@ def _panel_pobiranja(c, lang, sada=None):
 <p class="meta">{i18n.t("podaci_pocetak", lang)}: {datum(c["startdate"], lang)} ·
 {kraj_html}</p>
 {vrste_html}
-<div class="panel-statistika">{statistika}</div>
+<details class="statistika-panel"><summary>{i18n.t("nav_statistika", lang)}</summary>
+<div class="panel-statistika">{statistika}</div></details>
 <div class="karta-napredak-red">
 {_karta_posluzitelja(c, lang)}
 <div class="napredak" role="progressbar" aria-valuenow="{postotak}"

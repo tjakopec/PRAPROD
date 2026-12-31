@@ -387,9 +387,10 @@ def test_panel_pobiranja_vrste_poslova_skrivene_i_statistika_puna_sirina():
 
 
 def test_panel_statistika_hide_show_i_raspored_visine():
-    # ADR 0084: paneli statistike hide/show zatvoreni kao vrste
-    # poslova; opis desno od naslova, bez teksta Pobiranja;
-    # napredak desno od poveznice Karta poslužitelja.
+    # ADR 0084/0085: sva statistika u jednom hide/show panelu
+    # "Statistika" zatvorenom kao vrste poslova; opis desno od
+    # naslova, bez teksta Pobiranja; napredak desno od poveznice
+    # Karta poslužitelja.
     rez = _rez([{"id": 16, "name": "Sva HR sveučilišta",
                  "description": None, "status": "active",
                  "levels_crawling": 2,
@@ -400,11 +401,14 @@ def test_panel_statistika_hide_show_i_raspored_visine():
                  "gotove": 319, "u_redu": 15, "u_tijeku": 0,
                  "pale": 7}])
     hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 10:21")
-    assert hr.count('<details class="stat">') == 7
-    assert '<details class="stat" open' not in hr
+    assert hr.count('<details class="statistika-panel">') == 1
+    assert '<details class="statistika-panel" open' not in hr
+    assert '<details class="stat">' not in hr
+    assert "<summary>Statistika</summary>" in hr
+    assert hr.count('<div class="stat">') == 7
     for naziv in ("Domene", "Poddomene", "Stranice", "Dokumenti",
                   "Resursi", "Razine", "Zauzeće diska"):
-        assert f"<summary>{naziv}</summary>" in hr
+        assert f'<span class="stat-naziv">{naziv}</span>' in hr
     assert '<div class="naslov-red"><h1>Podaci u bazi</h1>' in hr
     assert hr.index("Podaci u bazi") < hr.index(
         "Pregled pobranih podataka")
@@ -412,8 +416,9 @@ def test_panel_statistika_hide_show_i_raspored_visine():
     assert hr.index("karta-napredak-red") < hr.index("karta-panel") \
         < hr.index('class="napredak"') < hr.index("319 gotove")
     en = ui.prikazi_pobiranja({}, "en", rez, sada="2026-12-31 10:21")
-    assert en.count('<details class="stat">') == 7
-    assert "<summary>Domains</summary>" in en
+    assert en.count('<details class="statistika-panel">') == 1
+    assert "<summary>Statistics</summary>" in en
+    assert '<span class="stat-naziv">Domains</span>' in en
     assert "<h2>Crawlings</h2>" not in en
     css = open(os.path.join(KORIJEN, "tvrdnje", "static",
                             "praprod.css"), encoding="utf-8").read()
