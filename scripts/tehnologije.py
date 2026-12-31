@@ -395,10 +395,14 @@ def _potpis_signala(nalaz):
     return hashlib.sha256(sirovo.encode("utf-8")).hexdigest()
 
 
-def _model_dokazi(nalazi, timeout=45):
+_model_iskljucen_do = 0
+
+
+def _model_dokazi(nalazi, timeout=90):
     """Lokalni model pise kljucni sazetak dokaza po tehnologiji,
     strogo iz signala. Vraca {ime: tekst} ili {} na gresku."""
-    if not nalazi or not DOKAZ_MODEL:
+    global _model_iskljucen_do
+    if not nalazi or not DOKAZ_MODEL or time.time() < _model_iskljucen_do:
         return {}
     ulaz = [{"name": n["name"], "version": n.get("version"),
              "confidence": n.get("confidence"),
@@ -411,7 +415,8 @@ def _model_dokazi(nalazi, timeout=45):
         + json.dumps(ulaz, ensure_ascii=False))
     tijelo = json.dumps({
         "model": DOKAZ_MODEL, "stream": False, "format": "json",
-        "options": {"temperature": 0},
+        "think": False,
+        "options": {"temperature": 0, "num_predict": 2000},
         "messages": [{"role": "user", "content": poruka}],
     }).encode("utf-8")
     zahtjev = urllib.request.Request(
@@ -425,6 +430,9 @@ def _model_dokazi(nalazi, timeout=45):
         return {str(k): str(v).strip()[:600]
                 for k, v in rez.items() if str(v).strip()}
     except Exception:
+        # osigurac: GPU zauzet (embedding/OCR) -> predlozak dokaza
+        # sljedecih 10 minuta, bez zastoja workera po domeni
+        _model_iskljucen_do = time.time() + 600
         return {}
 
 
@@ -446,19 +454,23 @@ def dokazi_za_nalaze(conn, nalazi):
                 (n["name"], json.dumps(n.get("signals") or []))).fetchone()
         except Exception:
             red = None
+        kljuc = (n["name"], json.dumps(n.get("signals") or []),
+                 n.get("version"))
         if red and red["evidence_text"]:
-            dokazi[n["name"]] = (red["evidence_text"],
-                                 red["evidence_model"])
+            dokazi[kljuc] = (red["evidence_text"],
+                             red["evidence_model"])
         else:
             za_model.append(n)
     if za_model:
         model_rez = _model_dokazi(za_model)
         for n in za_model:
+            kljuc = (n["name"], json.dumps(n.get("signals") or []),
+                     n.get("version"))
             tekst = model_rez.get(n["name"])
             if tekst:
-                dokazi[n["name"]] = (tekst, DOKAZ_MODEL)
+                dokazi[kljuc] = (tekst, DOKAZ_MODEL)
             else:
-                dokazi[n["name"]] = (sazetak_dokaza(n), None)
+                dokazi[kljuc] = (sazetak_dokaza(n), None)
     return dokazi
 
 
@@ -516,7 +528,7 @@ def pobiranje_obradivo(conn, crawling_id):
                 and red["status"] not in ("paused", "draft"))
 
 
-def analiziraj_domena(conn, meta):
+def pripremi_nalaze(conn, meta):
     cd_id = meta["crawling_domain_id"]
     stranica = conn.execute(
         """SELECT id, html_local_path FROM page
@@ -554,14 +566,20 @@ def analiziraj_domena(conn, meta):
                    meta.get("server_header") or ""),
         detektiraj_otisci(html, resursi, zaglavlja, kolacici,
                           meta.get("realurl") or ""))
-    dokazi = dokazi_za_nalaze(conn, nalazi)
+    return nalazi
+
+
+def upisi_nalaze(conn, meta, nalazi, dokazi):
+    cd_id = meta["crawling_domain_id"]
     conn.execute("DELETE FROM domain_technology "
                  "WHERE crawling_domain_id = %s", (cd_id,))
     conn.execute("DELETE FROM crawling_domain_technology "
                  "WHERE crawling_domain_id = %s", (cd_id,))
     for n in nalazi:
         tehnologija_id = upisi_tehnologiju(conn, n)
-        dokaz, model = dokazi.get(n["name"], (sazetak_dokaza(n), None))
+        kljuc = (n["name"], json.dumps(n.get("signals") or []),
+                 n.get("version"))
+        dokaz, model = dokazi.get(kljuc, (sazetak_dokaza(n), None))
         conn.execute(
             """INSERT INTO crawling_domain_technology
                (crawling_domain_id, technology_id, version,
@@ -603,15 +621,35 @@ def obradi_batch(limit=50):
     from psycopg.rows import dict_row
     obradjeno = 0
     with psycopg.connect(DB, row_factory=dict_row) as conn:
+        pripremljeni = []
         for meta in mete(conn, limit):
             if not pobiranje_obradivo(conn, meta["crawling_id"]):
                 continue
-            nalazi = analiziraj_domena(conn, meta)
+            pripremljeni.append((meta, pripremi_nalaze(conn, meta)))
+        # jedinstveni (tehnologija, signali) za dokaz: jedan poziv
+        # lokalnog modela za cijeli batch, ostalo predmemorija/predlozak
+        jedinstveni, vidjeni = [], set()
+        for _meta, nalazi in pripremljeni:
+            for n in nalazi:
+                kljuc = (n["name"], json.dumps(n.get("signals") or []),
+                         n.get("version"))
+                if kljuc not in vidjeni:
+                    vidjeni.add(kljuc)
+                    jedinstveni.append(n)
+        dokazi = dokazi_za_nalaze(conn, jedinstveni)
+        for meta, nalazi in pripremljeni:
+            upisi_nalaze(conn, meta, nalazi, dokazi)
             conn.commit()
             obradjeno += 1
             print(f"domena {meta['crawling_domain_id']}: "
                   f"{[n['name'] for n in nalazi]}", flush=True)
     return obradjeno
+
+
+def analiziraj_domena(conn, meta):
+    nalazi = pripremi_nalaze(conn, meta)
+    return upisi_nalaze(conn, meta, nalazi,
+                        dokazi_za_nalaze(conn, nalazi))
 
 
 def run_trajan(limit=50, poll_s=30, max_ciklusa=None, spavaj=time.sleep,
