@@ -95,3 +95,9 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   prepisuju se. W3C stranica je top-down: domene od najmanje
   ukupnih grešaka, klik otvara greške po vrsti s brojem. Javno
   kasnije bez naziva domena.
+- **Broj niti pobiranja** (ADR 0097): postavka po pobiranju
+  (`crawling.thread_count`, zadano 10, najviše 128 = fizički strop
+  poslužitelja). Crawler pri preuzimanju posla poštuje strop po
+  pobiranju (pobiranje na stropu preskače se, FIFO se ne blokira),
+  upravljač opterećenja drži instance prema zbroju niti aktivnih
+  pobiranja. Razmak 2 s/host se ne mijenja.

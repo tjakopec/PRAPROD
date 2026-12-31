@@ -8,7 +8,9 @@ Svakih 60 s upravljač čita CPU iz /proc/stat (delta od prošlog
 ciklusa) i dubine redova aktivnih + završenih pobiranja (isti brojevi
 kao ploča poslova, ADR 0032/0048; pauzirano/nacrt se ne broji), pa:
 
-- crawler: instance praprod-crawler@1..N (baza 4, najviše 24);
+- crawler: instance praprod-crawler@1..N (baza 4, najviše 128,
+  ADR 0097); željeni broj je zbroj postavki niti aktivnih pobiranja
+  (crawling.thread_count), ograničen redom koji čeka/radi;
   posao se uzima s FOR UPDATE SKIP LOCKED pa je skaliranje sigurno,
   razmak 2 s/host ne mijenja se — paralelno se radi više hostova;
 - OCR/vision: CPUQuota dinamički 800/1600/2000 % (systemctl
@@ -37,7 +39,7 @@ CIKLUSA_ZA_GASENJE = 3
 
 # vrsta: (bazne instance, najviše instanci, pragovi reda za rast)
 VRSTE = {
-    "pobiranje": {"baza": 4, "max": 24},
+    "pobiranje": {"baza": 4, "max": 128},
     "snimke": {"baza": 1, "max": 6},
     "lighthouse": {"baza": 1, "max": 6},
     "w3c": {"baza": 1, "max": 4},
@@ -65,8 +67,13 @@ def cpu_posto(prije, poslije):
     return max(0.0, min(100.0, 100.0 * (1 - d_idle / d_ukupno)))
 
 
-def _zeljeno_po_redu(vrsta, ceka):
+def _zeljeno_po_redu(vrsta, ceka, niti=None, radi=0):
     if vrsta == "pobiranje":
+        if niti is not None:
+            # Postavka niti po pobiranju (ADR 0097): instance prate
+            # zbroj niti aktivnih pobiranja, ali ne više od poslova
+            # koji čekaju ili rade i ne iznad fizičkog stropa 128.
+            return max(4, min(128, niti, ceka + radi))
         if ceka <= 8:
             return 4
         return min(24, 4 + ceka // 20)
@@ -99,10 +106,10 @@ def _zeljeno_po_redu(vrsta, ceka):
     return 1
 
 
-def zeljene_instance(vrsta, ceka, cpu, trenutne):
+def zeljene_instance(vrsta, ceka, cpu, trenutne, niti=None, radi=0):
     """Željeni broj instanci uz CPU zaštitu (bez histereze)."""
     cfg = VRSTE[vrsta]
-    zeljeno = _zeljeno_po_redu(vrsta, ceka)
+    zeljeno = _zeljeno_po_redu(vrsta, ceka, niti=niti, radi=radi)
     if cpu > CPU_GASI:
         zeljeno = min(zeljeno, max(cfg["baza"], trenutne - 4))
     elif cpu > CPU_BEZ_RASTA:
@@ -185,8 +192,11 @@ class Upravljac:
         akcije = []
         for vrsta in VRSTE:
             trenutne = max(VRSTE[vrsta]["baza"], self.aktivne(vrsta))
-            zeljeno = zeljene_instance(vrsta, redovi.get(vrsta, 0), cpu,
-                                       trenutne)
+            zeljeno = zeljene_instance(
+                vrsta, redovi.get(vrsta, 0), cpu, trenutne,
+                niti=redovi.get("pobiranje_niti") if vrsta == "pobiranje"
+                else None,
+                radi=redovi.get("pobiranje_radi", 0))
             if zeljeno < trenutne and cpu <= CPU_GASI:
                 self.manje_zaredom[vrsta] += 1
                 if self.manje_zaredom[vrsta] < CIKLUSA_ZA_GASENJE:
@@ -221,6 +231,18 @@ def redovi_iz_baze(conn):
         for status in ("active", "done"):
             for v in poslovi_ploca._vrste_za_status(cur, status):
                 ukupno[v["kljuc"]] = ukupno.get(v["kljuc"], 0) + v["ceka"]
+                if v["kljuc"] == "pobiranje":
+                    ukupno["pobiranje_radi"] = (
+                        ukupno.get("pobiranje_radi", 0) + v.get("radi", 0))
+        # Zbroj postavki niti aktivnih pobiranja s uključenim
+        # pobiranjem (ADR 0097); bez stupca (stara baza) preskoči.
+        try:
+            cur.execute(
+                "SELECT COALESCE(sum(thread_count), 0) FROM crawling "
+                "WHERE status = 'active' AND job_crawl")
+            ukupno["pobiranje_niti"] = int(cur.fetchone()[0])
+        except Exception:
+            conn.rollback()
     return ukupno
 
 

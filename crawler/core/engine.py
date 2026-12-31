@@ -129,8 +129,20 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None,
     0073) dulje od zastarjelo_minuta smije preuzeti drugi worker:
     prijašnji je nestao (restart, pad). Dugo pobiranje koje napreduje
     heartbeat ga štiti od preuzimanja.
+
+    Broj niti pobiranja (ADR 0097, crawling.thread_count) ograničava
+    koliko domena istog pobiranja smije istodobno biti u tijeku;
+    pobiranje na stropu preskače se i uzima se posao sljedećeg
+    pobiranja (FIFO se ne blokira). Preuzimanje je serijalizirano
+    advisory lockom da dva workera istodobno ne probiju strop.
+    Izričiti crawling_domain_id (ručni posao operatera) strop ne
+    primjenjuje.
     """
     with conn.cursor() as cur:
+        if not crawling_domain_id:
+            cur.execute(
+                "SELECT pg_advisory_xact_lock("
+                "hashtext('praprod-uzmi-posao'))")
         if crawling_domain_id:
             uvjet, parametri = "cd.id = %s AND cd.status IN ('queued','failed','paused')", \
                 (crawling_domain_id,)
@@ -147,7 +159,7 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None,
                 uvjet += " AND COALESCE(cd.source, '') <> 'poddomena'"
             uvjet += " AND cd.alias_of_id IS NULL"
         cur.execute(
-            "UPDATE crawling_domain cd SET status = 'running', locked_by = %s, "
+            ("UPDATE crawling_domain cd SET status = 'running', locked_by = %s, "
             "locked_at = CURRENT_TIMESTAMP, "
             "last_progress_at = CURRENT_TIMESTAMP, attempts = attempts + 1, "
             "startdate = COALESCE(cd.startdate, CURRENT_TIMESTAMP), "
@@ -155,11 +167,22 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None,
             "WHERE cd.id = (SELECT cd2.id FROM crawling_domain cd2 "
             "JOIN crawling c2 ON c2.id = cd2.crawling_id "
             f"WHERE c2.status = 'active' AND c2.job_crawl "
-            f"AND {uvjet.replace('cd.', 'cd2.')} "
-            "ORDER BY cd2.crawling_id, cd2.priority DESC, cd2.id "
+            f"AND {uvjet.replace('cd.', 'cd2.')} ")
+            # Strop niti pobiranja (ADR 0097): svježe running poslovi
+            # istog pobiranja moraju biti ispod thread_count. Kod
+            # izričitog posla uvjet je tautologija (ručni override).
+            + ("" if crawling_domain_id else
+               "AND (SELECT count(*) FROM crawling_domain r "
+               "WHERE r.crawling_id = cd2.crawling_id "
+               "AND r.status = 'running' "
+               "AND COALESCE(r.last_progress_at, r.locked_at) >= "
+               "CURRENT_TIMESTAMP - (%s || ' minutes')::interval) "
+               "< c2.thread_count ")
+            + "ORDER BY cd2.crawling_id, cd2.priority DESC, cd2.id "
             "FOR UPDATE SKIP LOCKED LIMIT 1) "
             "RETURNING cd.id",
-            (worker_id, *parametri))
+            (worker_id, *parametri,
+             *(() if crawling_domain_id else (str(zastarjelo_minuta),))))
         red = cur.fetchone()
     conn.commit()
     return red[0] if red else None

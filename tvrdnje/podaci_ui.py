@@ -281,6 +281,7 @@ def obrazac_novo_pobiranje(lang):
 <div class="obrazac-stupac">
 <label>{i18n.t("naziv", lang)} <input name="naziv" required autofocus></label>
 <label>{i18n.t("razine", lang)} <input name="razine" type="number" value="1" min="1" max="6"></label>
+<label>{i18n.t("broj_niti", lang)} <input name="niti" type="number" value="10" min="1" max="128"></label>
 <label>{i18n.t("opis", lang)} <textarea name="opis" rows="3"></textarea></label>
 <label>{i18n.t("domene_pojedinacno", lang)}
 <textarea name="domene" rows="4"></textarea></label>
@@ -319,6 +320,9 @@ def obrazac_uredi_pobiranje(pobiranje, lang):
 <label>{i18n.t("razine", lang)}
 <input name="razine" type="number" min="1" max="6"
  value="{pobiranje.get("levels_crawling", 1)}"></label>
+<label>{i18n.t("broj_niti", lang)}
+<input name="niti" type="number" min="1" max="128"
+ value="{pobiranje.get("thread_count", 10)}"></label>
 <label>{i18n.t("opis", lang)}
 <textarea name="opis" rows="3">{e(pobiranje.get("description") or "")}</textarea></label>
 </div>
@@ -581,6 +585,7 @@ def _panel_pobiranja(c, lang, sada=None):
             (i18n.t("podaci_dokumenti", lang), broj(c["dokumenti"], lang)),
             (i18n.t("podaci_resursi", lang), broj(c["resursi"], lang)),
             (i18n.t("razine", lang), broj(c["levels_crawling"], lang)),
+            (i18n.t("niti", lang), broj(c.get("thread_count", 10), lang)),
             (i18n.t("podaci_disk", lang),
              velicina(c.get("disk_bajtova") or 0, lang))))
     vrste = "".join(
@@ -689,7 +694,7 @@ def prikazi_domene(par, lang, pobiranje, rez, nedostupne=None):
     return f"""<h1>{i18n.t("nav_podaci", lang)}</h1>
 {_mrvice(lang, ("/podaci", i18n.t("podaci_pobiranja", lang)),
          (None, pobiranje["name"]))}
-<p class="meta">{_status(pobiranje["status"], lang)} · {i18n.t("razine", lang)} {pobiranje["levels_crawling"]} · {datum(pobiranje["startdate"], lang)} – {datum(pobiranje["enddate"], lang) or i18n.t("podaci_u_tijeku", lang)}</p>
+<p class="meta">{_status(pobiranje["status"], lang)} · {i18n.t("razine", lang)} {pobiranje["levels_crawling"]} · {i18n.t("niti", lang)} {pobiranje.get("thread_count", 10)} · {datum(pobiranje["startdate"], lang)} – {datum(pobiranje["enddate"], lang) or i18n.t("podaci_u_tijeku", lang)}</p>
 <p>{akcije_pobiranja(pobiranje, lang, putanja)}</p>
 {_panel_nedostupne_lokacije(nedostupne, lang)}
 <h2>{i18n.t("podaci_domene", lang)}</h2>

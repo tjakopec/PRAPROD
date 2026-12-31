@@ -46,6 +46,7 @@ CREATE TABLE crawling (
     startdate TIMESTAMP WITH TIME ZONE NOT NULL, -- Datum početka pobiranja
     enddate TIMESTAMP WITH TIME ZONE, -- Ostaviti NULL dok se pobiranje ne završi
     levels_crawling INT NOT NULL, -- Dubina pobiranja (npr. 3)
+    thread_count INT NOT NULL DEFAULT 10 CHECK (thread_count BETWEEN 1 AND 128), -- Niti: domena istodobno (ADR 0097)
     user_agent VARCHAR(255) DEFAULT 'PRAPROD-Bot/1.0 (Educational/Scientific Crawler)', -- User-Agent string koji će se koristiti tijekom pobiranja
     is_active BOOLEAN DEFAULT TRUE -- Oznaka da je pobiranje trenutno aktivno
 );

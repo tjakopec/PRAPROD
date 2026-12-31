@@ -405,9 +405,9 @@ def test_panel_statistika_hide_show_i_raspored_visine():
     assert '<details class="statistika-panel" open' not in hr
     assert '<details class="stat">' not in hr
     assert "<summary>Statistika</summary>" in hr
-    assert hr.count('<div class="stat">') == 7
+    assert hr.count('<div class="stat">') == 8  # + Niti (ADR 0097)
     for naziv in ("Domene", "Poddomene", "Stranice", "Dokumenti",
-                  "Resursi", "Razine", "Zauzeće diska"):
+                  "Resursi", "Razine", "Niti", "Zauzeće diska"):
         assert f'<span class="stat-naziv">{naziv}</span>' in hr
     assert '<div class="naslov-red"><h1>Podaci u bazi</h1>' in hr
     assert hr.index("Podaci u bazi") < hr.index(

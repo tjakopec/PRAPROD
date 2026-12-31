@@ -35,6 +35,23 @@ ZADANE_VRSTE = {"pobiranje": True, "embedding": False, "ocr": False,
                 "tehnologije": True, "w3c": False, "postkvantna": False}
 OPSEZI = ("naslovnice", "sve")
 
+# Broj niti pobiranja (ADR 0097): koliko domena/poddomena pobiranje
+# smije raditi istodobno. Fizički strop ffosaija je 128: 32 jezgre,
+# posao je mrežno vezan (razmak 2 s/host), instanca ~60 MB RSS
+# (128 x 60 MB = ~7,7 GB od 512 GB), batch slice štiti web/AI,
+# PostgreSQL max_connections podignut na 400 (ops/postgres-niti.sh).
+ZADANO_NITI = 10
+MAX_NITI = 128
+
+
+def normaliziraj_niti(niti=None):
+    """Broj niti -> cijeli broj u rasponu 1..MAX_NITI (zadano 10)."""
+    try:
+        n = int(niti)
+    except (TypeError, ValueError):
+        return ZADANO_NITI
+    return max(1, min(MAX_NITI, n))
+
 PREDLOZAK_CSV = ("domena,kategorija\n"
                  "primjer.hr,nepoznata\n"
                  "druga-domena.hr,nepoznata\n")
@@ -178,6 +195,7 @@ def list_waves(conn, search="", status="", page=1, per_page=20):
         uvjeti.append("c.status = %s"); parametri.append(status)
     sql = (
         "SELECT c.id, c.name, c.description, c.status, c.levels_crawling, "
+        "c.thread_count, "
         "c.startdate, c.enddate, count(cd.id) AS poslovi, "
         "count(cd.id) FILTER (WHERE cd.status='done') AS gotovi, "
         "count(cd.id) FILTER (WHERE cd.status='running') AS u_tijeku, "
@@ -191,29 +209,32 @@ def list_waves(conn, search="", status="", page=1, per_page=20):
 def create_wave(conn, name, levels=1, description=None, actor="sustav",
                 vrste=None, snimke_opseg="naslovnice",
                 lighthouse_opseg="naslovnice", w3c_opseg="naslovnice",
-                domene=None):
+                domene=None, niti=None):
     """Novo pobiranje (ADR 0019): razina zadano 1, vrste poslova zadano
     samo pobiranje, domene se odmah stavljaju u red."""
     vrste = normaliziraj_vrste(vrste)
+    niti = normaliziraj_niti(niti)
     stupci = ", ".join(VRSTE_POSLOVA[k] for k in VRSTE_POSLOVA)
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO crawling (name, description, startdate, levels_crawling, "
+            "thread_count, "
             f"status, is_active, {stupci}, screenshot_scope, "
             "lighthouse_scope, w3c_scope) "
-            "VALUES (%s,%s,CURRENT_TIMESTAMP,%s,'draft',FALSE,"
+            "VALUES (%s,%s,CURRENT_TIMESTAMP,%s,%s,'draft',FALSE,"
             + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 3))
             + ") RETURNING id",
-            (name, description, levels,
+            (name, description, levels, niti,
              *(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),
              normaliziraj_opseg(lighthouse_opseg),
              normaliziraj_opseg(w3c_opseg)))
         wave_id = cur.fetchone()[0]
         _log(cur, actor, "create", "crawling", wave_id,
-             {"name": name, "vrste": vrste})
+             {"name": name, "vrste": vrste, "niti": niti})
     conn.commit()
-    rezultat = {"id": wave_id, "status": "draft", "vrste": vrste}
+    rezultat = {"id": wave_id, "status": "draft", "vrste": vrste,
+                "niti": niti}
     if domene:
         rezultat["uvoz"] = import_domains_parovi(
             conn, wave_id, domene, actor=actor)
@@ -264,40 +285,45 @@ def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
 
 def uredi_wave(conn, wave_id, name, levels, description, vrste,
                snimke_opseg="naslovnice", lighthouse_opseg="naslovnice",
-               w3c_opseg="naslovnice", actor="sustav"):
+               w3c_opseg="naslovnice", actor="sustav", niti=None):
     """Promjena podataka pobiranja (naziv, opis, razine, vrste poslova i
     opsezi) u jednoj izmjeni; samo pauzirano ili nacrt (ADR 0021)."""
     name = (name or "").strip()
     if not name:
         raise ValueError("naziv pobiranja ne smije biti prazan")
     levels = max(1, min(6, int(levels or 1)))
+    niti = normaliziraj_niti(niti)
     vrste = normaliziraj_vrste(vrste)
     postavke = ", ".join(f"{VRSTE_POSLOVA[k]} = %s" for k in VRSTE_POSLOVA)
     with conn.cursor() as cur:
         provjeri_uredanje(_status_pobiranja(cur, wave_id))
         cur.execute(
             "UPDATE crawling SET name = %s, description = %s, "
-            f"levels_crawling = %s, {postavke}, screenshot_scope = %s, "
+            f"levels_crawling = %s, thread_count = %s, {postavke}, "
+            "screenshot_scope = %s, "
             "lighthouse_scope = %s, w3c_scope = %s WHERE id = %s",
-            (name, description or None, levels,
+            (name, description or None, levels, niti,
              *(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),
              normaliziraj_opseg(lighthouse_opseg),
              normaliziraj_opseg(w3c_opseg), wave_id))
         _log(cur, actor, "uredi", "crawling", wave_id,
-             {"name": name, "razine": levels, "vrste": vrste})
+             {"name": name, "razine": levels, "vrste": vrste, "niti": niti})
         izmijenjeno = cur.rowcount
     conn.commit()
     return {"id": wave_id, "izmijenjeno": izmijenjeno}
 
 
 def update_wave(conn, wave_id, name=None, levels=None, description=None,
-                actor="sustav"):
+                actor="sustav", niti=None):
     with conn.cursor() as cur:
         provjeri_uredanje(_status_pobiranja(cur, wave_id))
     polja, parametri = [], []
+    if niti is not None:
+        niti = normaliziraj_niti(niti)
     for stupac, vrijednost in (("name", name), ("levels_crawling", levels),
-                               ("description", description)):
+                               ("description", description),
+                               ("thread_count", niti)):
         if vrijednost is not None:
             polja.append(f"{stupac} = %s"); parametri.append(vrijednost)
     if not polja:
