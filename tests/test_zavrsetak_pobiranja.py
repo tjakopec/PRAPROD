@@ -93,9 +93,15 @@ def test_prazno_pobiranje_ne_zavrsi_samo():
 
 
 def test_uvjeti_prate_workere_vrsta():
-    # OCR čeka i slike i prolaznu grešku; pobiranje i pauziran posao.
-    assert "image/%%" in api._UPITI_ZAVRSETKA["ocr"][0]
-    assert "'ok','bez-teksta'" in api._UPITI_ZAVRSETKA["ocr"][0]
+    # OCR čeka dokumente i slike koje bi worker uzeo sada: nepokušane
+    # ili grešku stariju od 24 sata. Svježa greška čeka ponavljanje i
+    # ne blokira završetak (ADR 0048); pobiranje čeka i pauziran posao.
+    ocr_upit = api._UPITI_ZAVRSETKA["ocr"][0]
+    assert "image/%%" in ocr_upit
+    assert "pr.ocr_checked_at IS NULL" in ocr_upit
+    assert "'ne-moze-renderirati','nema-datoteke','greska'" in ocr_upit
+    assert "now() - interval '24 hours'" in ocr_upit
+    assert "NOT IN ('ok','bez-teksta')" not in ocr_upit
     assert "'queued','running','paused'" in \
         api._UPITI_ZAVRSETKA["pobiranje"][0]
     korijen = os.path.join(os.path.dirname(__file__), "..")

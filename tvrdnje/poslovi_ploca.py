@@ -145,16 +145,22 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
             ("lighthouse", "job_lighthouse", "praprod_lighthouse",
              "lighthouse_scope")):
         if kljuc == "ocr":
-            # Isti uvjet kao kandidati workera za dokumente (ADR 0042):
-            # gotov tekst mora biti dulji od praga, a završen/recentan
-            # pokušaj ne čeka ponovno. Prije je ploča brojila 75, a
-            # worker je vidio 126 (51 dokument s gotovim tekstom <=20).
+            # Isti uvjet kao kandidati workera (ADR 0042/0048):
+            # dokumenti i slike veće od 20 kB bez gotovog teksta duljeg
+            # od praga, nepokušani ili greška starija od 24 sata.
+            # Prije je ploča brojila samo dokumente, pa je pokazivala 0
+            # dok su slike i svježe greške držale pobiranje aktivnim.
+            # Svježe greške (ponavljanje za 24 sata) prikazuju se
+            # zasebno, ne kao čekanje.
+            uvjet_vrste = ("(pr.is_document OR (pr.mime_type LIKE "
+                           "'image/%%' AND "
+                           "coalesce(pr.file_size_bytes,0) > 20000))")
             ceka = _broj(cur, "SELECT count(*) FROM page_resource pr "
                               "JOIN crawling_domain cd "
                               "ON cd.id=pr.crawling_domain_id "
                               "JOIN crawling c ON c.id=cd.crawling_id "
                               "AND c.job_ocr AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
-                              "WHERE pr.is_document AND NOT EXISTS "
+                              f"WHERE {uvjet_vrste} AND NOT EXISTS "
                               "(SELECT 1 FROM document_text dt WHERE "
                               "dt.page_resource_id=pr.id AND dt.status='done' "
                               "AND coalesce(dt.char_count,0) > 20) "
@@ -164,6 +170,20 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                               "pr.ocr_checked_at < "
                               "now() - interval '24 hours'))",
                          (u))
+            greske = _broj(cur, "SELECT count(*) FROM page_resource pr "
+                                "JOIN crawling_domain cd "
+                                "ON cd.id=pr.crawling_domain_id "
+                                "JOIN crawling c ON c.id=cd.crawling_id "
+                                "AND c.job_ocr AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                                f"WHERE {uvjet_vrste} AND NOT EXISTS "
+                                "(SELECT 1 FROM document_text dt WHERE "
+                                "dt.page_resource_id=pr.id AND dt.status='done' "
+                                "AND coalesce(dt.char_count,0) > 20) "
+                                "AND pr.ocr_status IN "
+                                "('ne-moze-renderirati','nema-datoteke',"
+                                "'greska') AND pr.ocr_checked_at >= "
+                                "now() - interval '24 hours'",
+                           (u))
             # Tempo iz pokušaja, ne created_at: OCR često ažurira
             # postojeći document_text pa created_at ostane star.
             tempo = ocr_tempo(
@@ -172,7 +192,7 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                            "ON cd.id=pr.crawling_domain_id "
                            "JOIN crawling c ON c.id=cd.crawling_id "
                            "AND c.job_ocr AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
-                           "WHERE pr.is_document AND pr.ocr_checked_at > "
+                           f"WHERE {uvjet_vrste} AND pr.ocr_checked_at > "
                            "now() - interval '1 hour'",
                       (u)),
                 _broj(cur, "SELECT count(*) FROM page_resource pr "
@@ -180,7 +200,7 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                            "ON cd.id=pr.crawling_domain_id "
                            "JOIN crawling c ON c.id=cd.crawling_id "
                            "AND c.job_ocr AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
-                           "WHERE pr.is_document AND pr.ocr_checked_at > "
+                           f"WHERE {uvjet_vrste} AND pr.ocr_checked_at > "
                            "now() - interval '10 minutes'",
                       (u)))
         else:
@@ -202,8 +222,11 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                                f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                                "WHERE s.ts > now() - interval '1 hour'",
                           (u))
-        vrste.append({"kljuc": kljuc, "ceka": ceka, "radi": 0,
-                      "tempo_sat": tempo})
+        vrsta = {"kljuc": kljuc, "ceka": ceka, "radi": 0,
+                 "tempo_sat": tempo}
+        if kljuc == "ocr":
+            vrsta["greske"] = greske
+        vrste.append(vrsta)
     ceka_teh = _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                           "JOIN crawling c ON c.id=cd.crawling_id "
                           "AND c.job_technologies AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
@@ -311,12 +334,21 @@ def _graf_po_satu(po_satu, lang):
     return f'<div style="display:flex;gap:2px;align-items:flex-end">{stupci}</div>'
 
 
+def _oznaka_vrste(v, lang):
+    """Naziv vrste; OCR uz njega pokazuje i svježe greške (ADR 0048)."""
+    oznaka = e(i18n.t("poslovi_" + v["kljuc"], lang))
+    if v.get("greske"):
+        oznaka += (f' <span class="meta">{e(i18n.t("poslovi_greske", lang))}'
+                   f': {v["greske"]:,}</span>'.replace(",", "."))
+    return oznaka
+
+
 def _hide_panel(lang, naslov_kljuc, vrste):
     if not vrste:
         return ""
     ukupno = sum(v["ceka"] for v in vrste)
     redovi = "".join(
-        f'<tr><td>{e(i18n.t("poslovi_" + v["kljuc"], lang))}</td>'
+        f'<tr><td>{_oznaka_vrste(v, lang)}</td>'
         f'<td style="text-align:right"><strong>{v["ceka"]:,}</strong></td></tr>'
         .replace(",", ".") for v in vrste)
     return (f'<details class="panel"><summary><h2>'
@@ -336,7 +368,7 @@ def panel(lang, vrste=None, po_satu=None, dodatno=None, wave_id=None):
     napomena = (f' {e(i18n.t("poslovi_dio_nepoznat", lang))}'
                 if uk["ima_nepoznato"] else "")
     redovi = "".join(
-        f'<tr><td>{e(i18n.t("poslovi_" + v["kljuc"], lang))}</td>'
+        f'<tr><td>{_oznaka_vrste(v, lang)}</td>'
         f'<td style="text-align:right"><strong>{v["ceka"]:,}</strong></td>'
         f'<td style="text-align:right">{v["radi"]}</td>'
         f'<td style="text-align:right">{v["tempo_sat"]:,}</td>'
