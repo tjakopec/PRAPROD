@@ -1,0 +1,136 @@
+import os
+import sys
+
+KORIJEN = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, KORIJEN)
+sys.path.insert(0, os.path.join(KORIJEN, "tvrdnje"))
+
+from api import podaci as api
+import podaci_ui as ui
+
+
+def _rez(items, total=None, page=1):
+    total = len(items) if total is None else total
+    return {"items": items, "total": total, "page": page,
+            "per_page": 10, "pages": max(1, -(-total // 10))}
+
+
+def test_host_i_poddomena():
+    assert api.host_iz_url("https://www.naklada.ffos.hr/x") == "naklada.ffos.hr"
+    assert api.prikazni_host("ffos.hr", "https://naklada.ffos.hr/", True) \
+        == "naklada.ffos.hr"
+    assert api.prikazni_host("ffos.hr", "https://www.ffos.unios.hr/", False) \
+        == "ffos.hr"
+    assert api.je_poddomena("naklada.ffos.hr", "ffos.hr")
+    assert not api.je_poddomena("ffos.hr", "ffos.hr")
+    assert not api.je_poddomena("lazni-ffos.hr", "ffos.hr")
+
+
+def test_klik_samo_hr_poddomena_koju_pobiremo():
+    assert api.klikabilna_poddomena("naklada.ffos.hr", 12)
+    assert not api.klikabilna_poddomena("sub.example.com", 12)
+    assert not api.klikabilna_poddomena("naklada.ffos.hr", None)
+
+
+def test_stranicenje_10():
+    assert api.PO_STRANICI == 10
+    assert api._stranica(0) == (1, 10)
+    assert api._rezultat([], 25, 1, 10)["pages"] == 3
+
+
+def test_pobiranja_hr_en_i_statistika():
+    rez = _rez([{"id": 4, "name": "Uzorak 2026", "description": "opis",
+                 "status": "active", "levels_crawling": 2,
+                 "startdate": "2026-12-30 05:49", "enddate": None,
+                 "domene": 2230, "poddomene": 2130, "stranice": 25244,
+                 "dokumenti": 23679, "resursi": 1118451,
+                 "gotove": 662, "u_redu": 1505, "pale": 89}], total=25)
+    hr = ui.prikazi_pobiranja({}, "hr", rez)
+    assert "Podaci u bazi" in hr and "Uzorak 2026" in hr
+    assert "/podaci/pobiranje/4" in hr and "2.230" in hr
+    assert "u tijeku" in hr and "Sljedeća" in hr
+    en = ui.prikazi_pobiranja({}, "en", rez)
+    assert "Data in the database" in en and "2,230" in en
+    assert "in progress" in en
+
+
+def test_domene_s_nulama():
+    pobiranje = {"id": 4, "name": "Uzorak 2026", "status": "active",
+                 "levels_crawling": 2, "startdate": "2026-12-30",
+                 "enddate": None}
+    rez = _rez([{"id": 9, "host": "prazna.hr", "realurl": "https://prazna.hr/",
+                 "status": "queued", "source": "poddomena", "stranice": 0,
+                 "poddomene": 0, "dokumenti": 0, "resursi": 0}])
+    html = ui.prikazi_domene({}, "hr", pobiranje, rez)
+    assert "prazna.hr" in html and "/podaci/domena/9" in html
+    assert html.count(">0<") >= 4
+
+
+def test_domena_paneli_i_klik_poddomene():
+    domena = {"id": 3, "crawling_id": 3, "pobiranje": "Pilot ffos.hr razina 2",
+              "host": "ffos.hr", "realurl": "https://www.ffos.unios.hr/",
+              "status": "done", "stranice": 150, "dokumenti": 10,
+              "resursi": 100}
+    stranice = _rez([{"id": 1, "url": "https://ffos.hr/", "title": "Naslovna",
+                      "level": 1, "status_code": 200, "dokumenti": 2,
+                      "lh_performance": 51, "lh_accessibility": 92,
+                      "lh_best_practices": 96, "lh_seo": 100,
+                      "w3c_valjano": False, "w3c_greske": 12,
+                      "w3c_upozorenja": 3}])
+    poddomene = _rez([
+        {"host": "naklada.ffos.hr", "crawling_domain_id": 4,
+         "status": "done", "nalaza": 295, "klikabilna": True},
+        {"host": "sub.example.com", "crawling_domain_id": None,
+         "status": None, "nalaza": 1, "klikabilna": False}])
+    html = ui.prikazi_domenu({}, "hr", domena, stranice, poddomene)
+    assert html.count("<details") == 2
+    assert "/podaci/stranica/1" in html and "51 / 92 / 96 / 100" in html
+    assert "nije valjano" in html
+    assert "/podaci/domena/4" in html and "naklada.ffos.hr" in html
+    assert "sub.example.com" in html and "ne pobire se" in html
+    assert 'href="/podaci/domena/None"' not in html
+
+
+def test_stranica_snimka_lijevo_detalji_desno():
+    stranica = {"id": 763, "crawling_id": 7, "pobiranje": "Dnevni puls",
+                "crawling_domain_id": 700, "host": "24sata.hr",
+                "url": "https://24sata.hr/", "title": "24sata",
+                "level": 1, "status_code": 200, "html_bytes": 123456,
+                "lang": "hr", "dokumenti": 0, "resursi": 50,
+                "timestamp": "2026-12-30 05:52",
+                "tehnologije": [{"technology_name": "WordPress",
+                                 "category_name": "CMS", "version": "6.8"}],
+                "w3c": {"html_valid": False, "html_errors": 5,
+                        "html_warnings": 2, "css_errors": 1,
+                        "css_warnings": 0},
+                "lighthouse": {"performance": 51, "accessibility": 92,
+                               "best_practices": 96, "seo": 100,
+                               "lcp_ms": 2500},
+                "snimka": {"id": 42, "status": "ok", "ts": "2026-12-30"}}
+    html = ui.prikazi_stranicu({}, "hr", stranica, _rez([]))
+    assert "/snimka/42" in html
+    assert html.index("Snimka stranice") < html.index("Detalji stranice")
+    for tekst in ("24sata", "200", "120,6 kB", "WordPress", "W3C",
+                  "Performance 51"):
+        assert tekst in html, tekst
+
+
+def test_stranica_bez_snimke_poruka():
+    stranica = {"id": 1, "crawling_id": 4, "pobiranje": "Uzorak 2026",
+                "crawling_domain_id": 9, "host": "prazna.hr",
+                "url": "https://prazna.hr/x", "title": None, "level": 2,
+                "status_code": 404, "html_bytes": None, "lang": None,
+                "dokumenti": 0, "resursi": 0, "timestamp": None,
+                "tehnologije": [], "w3c": None, "lighthouse": None,
+                "snimka": None}
+    hr = ui.prikazi_stranicu({}, "hr", stranica, _rez([]))
+    assert "Nema snimke ove stranice." in hr
+    en = ui.prikazi_stranicu({}, "en", stranica, _rez([]))
+    assert "There is no screenshot of this page." in en
+
+
+def test_navigacija_ispod_nadzorne():
+    app = open(os.path.join(KORIJEN, "tvrdnje/app.py"), encoding="utf-8").read()
+    assert app.index('"/podaci"') > app.index('nav_nadzorna')
+    assert app.index('nav_podaci') < app.index('nav_tvrdnje')
+    assert '"/podaci/pobiranje/"' not in app  # rute su u podaci_ui

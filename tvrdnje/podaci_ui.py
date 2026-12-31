@@ -1,0 +1,423 @@
+"""Program Podaci u bazi: top-down pregled (ADR 0016).
+
+Pobiranja -> domene pobiranja -> stranice i poddomene (hide/show
+paneli) -> stranica (snimka lijevo, detalji desno). Svaki zaslon ima
+pretraživanje i straničenje po 10. Samo prijavljeni; hr/en.
+"""
+import html
+import os
+import sys
+import urllib.parse
+
+try:
+    import i18n
+except ImportError:
+    from tvrdnje import i18n
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from api import podaci as api  # noqa: E402
+
+STATUSI = ("queued", "running", "paused", "done", "failed",
+           "blocked_robots", "skipped", "cancelled")
+STATUSI_POBIRANJA = ("draft", "active", "paused", "done")
+
+
+def e(x):
+    return html.escape(str(x if x is not None else ""))
+
+
+def _spoji():
+    import psycopg
+    return psycopg.connect(os.environ["DATABASE_URL"])
+
+
+def broj(vrijednost, lang):
+    n = int(vrijednost or 0)
+    return f"{n:,}".replace(",", "." if lang == "hr" else ",")
+
+
+def datum(vrijednost, lang):
+    if not vrijednost:
+        return ""
+    tekst = str(vrijednost)
+    return tekst[:16].replace("T", " ")
+
+
+def velicina(bajtova, lang):
+    if bajtova is None:
+        return "—"
+    b = float(bajtova)
+    for jedinica in ("B", "kB", "MB", "GB"):
+        if b < 1024 or jedinica == "GB":
+            tekst = f"{b:.0f}" if jedinica == "B" else f"{b:.1f}"
+            if lang == "hr":
+                tekst = tekst.replace(".", ",")
+            return f"{tekst} {jedinica}"
+        b /= 1024
+    return f"{b:.1f} GB"
+
+
+def _status(status, lang):
+    if not status:
+        return "—"
+    kljuc = f"status_{status}"
+    return e(i18n.t(kljuc, lang) if kljuc in i18n.PRIJEVODI else status)
+
+
+def _filtri(putanja, polja, lang, skrivena=None):
+    dijelovi = [f'<input type="hidden" name="{e(k)}" value="{e(v)}">'
+                for k, v in (skrivena or {}).items()]
+    for ime, oznaka, vrijednost, opcije in polja:
+        if opcije is not None:
+            opts = "".join(
+                f'<option value="{e(v)}"{" selected" if str(v) == str(vrijednost) else ""}>'
+                f'{e(o)}</option>' for v, o in opcije)
+            dijelovi.append(
+                f'<label>{e(oznaka)} <select name="{ime}">{opts}</select></label>')
+        else:
+            dijelovi.append(
+                f'<label>{e(oznaka)} <input name="{ime}" '
+                f'value="{e(vrijednost)}"></label>')
+    return (f'<form class="filtri" method="get" action="{putanja}">'
+            + "".join(dijelovi)
+            + f'<button type="submit">{i18n.t("pretraga_oznaka", lang)}</button></form>')
+
+
+def _tablica(zaglavlja, redovi, lang):
+    if not redovi:
+        return f'<p>{i18n.t("nema_rezultata", lang)}</p>'
+    th = "".join(f"<th>{e(z)}</th>" for z in zaglavlja)
+    return (f'<div class="tab-omot"><table><thead><tr>{th}</tr></thead>'
+            f'<tbody>{"".join(redovi)}</tbody></table></div>')
+
+
+def _stranicenje(par, rezultat, putanja, lang, parametar="page"):
+    page, pages = rezultat["page"], rezultat["pages"]
+    ukupno = (f'{i18n.t("ukupno_redova", lang)}: '
+              f'{broj(rezultat["total"], lang)}')
+    if pages <= 1:
+        return f'<p class="meta">{ukupno}</p>'
+
+    def veza(n, oznaka):
+        p = dict(par); p[parametar] = str(n)
+        return f'<a href="{putanja}?{urllib.parse.urlencode(p)}">{oznaka}</a>'
+
+    dijelovi = []
+    if page > 1:
+        dijelovi.append(veza(page - 1, i18n.t("prethodna", lang)))
+    dijelovi.append(f'{i18n.t("stranica_od", lang)} {page}/{pages} ({ukupno})')
+    if page < pages:
+        dijelovi.append(veza(page + 1, i18n.t("sljedeca", lang)))
+    return '<p class="stranicenje">' + " · ".join(dijelovi) + "</p>"
+
+
+def _mrvice(lang, *stavke):
+    """stavke: [(url|None, oznaka)]"""
+    dijelovi = [f'<a href="{e(u)}">{e(o)}</a>' if u else f"<strong>{e(o)}</strong>"
+                for u, o in stavke]
+    return '<p class="meta">' + " › ".join(dijelovi) + "</p>"
+
+
+def _kartice(lang, stavke):
+    return '<div class="kartice">' + "".join(
+        f'<div class="kartica-stat"><div class="veliki">{broj(v, lang)}</div>'
+        f'<div class="naziv">{e(n)}</div></div>' for n, v in stavke) + "</div>"
+
+
+# ------------------------------------------------------------- pobiranja
+def prikazi_pobiranja(par, lang, rez):
+    redovi = []
+    for c in rez["items"]:
+        kraj = (datum(c["enddate"], lang)
+                or i18n.t("podaci_u_tijeku", lang))
+        redovi.append(
+            f'<tr><td><a href="/podaci/pobiranje/{c["id"]}">'
+            f'<strong>{e(c["name"])}</strong></a>'
+            f'<br><span class="meta">#{c["id"]} · '
+            f'{e(c["description"] or "")}</span></td>'
+            f'<td>{_status(c["status"], lang)}</td>'
+            f'<td>{datum(c["startdate"], lang)}</td><td>{e(kraj)}</td>'
+            f'<td>{c["levels_crawling"]}</td>'
+            f'<td>{broj(c["domene"], lang)}</td>'
+            f'<td>{broj(c["poddomene"], lang)}</td>'
+            f'<td>{broj(c["stranice"], lang)}</td>'
+            f'<td>{broj(c["dokumenti"], lang)}</td>'
+            f'<td>{broj(c["resursi"], lang)}</td>'
+            f'<td>{broj(c["gotove"], lang)} {i18n.t("podaci_gotove", lang)} · '
+            f'{broj(c["u_redu"], lang)} {i18n.t("podaci_u_redu", lang)} · '
+            f'{broj(c["pale"], lang)} {i18n.t("podaci_pale", lang)}</td></tr>')
+    return f"""<h1>{i18n.t("nav_podaci", lang)}</h1>
+<p class="meta">{i18n.t("podaci_opis", lang)}</p>
+<h2>{i18n.t("podaci_pobiranja", lang)}</h2>
+{_filtri("/podaci", [("q", i18n.t("podaci_pretraga_pobiranja", lang),
+                       par.get("q", ""), None),
+                      ("status", i18n.t("status", lang), par.get("status", ""),
+                       [("", i18n.t("sve", lang))]
+                       + [(s, i18n.t(f"status_{s}", lang))
+                          for s in STATUSI_POBIRANJA])], lang)}
+{_tablica([i18n.t("podaci_pobiranje", lang), i18n.t("status", lang),
+           i18n.t("podaci_pocetak", lang), i18n.t("podaci_kraj", lang),
+           i18n.t("razine", lang), i18n.t("podaci_domene", lang),
+           i18n.t("podaci_poddomene", lang), i18n.t("podaci_stranice", lang),
+           i18n.t("podaci_dokumenti", lang), i18n.t("podaci_resursi", lang),
+           i18n.t("poslovi", lang)], redovi, lang)}
+{_stranicenje(par, rez, "/podaci", lang)}"""
+
+
+def ekran_pobiranja(par, lang):
+    with _spoji() as conn:
+        rez = api.list_crawlings(conn, search=par.get("q", ""),
+                                 status=par.get("status", ""),
+                                 page=int(par.get("page", 1) or 1))
+    return prikazi_pobiranja(par, lang, rez)
+
+
+# ---------------------------------------------------------------- domene
+def prikazi_domene(par, lang, pobiranje, rez):
+    putanja = f'/podaci/pobiranje/{pobiranje["id"]}'
+    redovi = []
+    for d in rez["items"]:
+        redovi.append(
+            f'<tr><td><a href="/podaci/domena/{d["id"]}">'
+            f'<strong>{e(d["host"])}</strong></a>'
+            f'<br><span class="meta">{e(d["realurl"] or "")}</span></td>'
+            f'<td>{_status(d["status"], lang)}</td>'
+            f'<td>{e(d["source"] or "")}</td>'
+            f'<td>{broj(d["stranice"], lang)}</td>'
+            f'<td>{broj(d["poddomene"], lang)}</td>'
+            f'<td>{broj(d["dokumenti"], lang)}</td>'
+            f'<td>{broj(d["resursi"], lang)}</td></tr>')
+    return f"""<h1>{i18n.t("nav_podaci", lang)}</h1>
+{_mrvice(lang, ("/podaci", i18n.t("podaci_pobiranja", lang)),
+         (None, pobiranje["name"]))}
+<p class="meta">{_status(pobiranje["status"], lang)} · {i18n.t("razine", lang)} {pobiranje["levels_crawling"]} · {datum(pobiranje["startdate"], lang)} – {datum(pobiranje["enddate"], lang) or i18n.t("podaci_u_tijeku", lang)}</p>
+<h2>{i18n.t("podaci_domene", lang)}</h2>
+{_filtri(putanja, [("q", i18n.t("podaci_pretraga_domene", lang),
+                     par.get("q", ""), None),
+                    ("status", i18n.t("status", lang), par.get("status", ""),
+                     [("", i18n.t("sve", lang))]
+                     + [(s, i18n.t(f"status_{s}", lang)) for s in STATUSI])], lang)}
+{_tablica([i18n.t("domena", lang), i18n.t("status", lang),
+           i18n.t("izvor", lang), i18n.t("podaci_stranice", lang),
+           i18n.t("podaci_poddomene", lang), i18n.t("podaci_dokumenti", lang),
+           i18n.t("podaci_resursi", lang)], redovi, lang)}
+{_stranicenje(par, rez, putanja, lang)}"""
+
+
+def ekran_domene(par, lang, crawling_id):
+    with _spoji() as conn:
+        pobiranje = api.get_crawling(conn, crawling_id)
+        if not pobiranje:
+            return f'<p class="greska">{i18n.t("podaci_nema_pobiranja", lang)}</p>'
+        rez = api.list_crawling_domains(
+            conn, crawling_id, search=par.get("q", ""),
+            status=par.get("status", ""),
+            page=int(par.get("page", 1) or 1))
+    return prikazi_domene(par, lang, pobiranje, rez)
+
+
+# ------------------------------------------- domena: stranice i poddomene
+def _lh_tekst(stranica):
+    ocjene = [stranica.get(f"lh_{k}") for k in
+              ("performance", "accessibility", "best_practices", "seo")]
+    if all(o is None for o in ocjene):
+        return "—"
+    return " / ".join("—" if o is None else str(int(o)) for o in ocjene)
+
+
+def _w3c_tekst(stranica, lang):
+    if stranica.get("w3c_greske") is None:
+        return "—"
+    valjano = (i18n.t("podaci_valjano", lang) if stranica.get("w3c_valjano")
+               else i18n.t("podaci_nije_valjano", lang))
+    return (f'{valjano} · {broj(stranica["w3c_greske"], lang)} '
+            f'{i18n.t("w3c_greske", lang)} · '
+            f'{broj(stranica.get("w3c_upozorenja"), lang)} '
+            f'{i18n.t("w3c_upozorenja", lang)}')
+
+
+def prikazi_domenu(par, lang, domena, stranice, poddomene):
+    putanja = f'/podaci/domena/{domena["id"]}'
+    redovi_stranica = []
+    for p in stranice["items"]:
+        redovi_stranica.append(
+            f'<tr><td><a href="/podaci/stranica/{p["id"]}">'
+            f'<strong>{e(p["title"] or p["url"])}</strong></a>'
+            f'<br><span class="meta">{e(p["url"])}</span></td>'
+            f'<td>{p["level"]}</td>'
+            f'<td>{e(str(p["status_code"] or "—"))}</td>'
+            f'<td>{broj(p["dokumenti"], lang)}</td>'
+            f'<td>{_lh_tekst(p)}</td>'
+            f'<td>{_w3c_tekst(p, lang)}</td></tr>')
+    panel_stranice = f"""<details class="panel" open>
+<summary><h2 style="display:inline">{i18n.t("podaci_stranice", lang)} ({broj(stranice["total"], lang)})</h2></summary>
+{_filtri(putanja, [("sq", i18n.t("podaci_pretraga_stranice", lang),
+                     par.get("sq", ""), None)], lang,
+          skrivena={"pq": par.get("pq", "")} if par.get("pq") else None)}
+{_tablica([i18n.t("naslov_stranice", lang), i18n.t("razina", lang), "HTTP",
+           i18n.t("podaci_dokumenti", lang), "Lighthouse", "W3C"],
+          redovi_stranica, lang)}
+{_stranicenje(par, stranice, putanja, lang, parametar="sp")}
+</details>"""
+
+    redovi_poddomena = []
+    for s in poddomene["items"]:
+        if s.get("klikabilna"):
+            naziv = (f'<a href="/podaci/domena/{s["crawling_domain_id"]}">'
+                     f'<strong>{e(s["host"])}</strong></a>')
+            status = _status(s.get("status"), lang)
+        else:
+            naziv = f'<strong>{e(s["host"])}</strong>'
+            status = (i18n.t("podaci_ne_pobire_se", lang)
+                      if not s["host"].endswith(".hr")
+                      else _status(s.get("status"), lang))
+        redovi_poddomena.append(
+            f'<tr><td>{naziv}</td><td>{status}</td>'
+            f'<td>{broj(s.get("nalaza"), lang)}</td></tr>')
+    panel_poddomene = f"""<details class="panel" open>
+<summary><h2 style="display:inline">{i18n.t("podaci_poddomene", lang)} ({broj(poddomene["total"], lang)})</h2></summary>
+{_filtri(putanja, [("pq", i18n.t("podaci_pretraga_poddomene", lang),
+                     par.get("pq", ""), None)], lang,
+          skrivena={"sq": par.get("sq", "")} if par.get("sq") else None)}
+{_tablica([i18n.t("domena", lang), i18n.t("status", lang),
+           i18n.t("podaci_nalaza", lang)], redovi_poddomena, lang)}
+{_stranicenje(par, poddomene, putanja, lang, parametar="pp")}
+</details>"""
+
+    return f"""<h1>{e(domena["host"])}</h1>
+{_mrvice(lang, ("/podaci", i18n.t("podaci_pobiranja", lang)),
+         (f'/podaci/pobiranje/{domena["crawling_id"]}', domena["pobiranje"]),
+         (None, domena["host"]))}
+<p class="meta">{_status(domena["status"], lang)} · {e(domena["realurl"] or "")}</p>
+{_kartice(lang, [(i18n.t("podaci_stranice", lang), domena["stranice"]),
+                  (i18n.t("podaci_poddomene", lang), poddomene["total"]),
+                  (i18n.t("podaci_dokumenti", lang), domena["dokumenti"]),
+                  (i18n.t("podaci_resursi", lang), domena["resursi"])])}
+<div class="raspored-stupac">{panel_stranice}{panel_poddomene}</div>"""
+
+
+def ekran_domena(par, lang, cd_id):
+    with _spoji() as conn:
+        domena = api.get_crawling_domain(conn, cd_id)
+        if not domena:
+            return f'<p class="greska">{i18n.t("podaci_nema_domene", lang)}</p>'
+        stranice = api.list_domain_pages(
+            conn, cd_id, search=par.get("sq", ""),
+            page=int(par.get("sp", 1) or 1))
+        poddomene = api.list_subdomains(
+            conn, domena, search=par.get("pq", ""),
+            page=int(par.get("pp", 1) or 1))
+    return prikazi_domenu(par, lang, domena, stranice, poddomene)
+
+
+# --------------------------------------------------------------- stranica
+def _redak(oznaka, vrijednost):
+    return f'<tr><th>{e(oznaka)}</th><td>{vrijednost}</td></tr>'
+
+
+def prikazi_stranicu(par, lang, stranica, dokumenti):
+    putanja = f'/podaci/stranica/{stranica["id"]}'
+    snimka = stranica.get("snimka")
+    if snimka and snimka.get("status") == "ok":
+        lijevo = f"""<h2>{i18n.t("podaci_snimka", lang)}</h2>
+<a href="/snimka/{snimka["id"]}" target="_blank" rel="noopener">
+<img class="snimka" src="/snimka/{snimka["id"]}"
+ alt="{e(i18n.t("podaci_snimka", lang))} {e(stranica["host"])}" loading="lazy"></a>
+<p class="meta">{datum(snimka.get("ts"), lang)}</p>"""
+    else:
+        lijevo = f"""<h2>{i18n.t("podaci_snimka", lang)}</h2>
+<p>{i18n.t("podaci_nema_snimke", lang)}</p>"""
+
+    tehnologije = stranica.get("tehnologije") or []
+    if tehnologije:
+        tech = ", ".join(
+            e(t["technology_name"])
+            + (f' {e(t["version"])}' if t.get("version") else "")
+            + f' <span class="meta">({e(t["category_name"])})</span>'
+            for t in tehnologije)
+    else:
+        tech = e(i18n.t("podaci_nema_tehnologija", lang))
+
+    w3c = stranica.get("w3c")
+    if w3c:
+        w3c_tekst = (
+            f'{i18n.t("podaci_valjano", lang) if w3c.get("html_valid") else i18n.t("podaci_nije_valjano", lang)}'
+            f' · HTML {broj(w3c.get("html_errors"), lang)} {i18n.t("w3c_greske", lang)}, '
+            f'{broj(w3c.get("html_warnings"), lang)} {i18n.t("w3c_upozorenja", lang)}'
+            f' · CSS {broj(w3c.get("css_errors"), lang)} {i18n.t("w3c_greske", lang)}, '
+            f'{broj(w3c.get("css_warnings"), lang)} {i18n.t("w3c_upozorenja", lang)}')
+    else:
+        w3c_tekst = e(i18n.t("podaci_nema_w3c", lang))
+
+    lh = stranica.get("lighthouse")
+    if lh and lh.get("performance") is not None:
+        lh_tekst = (
+            f'Performance {int(lh["performance"])} · '
+            f'Accessibility {int(lh["accessibility"])} · '
+            f'Best practices {int(lh["best_practices"])} · '
+            f'SEO {int(lh["seo"])}')
+        if lh.get("lcp_ms") is not None:
+            lh_tekst += f'<br><span class="meta">LCP {broj(lh["lcp_ms"], lang)} ms</span>'
+    else:
+        lh_tekst = e(i18n.t("podaci_nema_lighthouse", lang))
+
+    detalji = "".join([
+        _redak(i18n.t("naslov_stranice", lang),
+               f'<strong>{e(stranica["title"] or "—")}</strong>'),
+        _redak("URL", f'<a href="{e(stranica["url"])}">{e(stranica["url"])}</a>'),
+        _redak(i18n.t("status", lang),
+               e(str(stranica["status_code"] or "—"))),
+        _redak(i18n.t("velicina", lang),
+               e(velicina(stranica.get("html_bytes"), lang))),
+        _redak(i18n.t("razina", lang), e(str(stranica["level"]))),
+        _redak(i18n.t("jezik_stranice", lang), e(stranica.get("lang") or "—")),
+        _redak(i18n.t("podaci_tehnologije", lang), tech),
+        _redak("W3C", w3c_tekst),
+        _redak("Lighthouse", lh_tekst),
+        _redak(i18n.t("podaci_dokumenti", lang),
+               broj(stranica.get("dokumenti"), lang)),
+        _redak(i18n.t("podaci_resursi", lang),
+               broj(stranica.get("resursi"), lang)),
+        _redak(i18n.t("zadnje_pobiranje", lang),
+               e(datum(stranica.get("timestamp"), lang))),
+    ])
+    desno = f"""<h2>{i18n.t("podaci_detalji", lang)}</h2>
+<div class="tab-omot"><table><tbody>{detalji}</tbody></table></div>"""
+
+    redovi_dokumenata = []
+    for d in dokumenti["items"]:
+        redovi_dokumenata.append(
+            f'<tr><td><a href="{e(d["resource_url"])}">{e(d["resource_url"])}</a></td>'
+            f'<td>{e(d["file_type"] or "")}</td>'
+            f'<td>{e(velicina(d.get("file_size_bytes"), lang))}</td>'
+            f'<td>{e(d.get("tekst_status") or "—")} '
+            f'({broj(d.get("char_count"), lang)} {i18n.t("znakova", lang)})</td></tr>')
+    panel_dokumenti = f"""<details class="panel" open>
+<summary><h2 style="display:inline">{i18n.t("podaci_dokumenti", lang)} ({broj(dokumenti["total"], lang)})</h2></summary>
+{_filtri(putanja, [("q", i18n.t("podaci_pretraga_dokumenta", lang),
+                     par.get("q", ""), None)], lang)}
+{_tablica([i18n.t("datoteka", lang), i18n.t("tip", lang),
+           i18n.t("velicina", lang), i18n.t("tekst_status", lang)],
+          redovi_dokumenata, lang)}
+{_stranicenje(par, dokumenti, putanja, lang)}
+</details>"""
+
+    return f"""<h1>{e(stranica["title"] or stranica["url"])}</h1>
+{_mrvice(lang, ("/podaci", i18n.t("podaci_pobiranja", lang)),
+         (f'/podaci/pobiranje/{stranica["crawling_id"]}', stranica["pobiranje"]),
+         (f'/podaci/domena/{stranica["crawling_domain_id"]}', stranica["host"]),
+         (None, stranica["title"] or stranica["url"]))}
+<div class="detalji"><div class="panel">{lijevo}</div>
+<div class="panel">{desno}</div></div>
+<div style="margin-top:1.4rem">{panel_dokumenti}</div>"""
+
+
+def ekran_stranica(par, lang, page_id):
+    with _spoji() as conn:
+        stranica = api.get_page(conn, page_id)
+        if not stranica:
+            return f'<p class="greska">{i18n.t("podaci_nema_stranice", lang)}</p>'
+        dokumenti = api.list_page_documents(
+            conn, page_id, search=par.get("q", ""),
+            page=int(par.get("page", 1) or 1))
+    return prikazi_stranicu(par, lang, stranica, dokumenti)

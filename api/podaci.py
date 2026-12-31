@@ -1,0 +1,343 @@
+"""Podaci u bazi: top-down pregled pobranih podataka (ADR 0016).
+
+Pobiranja (tablica crawling) -> domene pobiranja (crawling_domain,
+uključujući poddomene i domene bez stranica, s nulama) -> stranice i
+pronađene poddomene -> detalji stranice (snimka, naslov, status,
+veličina, tehnologije, W3C, Lighthouse, dokumenti).
+
+Sve liste: pretraživanje + straničenje, zadano 10 po stranici.
+Samo čitanje; mutacije ostaju u api/upravljanje.py.
+"""
+import math
+import urllib.parse
+
+PO_STRANICI = 10
+
+
+def host_iz_url(url):
+    """Host iz URL-a bez www. i porta; '' ako ga nema."""
+    if not url:
+        return ""
+    host = urllib.parse.urlparse(
+        url if "://" in url else "//" + url).hostname or ""
+    return host.lower().removeprefix("www.")
+
+
+def prikazni_host(domainname, realurl, is_subdomain):
+    """Ime domene u pregledu: poddomena se vodi pod roditeljskom domenom,
+    pa je pravi host u realurl; ostale domene prikazuju domainname."""
+    if is_subdomain:
+        return host_iz_url(realurl) or (domainname or "")
+    return (domainname or host_iz_url(realurl) or "").lower()
+
+
+def je_poddomena(host, roditelj):
+    host, roditelj = (host or "").lower(), (roditelj or "").lower()
+    return bool(host and roditelj and host != roditelj
+                and host.endswith("." + roditelj))
+
+
+def klikabilna_poddomena(host, crawling_domain_id):
+    """Klik samo za .hr poddomene koje pobiremo (imaju crawling_domain);
+    ne-.hr domene ne pobiremo pa nemaju pregled."""
+    return bool(crawling_domain_id) and (host or "").lower().endswith(".hr")
+
+
+def _stranica(page, per_page=PO_STRANICI):
+    return max(1, int(page or 1)), min(100, max(1, int(per_page or PO_STRANICI)))
+
+
+def _rezultat(items, total, page, per_page):
+    return {"items": items, "total": total, "page": page,
+            "per_page": per_page,
+            "pages": max(1, math.ceil(total / per_page))}
+
+
+def _popis(conn, sql, parametri, page, per_page=PO_STRANICI,
+           count_sql=None, count_parametri=None):
+    page, per_page = _stranica(page, per_page)
+    with conn.cursor() as cur:
+        cur.execute(count_sql or f"SELECT count(*) FROM ({sql}) t",
+                    parametri if count_parametri is None else count_parametri)
+        total = cur.fetchone()[0]
+        cur.execute(sql + " LIMIT %s OFFSET %s",
+                    (*parametri, per_page, (page - 1) * per_page))
+        stupci = [d.name for d in cur.description]
+        items = [dict(zip(stupci, red)) for red in cur.fetchall()]
+    return _rezultat(items, total, page, per_page)
+
+
+def _jedan(conn, sql, parametri):
+    with conn.cursor() as cur:
+        cur.execute(sql, parametri)
+        red = cur.fetchone()
+        if not red:
+            return None
+        return dict(zip([d.name for d in cur.description], red))
+
+
+def _svi(conn, sql, parametri=()):
+    with conn.cursor() as cur:
+        cur.execute(sql, parametri)
+        stupci = [d.name for d in cur.description]
+        return [dict(zip(stupci, red)) for red in cur.fetchall()]
+
+
+# ------------------------------------------------------------- pobiranja
+def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
+    """Sva pobiranja (crawling) sa sumarnom statistikom i datumima."""
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(c.name ILIKE %s OR c.description ILIKE %s)")
+        parametri += [f"%{search}%"] * 2
+    if status:
+        uvjeti.append("c.status = %s"); parametri.append(status)
+    sql = (
+        "SELECT c.id, c.name, c.description, c.status, c.levels_crawling, "
+        "c.startdate, c.enddate, "
+        "count(DISTINCT cd.id) AS domene, "
+        "count(DISTINCT cd.id) FILTER (WHERE cd.is_subdomain) AS poddomene, "
+        "count(DISTINCT cd.id) FILTER (WHERE cd.status='done') AS gotove, "
+        "count(DISTINCT cd.id) FILTER (WHERE cd.status='queued') AS u_redu, "
+        "count(DISTINCT cd.id) FILTER (WHERE cd.status='running') AS u_tijeku, "
+        "count(DISTINCT cd.id) FILTER (WHERE cd.status='failed') AS pale, "
+        "(SELECT count(*) FROM page p WHERE p.crawling_domain_id IN "
+        "  (SELECT id FROM crawling_domain WHERE crawling_id = c.id)) AS stranice, "
+        "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id IN "
+        "  (SELECT id FROM crawling_domain WHERE crawling_id = c.id)) AS resursi, "
+        "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id IN "
+        "  (SELECT id FROM crawling_domain WHERE crawling_id = c.id) "
+        "  AND r.is_document) AS dokumenti "
+        "FROM crawling c LEFT JOIN crawling_domain cd ON cd.crawling_id = c.id "
+        f"WHERE {' AND '.join(uvjeti)} GROUP BY c.id ORDER BY c.startdate DESC, c.id DESC")
+    return _popis(conn, sql, parametri, page, per_page,
+                  count_sql="SELECT count(*) FROM crawling c WHERE "
+                            + " AND ".join(uvjeti),
+                  count_parametri=parametri)
+
+
+def get_crawling(conn, crawling_id):
+    return _jedan(conn,
+                  "SELECT id, name, description, status, levels_crawling, "
+                  "startdate, enddate FROM crawling WHERE id = %s",
+                  (crawling_id,))
+
+
+# ---------------------------------------------------------------- domene
+_HOST_SQL = ("CASE WHEN cd.is_subdomain THEN "
+             "regexp_replace(split_part(split_part(cd.realurl, '://', 2), '/', 1), "
+             "'^www\\.', '') ELSE d.domainname END")
+
+
+def list_crawling_domains(conn, crawling_id, search="", status="",
+                          page=1, per_page=PO_STRANICI):
+    """Domene jednog pobiranja sa statistikom; i one bez stranica (nule)."""
+    uvjeti, parametri = ["cd.crawling_id = %s"], [crawling_id]
+    if search:
+        uvjeti.append(f"({_HOST_SQL} ILIKE %s OR d.domainname ILIKE %s "
+                      "OR cd.realurl ILIKE %s)")
+        parametri += [f"%{search}%"] * 3
+    if status:
+        uvjeti.append("cd.status = %s"); parametri.append(status)
+    sql = (
+        f"SELECT cd.id, cd.crawling_id, d.domainname, cd.realurl, "
+        f"{_HOST_SQL} AS host, cd.is_subdomain, cd.status, cd.source, "
+        "cd.startdate, cd.enddate, cd.status_code, "
+        "(SELECT count(*) FROM page p WHERE p.crawling_domain_id = cd.id) AS stranice, "
+        "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id = cd.id "
+        " AND r.is_document) AS dokumenti, "
+        "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id = cd.id) "
+        "AS resursi "
+        "FROM crawling_domain cd "
+        "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+        "JOIN domains d ON d.id = dh.domain_id "
+        f"WHERE {' AND '.join(uvjeti)} "
+        "ORDER BY cd.is_subdomain, host, cd.id")
+    rez = _popis(conn, sql, parametri, page, per_page)
+    for stavka in rez["items"]:
+        stavka["host"] = prikazni_host(stavka["domainname"], stavka["realurl"],
+                                       stavka["is_subdomain"])
+        stavka["poddomene"] = count_subdomains(conn, stavka)
+    return rez
+
+
+def get_crawling_domain(conn, cd_id):
+    red = _jedan(
+        conn,
+        "SELECT cd.id, cd.crawling_id, c.name AS pobiranje, d.domainname, "
+        "cd.realurl, cd.is_subdomain, cd.status, cd.source, cd.startdate, "
+        "cd.enddate, cd.status_code, cd.server_header, cd.last_error, "
+        "(SELECT count(*) FROM page p WHERE p.crawling_domain_id = cd.id) AS stranice, "
+        "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id = cd.id "
+        " AND r.is_document) AS dokumenti, "
+        "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id = cd.id) "
+        "AS resursi "
+        "FROM crawling_domain cd "
+        "JOIN crawling c ON c.id = cd.crawling_id "
+        "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+        "JOIN domains d ON d.id = dh.domain_id WHERE cd.id = %s", (cd_id,))
+    if red:
+        red["host"] = prikazni_host(red["domainname"], red["realurl"],
+                                    red["is_subdomain"])
+    return red
+
+
+# -------------------------------------------------------------- poddomene
+def _poddomene_sql():
+    """Pronađene poddomene domene: poslovi poddomena istog pobiranja +
+    vanjske poveznice i hostovi stranica ispod roditeljske domene.
+    Parametri: crawling_id, roditelj, cd_id, roditelj, cd_id, roditelj."""
+    return (
+        "SELECT host, "
+        "(array_agg(cd_id ORDER BY prioritet, cd_id))[1] AS crawling_domain_id, "
+        "(array_agg(status ORDER BY prioritet, cd_id))[1] AS status, "
+        "sum(nalaza) AS nalaza FROM ("
+        "  SELECT regexp_replace(split_part(split_part(x.realurl,'://',2),'/',1),"
+        "         '^www\\.','') AS host, x.id AS cd_id, x.status AS status, "
+        "         1 AS nalaza, "
+        "         CASE x.status WHEN 'done' THEN 0 WHEN 'running' THEN 1 "
+        "              WHEN 'queued' THEN 2 ELSE 3 END AS prioritet "
+        "  FROM crawling_domain x WHERE x.crawling_id = %s AND x.is_subdomain "
+        "  UNION ALL "
+        "  SELECT regexp_replace(el.external_domain, '^www\\.', ''), "
+        "         NULL, NULL, count(*), 9 "
+        "  FROM external_link el JOIN page p ON p.id = el.page_id "
+        "  WHERE p.crawling_domain_id = %s GROUP BY 1 "
+        "  UNION ALL "
+        "  SELECT regexp_replace(split_part(split_part(p.url,'://',2),'/',1),"
+        "         '^www\\.',''), NULL, NULL, count(*), 9 "
+        "  FROM page p WHERE p.crawling_domain_id = %s "
+        "  GROUP BY 1"
+        ") s WHERE host LIKE '%%.' || %s GROUP BY host")
+
+
+def list_subdomains(conn, domena, search="", page=1, per_page=PO_STRANICI):
+    roditelj = domena["host"]
+    parametri = [domena["crawling_id"], domena["id"], domena["id"], roditelj]
+    sql = _poddomene_sql()
+    if search:
+        sql = f"SELECT * FROM ({sql}) t WHERE host ILIKE %s"
+        parametri.append(f"%{search}%")
+    sql += " ORDER BY host"
+    rez = _popis(conn, sql, parametri, page, per_page)
+    for stavka in rez["items"]:
+        stavka["klikabilna"] = klikabilna_poddomena(
+            stavka["host"], stavka["crawling_domain_id"])
+    return rez
+
+
+def count_subdomains(conn, domena):
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT count(*) FROM ({_poddomene_sql()}) t",
+                    (domena["crawling_id"], domena["id"], domena["id"],
+                     domena["host"]))
+        return cur.fetchone()[0]
+
+
+# --------------------------------------------------------------- stranice
+def list_domain_pages(conn, cd_id, search="", page=1, per_page=PO_STRANICI):
+    """Stranice domene sa statistikom: dokumenti, Lighthouse, W3C."""
+    uvjeti, parametri = ["p.crawling_domain_id = %s"], [cd_id]
+    if search:
+        uvjeti.append("(p.title ILIKE %s OR p.url ILIKE %s)")
+        parametri += [f"%{search}%"] * 2
+    sql = (
+        "SELECT p.id, p.url, p.title, p.level, p.status_code, p.lang, "
+        "p.html_bytes, p.timestamp, "
+        "(SELECT count(*) FROM page_resource r WHERE r.page_id = p.id "
+        " AND r.is_document) AS dokumenti, "
+        "lh.performance AS lh_performance, lh.accessibility AS lh_accessibility, "
+        "lh.best_practices AS lh_best_practices, lh.seo AS lh_seo, "
+        "w.html_valid AS w3c_valjano, w.html_errors AS w3c_greske, "
+        "w.html_warnings AS w3c_upozorenja, w.css_errors AS w3c_css_greske "
+        "FROM page p "
+        "LEFT JOIN LATERAL (SELECT * FROM praprod_lighthouse l "
+        "  WHERE l.page_id = p.id ORDER BY l.ts DESC, l.id DESC LIMIT 1) lh ON TRUE "
+        "LEFT JOIN LATERAL (SELECT * FROM page_w3c_result w "
+        "  WHERE w.page_id = p.id ORDER BY w.checked_at DESC, w.id DESC LIMIT 1) w "
+        "  ON TRUE "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY p.level, p.url, p.id")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def get_page(conn, page_id):
+    """Detalji stranice: naslov, status, veličina, tehnologije, W3C,
+    Lighthouse i snimka u trenutku pobiranja (ako je ima)."""
+    red = _jedan(
+        conn,
+        "SELECT p.id, p.crawling_domain_id, p.url, p.final_url, p.title, "
+        "p.meta_description, p.level, p.status_code, p.content_type, p.lang, "
+        "p.html_bytes, p.html_dom_element_count, p.timestamp, p.remarks, "
+        "p.screenshot_path, cd.crawling_id, c.name AS pobiranje, "
+        "d.domainname, cd.realurl, cd.is_subdomain, cd.server_header, "
+        "(SELECT count(*) FROM page_resource r WHERE r.page_id = p.id "
+        " AND r.is_document) AS dokumenti, "
+        "(SELECT count(*) FROM page_resource r WHERE r.page_id = p.id) AS resursi "
+        "FROM page p "
+        "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "JOIN crawling c ON c.id = cd.crawling_id "
+        "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+        "JOIN domains d ON d.id = dh.domain_id WHERE p.id = %s", (page_id,))
+    if not red:
+        return None
+    red["host"] = prikazni_host(red["domainname"], red["realurl"],
+                                red["is_subdomain"])
+    red["tehnologije"] = _svi(
+        conn,
+        "SELECT technology_name, category_name, version, confidence_score "
+        "FROM domain_technology WHERE crawling_domain_id = %s "
+        "ORDER BY category_name, technology_name",
+        (red["crawling_domain_id"],))
+    red["w3c"] = _jedan(
+        conn,
+        "SELECT html_valid, html_errors, html_warnings, css_valid, css_errors, "
+        "css_warnings, css_files, checked_at FROM page_w3c_result "
+        "WHERE page_id = %s ORDER BY checked_at DESC, id DESC LIMIT 1",
+        (page_id,))
+    red["lighthouse"] = _jedan(
+        conn,
+        "SELECT status, performance, accessibility, best_practices, seo, "
+        "lcp_ms, cls, tbt_ms, fcp_ms, wcag, wcag_broj, lighthouse_verzija, ts "
+        "FROM praprod_lighthouse WHERE page_id = %s "
+        "ORDER BY ts DESC, id DESC LIMIT 1", (page_id,))
+    if not red["lighthouse"] or red["lighthouse"].get("performance") is None:
+        ocjene = {r["name"]: r["score"] for r in _svi(
+            conn,
+            "SELECT i.name, r.score FROM page_lighthouse_result r "
+            "JOIN lighthouse_indicator i ON i.id = r.lighthouse_indicator_id "
+            "WHERE r.page_id = %s", (page_id,))}
+        if ocjene:
+            red["lighthouse"] = {
+                "status": "ok",
+                "performance": _postotak(ocjene.get("performance")),
+                "accessibility": _postotak(ocjene.get("accessibility")),
+                "best_practices": _postotak(ocjene.get("best_practices")),
+                "seo": _postotak(ocjene.get("seo"))}
+    red["snimka"] = _jedan(
+        conn,
+        "SELECT id, ts, status, datoteka, sirina, visina, velicina, opis "
+        "FROM praprod_snimka WHERE page_id = %s "
+        "ORDER BY (status = 'ok') DESC, ts DESC, id DESC LIMIT 1", (page_id,))
+    return red
+
+
+def _postotak(ocjena):
+    return None if ocjena is None else round(float(ocjena) * 100)
+
+
+def list_page_documents(conn, page_id, search="", page=1,
+                        per_page=PO_STRANICI):
+    uvjeti = ["r.page_id = %s", "r.is_document"]
+    parametri = [page_id]
+    if search:
+        uvjeti.append("r.resource_url ILIKE %s")
+        parametri.append(f"%{search}%")
+    sql = (
+        "SELECT r.id, r.resource_url, r.file_type, r.file_size_bytes, "
+        "r.status_code, dt.status AS tekst_status, dt.char_count "
+        "FROM page_resource r "
+        "LEFT JOIN LATERAL (SELECT * FROM document_text dt "
+        "  WHERE dt.page_resource_id = r.id ORDER BY dt.id DESC LIMIT 1) dt "
+        "  ON TRUE "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY r.resource_url, r.id")
+    return _popis(conn, sql, parametri, page, per_page)

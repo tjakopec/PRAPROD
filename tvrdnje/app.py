@@ -38,8 +38,10 @@ try:
     import i18n
     import upravljanje_ui
     import poslovi_ploca
+    import podaci_ui
 except ImportError:  # pokretanje iz korijena repozitorija (testovi)
-    from tvrdnje import saml_prijava, branding, i18n, upravljanje_ui, poslovi_ploca
+    from tvrdnje import (saml_prijava, branding, i18n, upravljanje_ui,
+                         poslovi_ploca, podaci_ui)
 
 KOD = os.environ.get("TVRDNJE_KOD", "")
 KODOVI_ENV = os.environ.get("TVRDNJE_KODOVI", "")
@@ -1166,6 +1168,8 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f7f7f7;border-radius:
 .opis-dizajna{white-space:pre-wrap;background:#f7f7f7;border-left:6px solid #cc2229;
 border-radius:10px;padding:1rem 1.2rem}
 .meta{color:#6b6e70;font-size:.95rem}
+details.panel>summary{cursor:pointer;margin-bottom:1rem}
+details.panel>summary h2{margin:0}
 .lh-ocjene{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1rem;margin-bottom:1.2rem}
 .lh-ocjena{border-radius:14px;padding:1rem;text-align:center;font-weight:700}
 .lh-broj{font-size:2.6rem;font-weight:800;line-height:1.1}
@@ -1211,7 +1215,9 @@ class Handler(BaseHTTPRequestHandler):
         lang = self._jezik()
         st = statistika(sve, odg)
         postotak = int(100 * st["obradeno"] / max(st["ukupno"], 1))
-        stavke = [("/", i18n.t("nav_nadzorna", lang), ""), ("/tvrdnje", i18n.t("nav_tvrdnje", lang), st["neobradeno"]),
+        stavke = [("/", i18n.t("nav_nadzorna", lang), ""),
+                  ("/podaci", i18n.t("nav_podaci", lang), ""),
+                  ("/tvrdnje", i18n.t("nav_tvrdnje", lang), st["neobradeno"]),
                   ("/pobiranje", i18n.t("nav_pobiranje", lang), ""), ("/promjene", i18n.t("nav_promjene", lang), ""),
                   ("/nove-domene", i18n.t("nav_nove_domene", lang), ""),
                   ("/statistika", i18n.t("nav_statistika", lang), ""),
@@ -1330,6 +1336,8 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
         odg = odgovori_za_prikaz(slug, sve)
         if url.path == "/":
             self._nadzorna(slug, sve, odg)
+        elif url.path == "/podaci" or url.path.startswith("/podaci/"):
+            self._podaci(slug, sve, odg, par, url.path)
         elif url.path == "/tvrdnje":
             self._popis(slug, sve, odg, par)
         elif url.path.startswith("/tvrdnja/"):
@@ -1400,6 +1408,30 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
         else:
             self._posalji("Nema", 404)
 
+
+    def _podaci(self, slug, sve, odg, par, putanja):
+        """Podaci u bazi: top-down pobiranja -> domene -> stranica."""
+        lang = self._jezik()
+        dijelovi = [d for d in putanja.split("/") if d]
+        try:
+            if dijelovi == ["podaci"]:
+                sadrzaj = podaci_ui.ekran_pobiranja(par, lang)
+            elif len(dijelovi) == 3 and dijelovi[1] == "pobiranje":
+                sadrzaj = podaci_ui.ekran_domene(par, lang, int(dijelovi[2]))
+            elif len(dijelovi) == 3 and dijelovi[1] == "domena":
+                sadrzaj = podaci_ui.ekran_domena(par, lang, int(dijelovi[2]))
+            elif len(dijelovi) == 3 and dijelovi[1] == "stranica":
+                sadrzaj = podaci_ui.ekran_stranica(par, lang, int(dijelovi[2]))
+            else:
+                self._posalji("Nema", 404)
+                return
+        except ValueError:
+            self._posalji("Nema", 404)
+            return
+        except Exception as ex:
+            sadrzaj = f'<p class="greska">{e(ex)}</p>'
+        self._posalji(self._okvir(slug, i18n.t("nav_podaci", lang),
+                                  sadrzaj, "/podaci", sve, odg))
 
     def _w3c_stranica(self, slug, sve, odg, par):
         """W3C valjanost: agregati + svaka greška, filtri vrsta/tip/pretraga."""
