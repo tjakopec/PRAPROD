@@ -55,7 +55,8 @@ MODELI = ["deepseek-ocr:3b", "qwen3-vl:8b"]
 MIN_ZNAKOVA = 20
 UREDSKI = {"doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods",
            "odp", "rtf"}
-SLIKE = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff"}
+SLIKE = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff",
+         "ico"}
 # Prolazne greške smiju se ponoviti nakon 24 h; "ok" (i kratak tekst) i
 # "bez-teksta" završeni su rezultati i ne vrte se u krug (ADR 0042).
 PONOVI_STATUSI = ("ne-moze-renderirati", "nema-datoteke", "greska")
@@ -451,8 +452,10 @@ def obradi_jedan(red, data_dir, preuzmi_nedostajuce, bez_vision=False):
         return pr_id, url, tekst, alat, broj or 1, "ok", local_path
     stranice, razlog = renderiraj(sadrzaj, ext)
     if not stranice:
-        return (pr_id, url, None, "", 0, "ne-moze-renderirati",
-                local_path, razlog)
+        # Nepodržan format se neće popraviti ponavljanjem za 24 h.
+        status = ("bez-teksta" if (razlog or "").startswith(
+            "nepodržana ekstenzija") else "ne-moze-renderirati")
+        return (pr_id, url, None, "", 0, status, local_path, razlog)
     tekstovi, alati = [], []
     for png in stranice:
         alat, tekst = ocr_stranice(png, bez_vision)
