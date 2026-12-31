@@ -152,22 +152,15 @@ def zadano_pobiranje(pobiranja):
 
 
 def javno_zadano_pobiranje(pobiranja):
-    """Završeno pobiranje s najviše snapshotova (javni dashboard)."""
-    zadano = zadano_pobiranje(pobiranja)
-    if not DATABASE_URL:
-        return zadano
-    try:
-        import psycopg
-        with psycopg.connect(DATABASE_URL) as conn:
-            red = conn.execute(
-                "SELECT cd.crawling_id, count(*) AS n FROM praprod_snapshot s "
-                "JOIN page p ON p.id=s.page_id "
-                "JOIN crawling_domain cd ON cd.id=p.crawling_domain_id "
-                "JOIN crawling c ON c.id=cd.crawling_id AND c.status='done' "
-                "GROUP BY cd.crawling_id ORDER BY n DESC LIMIT 1").fetchone()
-        return red[0] if red else zadano
-    except Exception:
-        return zadano
+    """Najnovije dovršeno pobiranje (javni dashboard, ADR 0056).
+
+    Javno se vide samo dovršena pobiranja; aktivno/pauzirano/nacrt
+    nikad. Popis je najnoviji prvi, pa je prvo dovršeno zadano.
+    """
+    for p in pobiranja:
+        if p["status"] == "done":
+            return p["id"]
+    return None
 
 
 def tvrdnje_iz_baze(pobiranje_id=None):
@@ -965,8 +958,8 @@ def statistika_novih_domena(redovi):
 
 JAVNI_TEKST = {
  "hr": {"pobiranje": "Pobiranje", "naslov": "PRAPROD — javni pregled .hr domene",
-  "podnaslov": "Praćenje i analiza promjena na .hr domeni (projekt 581-UNIOS-66). Agregatni podaci dnevnog pobiranja uzorka naslovnica, bez pojedinačnih domena.",
-  "domena": "Domene u uzorku", "snapshotova": "Snapshotova ukupno",
+  "podnaslov": "Praćenje i analiza promjena na .hr domeni (projekt 581-UNIOS-66). Agregatni podaci dovršenih pobiranja, bez pojedinačnih domena.",
+  "domena": "Domene", "poddomena": "Poddomene", "stranice": "Stranice", "snapshotova": "Snapshotova ukupno",
   "dana": "Dana pobiranja", "http200": "Dostupno (HTTP 200)",
   "tls13": "TLS 1.3", "robots": "Robots zabrana pobiranja",
   "statusi": "HTTP statusi (najnoviji snapshot)", "kategorije": "Po kategoriji",
@@ -991,8 +984,8 @@ JAVNI_TEKST = {
   "preskoci": "Preskoči na sadržaj", "vrijednost": "Broj domena",
   "json": "Strojno čitljivi agregati (JSON)"},
  "en": {"pobiranje": "Crawling", "naslov": "PRAPROD — public overview of the .hr domain",
-  "podnaslov": "Tracking and analysing changes in the .hr domain (project 581-UNIOS-66). Aggregate data from daily sampling of homepages, without individual domains.",
-  "domena": "Domains in sample", "snapshotova": "Snapshots total",
+  "podnaslov": "Tracking and analysing changes in the .hr domain (project 581-UNIOS-66). Aggregate data from completed crawlings, without individual domains.",
+  "domena": "Domains", "poddomena": "Subdomains", "stranice": "Pages", "snapshotova": "Snapshots total",
   "dana": "Sampling days", "http200": "Reachable (HTTP 200)",
   "tls13": "TLS 1.3", "robots": "Robots disallows sampling",
   "statusi": "HTTP statuses (latest snapshot)", "kategorije": "By category",
@@ -1086,6 +1079,130 @@ def javni_podaci(snapshotovi, auditi, nove=None):
                            "certifikata": nove_st["certifikata"],
                            "po_danu": nove_st["po_danu"]}}
 
+def javni_podaci_iz_pobiranja(pobiranje_id):
+    """Agregati dovršenog pobiranja iz stvarnih tablica (ADR 0056).
+
+    Snapshot arhiva nije izvor za javni dio: broje se domene i
+    poddomene, stranice, statusi, kategorije, tehnologije, TLS
+    (postkvantna mjerenja), jezici naslovnica, Lighthouse/WCAG i
+    CT nove domene odabranog dovršenog pobiranja. Samo agregati,
+    bez imena domena. Vraća None ako pobiranje nije dovršeno.
+    """
+    if not DATABASE_URL or not pobiranje_id:
+        return None
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            pob = conn.execute(
+                "SELECT id, name, status, startdate, enddate FROM crawling "
+                "WHERE id=%s", (pobiranje_id,)).fetchone()
+            if not pob or pob["status"] != "done":
+                return None
+            def jedan(sql, *par):
+                return conn.execute(sql, par).fetchone()
+            def svi(sql, *par):
+                return conn.execute(sql, par).fetchall()
+            osn = jedan(
+                "SELECT count(*) FILTER (WHERE NOT cd.is_subdomain) AS domena,"
+                " count(*) FILTER (WHERE cd.is_subdomain) AS poddomena,"
+                " count(*) FILTER (WHERE cd.status_code=200) AS http200,"
+                " count(*) FILTER (WHERE cd.status_code IS NULL) AS bez"
+                " FROM crawling_domain cd WHERE cd.crawling_id=%s",
+                pobiranje_id)
+            str_ = jedan(
+                "SELECT count(p.*) AS stranice,"
+                " count(DISTINCT p.timestamp::date) AS dana,"
+                " count(DISTINCT cd.id) FILTER"
+                "   (WHERE p.level=1 AND p.robots_allowed IS FALSE) AS robots"
+                " FROM page p JOIN crawling_domain cd"
+                "   ON cd.id=p.crawling_domain_id"
+                " WHERE cd.crawling_id=%s", pobiranje_id)
+            statusi = {str(r["status_code"]) if r["status_code"]
+                       else "bez odgovora": r["n"] for r in svi(
+                "SELECT status_code, count(*) AS n FROM crawling_domain"
+                " WHERE crawling_id=%s GROUP BY status_code"
+                " ORDER BY n DESC", pobiranje_id)}
+            kategorije = {(r["code"] or r["name_hr"] or "—"): r["n"]
+                          for r in svi(
+                "SELECT kat.code, kat.name_hr, count(*) AS n"
+                " FROM crawling_domain cd"
+                " LEFT JOIN domain_category kat ON kat.id=cd.category_id"
+                " WHERE cd.crawling_id=%s GROUP BY kat.code, kat.name_hr"
+                " ORDER BY n DESC", pobiranje_id)}
+            tehnologije = {r["technology_name"]: r["n"] for r in svi(
+                "SELECT dt.technology_name,"
+                " count(DISTINCT dt.crawling_domain_id) AS n"
+                " FROM domain_technology dt"
+                " JOIN crawling_domain cd ON cd.id=dt.crawling_domain_id"
+                " WHERE cd.crawling_id=%s GROUP BY dt.technology_name"
+                " ORDER BY n DESC LIMIT 15", pobiranje_id)}
+            tls_redovi = svi(
+                "SELECT DISTINCT ON (cd.id) cd.id, pq.tls_version"
+                " FROM crawling_domain cd"
+                " JOIN domain_pq_tls pq ON pq.crawling_domain_id=cd.id"
+                " WHERE cd.crawling_id=%s"
+                " ORDER BY cd.id, pq.measured_at DESC", pobiranje_id)
+            jezici = {(r["lang"] or "—"): r["n"] for r in svi(
+                "SELECT p.lang, count(*) AS n FROM page p"
+                " JOIN crawling_domain cd ON cd.id=p.crawling_domain_id"
+                " WHERE cd.crawling_id=%s AND p.level=1"
+                " GROUP BY p.lang ORDER BY n DESC LIMIT 10", pobiranje_id)}
+            trend = [{"dan": str(r["dan"]), "domena": r["n"],
+                      "http200": r["http200"],
+                      "dostupnost_pct": (round(100 * r["http200"] / r["n"], 1)
+                                         if r["n"] else None)}
+                     for r in svi(
+                "SELECT enddate::date AS dan, count(*) AS n,"
+                " count(*) FILTER (WHERE status_code=200) AS http200"
+                " FROM crawling_domain WHERE crawling_id=%s"
+                " AND enddate IS NOT NULL GROUP BY dan ORDER BY dan",
+                pobiranje_id)]
+    except Exception:
+        return None
+    auditi = lighthouse_sve(pobiranje_id)
+    lh = statistika_lighthouse(auditi)
+    lh_po_danu = {}
+    for x in auditi:
+        if x.get("status") == "ok" and x.get("ts"):
+            lh_po_danu.setdefault(str(x["ts"])[:10], []).append(x)
+    lh_trend = []
+    for dan in sorted(lh_po_danu):
+        red = {"dan": dan, "auditirano": len(lh_po_danu[dan])}
+        for polje, _ in OCJENE_LH:
+            v = [x[polje] for x in lh_po_danu[dan] if x.get(polje) is not None]
+            red[polje] = round(sum(v) / len(v), 1) if v else None
+        lh_trend.append(red)
+    nove_st = statistika_novih_domena(nove_domene_sve(pobiranje_id))
+    kraj = pob["enddate"]
+    return {
+        "domena": osn["domena"], "poddomena": osn["poddomena"],
+        "stranice": str_["stranice"], "snapshotova": str_["stranice"],
+        "dana": str_["dana"], "http200": osn["http200"],
+        "bez_odgovora": osn["bez"], "robots_zabrana": str_["robots"] or 0,
+        "tls13": sum(1 for r in tls_redovi
+                     if "1.3" in (r["tls_version"] or "")),
+        "statusi": statusi, "kategorije": kategorije,
+        "tehnologije": tehnologije,
+        "tls": dict(Counter(r["tls_version"] or "—"
+                            for r in tls_redovi).most_common()),
+        "jezici": jezici,
+        "lighthouse": {"auditirano": lh["auditirano"],
+                       "robots_zabrana": lh["robots_zabrana"],
+                       "greska": lh["greska"], "prosjeci": lh["prosjeci"],
+                       "wcag_prosjek": lh["wcag_prosjek"],
+                       "wcag_bez_preksaja": lh["wcag_bez_preksaja"],
+                       "najcesci_wcag": dict(lh["najcesci_wcag"].most_common(10))},
+        "trend_dostupnosti": trend, "trend_promjena": [],
+        "trend_lighthouse": lh_trend,
+        "podaci_do": (kraj.strftime("%Y-%m-%d %H:%M")
+                      if hasattr(kraj, "strftime") else str(kraj or "")[:16]),
+        "nove_domene_ct": {"ukupno": nove_st["ukupno"],
+                           "izvan_uzorka": nove_st["izvan_uzorka"],
+                           "u_uzorku": nove_st["u_uzorku"],
+                           "certifikata": nove_st["certifikata"],
+                           "po_danu": nove_st["po_danu"]}}
+
 def _svg_stupci(brojac, oznaka):
     """Vodoravni stupci kao SVG; tablica uz graf nosi iste brojeve."""
     stavke = [(str(k), v) for k, v in brojac.items()][:15]
@@ -1138,13 +1255,19 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
     t = JAVNI_TEKST.get(lang, JAVNI_TEKST["hr"])
     lang = lang if lang in JAVNI_TEKST else "hr"
     drugi = "en" if lang == "hr" else "hr"
+    stavke = [(t["domena"], podaci["domena"])]
+    if "poddomena" in podaci:
+        stavke.append((t["poddomena"], podaci["poddomena"]))
+    stavke.append((t["stranice"] if "stranice" in podaci
+                   else t["snapshotova"],
+                   podaci.get("stranice", podaci["snapshotova"])))
+    stavke += [(t["dana"], podaci["dana"]),
+               (t["http200"], podaci["http200"]),
+               (t["tls13"], podaci["tls13"]),
+               (t["robots"], podaci["robots_zabrana"])]
     kartice = "".join(
         f'<div class="kartica-stat"><div class="naziv">{e(n)}</div>'
-        f'<div class="veliki">{v}</div></div>' for n, v in [
-            (t["domena"], podaci["domena"]),
-            (t["snapshotova"], podaci["snapshotova"]),
-            (t["dana"], podaci["dana"]), (t["http200"], podaci["http200"]),
-            (t["tls13"], podaci["tls13"]), (t["robots"], podaci["robots_zabrana"])])
+        f'<div class="veliki">{v}</div></div>' for n, v in stavke)
     lh = podaci["lighthouse"]
     def broj(v):
         if v is None:
@@ -1187,7 +1310,7 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
     sadrzaj = f"""<h1>{e(t['naslov'])}</h1><p>{e(t['podnaslov'])}</p>{odabir}
 <p class="meta">{e(t['azurirano'])}: {e(podaci['podaci_do'])} ·
 <a href="/javno.json{("?pobiranje=" + str(odabrano)) if odabrano else ""}">{e(t['json'])}</a></p>
-{f'<p class="greska">{e(t["bez_podataka"])}</p>' if not podaci['domena'] else ''}
+{f'<p class="greska">{e(t["bez_podataka"])}</p>' if not (podaci['domena'] or podaci.get('poddomena')) else ''}
 <div class="kartice">{kartice}</div>
 <div class="detalji">{_javna_tablica(t['statusi'], podaci['statusi'], t)}
 {_javna_tablica(t['kategorije'], podaci['kategorije'], t)}
@@ -1431,16 +1554,16 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                                     "Set-Cookie": "strucnjak=; Path=/; Max-Age=0; HttpOnly"})
             return
         if url.path in ("/javno", "/javno.json"):
-            pobiranja = pobiranja_sva()
+            pobiranja = [p for p in pobiranja_sva()
+                         if p["status"] == "done"]
             try:
                 pid = int(par.get("pobiranje", ""))
             except ValueError:
                 pid = None
             if pid not in {p["id"] for p in pobiranja}:
                 pid = javno_zadano_pobiranje(pobiranja)
-            snapshotovi, _ = snapshot_svi(pid)
-            podaci = javni_podaci(snapshotovi, lighthouse_sve(pid),
-                                  nove_domene_sve(pid))
+            podaci = (javni_podaci_iz_pobiranja(pid) if pid else None) \
+                or javni_podaci([], [], [])
             odabrano = next((p for p in pobiranja if p["id"] == pid), None)
             podaci["pobiranje"] = ({"id": odabrano["id"],
                                     "naziv": odabrano["name"]}
