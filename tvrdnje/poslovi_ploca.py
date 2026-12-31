@@ -14,9 +14,11 @@ try:
 except ImportError:
     from tvrdnje import i18n
 
-# Izmjereni tempo embedding servisa 2026-12-30 (~2.100 chunkova/min);
-# koristi se dok embedded_at (migracija 008) ne skupi sat mjerenja.
-EMBEDDING_TEMPO_SAT = 126000
+# Izmjereni tempo embeddinga 2026-12-31 (ADR 0050): bge-m3
+# sentence-transformers na dvije L40 ~28.900 chunkova/min; konzervativno
+# 20.000/min jer GPU dijele glavni model i Ollama. Koristi se dok
+# embedded_at (migracija 008) ne skupi sat mjerenja.
+EMBEDDING_TEMPO_SAT = 1200000
 
 # Izmjereno 2026-12-31 na ffosaiju: lokalni vnu provjeri 10 naslovnica
 # (HTML+CSS) za ~8 s; s upisom detalja konzervativno 120 stranica/sat

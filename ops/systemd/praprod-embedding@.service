@@ -1,0 +1,20 @@
+[Unit]
+Description=PRAPROD trajni worker embeddinga chunkova (bge-m3 na L40 %i, ADR 0050)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/praprod/praprod.env
+Environment=PRAPROD_EMBEDDING_BACKEND=sentence-transformers
+Environment=PRAPROD_EMBEDDING_DEVICE=cuda:%i
+Environment=HF_HOME=/opt/praprod/hf-cache
+WorkingDirectory=/opt/praprod/repo
+ExecStart=/opt/praprod/venv-embedding/bin/python scripts/embedding_chunkova.py --trajni --batch 8 --poll-seconds 30
+Restart=always
+RestartSec=10
+Nice=10
+CPUWeight=20
+
+[Install]
+WantedBy=multi-user.target
