@@ -32,6 +32,19 @@ _geo_citaci = {}
 _geo_pokusano = set()
 
 
+def skraceno(vrijednost, duljina):
+    """Tekst skraćen na duljinu varchar stupca (ADR 0082).
+
+    Vanjski podaci (HTTP razlog/zaglavlja, WHOIS, geolokacija) mogu
+    biti dulji od stupca: npr. urllib razlog beskonačne petlje
+    preusmjeravanja dulji je od status_reason VARCHAR(100), upis je
+    padao, domena ostajala prva u redu i worker se restartirao u
+    petlji. Puno zaglavlje ostaje u response_headers_jsonb."""
+    if vrijednost is None:
+        return None
+    return str(vrijednost)[:duljina]
+
+
 def geo_citac(putanja=None):
     putanja = putanja or GEO_BAZA
     if putanja not in _geo_pokusano:
@@ -111,8 +124,11 @@ def upisi_geolokaciju(conn, ip, osvjezi=False):
              time_zone = EXCLUDED.time_zone,
              source = EXCLUDED.source,
              checked_at = EXCLUDED.checked_at""",
-        (str(ip), geo["latitude"], geo["longitude"], geo["country_code"],
-         geo["country_name"], geo["city_name"], geo["time_zone"], izvor))
+        (str(ip), geo["latitude"], geo["longitude"],
+         skraceno(geo["country_code"], 2),
+         skraceno(geo["country_name"], 100),
+         skraceno(geo["city_name"], 150),
+         skraceno(geo["time_zone"], 64), skraceno(izvor, 100)))
     return True
 
 
@@ -754,17 +770,22 @@ def obradi_domenu(conn, meta):
              spf_record = %s, dmarc_record = %s, dnssec_enabled = %s,
              resolved_ips = %s, domain_stats_checked_at = CURRENT_TIMESTAMP
            WHERE id = %s""",
-        (cloud_kod, cloud_izvor,
-         http.get("realurl"), http.get("remarks"), tip, tld,
-         http.get("status_code"), http.get("status_reason"),
+        (cloud_kod, skraceno(cloud_izvor, 30),
+         http.get("realurl"), http.get("remarks"),
+         skraceno(tip, 50), skraceno(tld, 20),
+         http.get("status_code"), skraceno(http.get("status_reason"), 100),
          http.get("response_time_ms"),
-         http.get("detected_encoding"), http.get("content_length_bytes"),
-         http.get("redirect_chain") or [], http.get("server_header"),
-         http.get("content_type_header"),
+         skraceno(http.get("detected_encoding"), 50),
+         http.get("content_length_bytes"),
+         http.get("redirect_chain") or [],
+         skraceno(http.get("server_header"), 255),
+         skraceno(http.get("content_type_header"), 255),
          http.get("response_headers_jsonb") or "{}",
          http.get("cookies_jsonb") or "[]", ipv4, ipv6,
-         whois.get("registered_at_carnet"), whois.get("registrant_type"),
-         whois.get("whois_server"), whois.get("registrar_url"),
+         whois.get("registered_at_carnet"),
+         skraceno(whois.get("registrant_type"), 50),
+         skraceno(whois.get("whois_server"), 255),
+         skraceno(whois.get("registrar_url"), 255),
          whois.get("whois_updated_at"), whois.get("whois_expiration_at"),
          whois.get("registrant_name"), whois.get("registrant_address"),
          whois.get("name_servers") or [],
@@ -788,18 +809,37 @@ def obradi_batch(limit=20):
         for meta in mete(conn, limit):
             if not pobiranje_obradivo(conn, meta["crawling_id"]):
                 continue
-            host = obradi_domenu(conn, meta)
-            conn.commit()
+            try:
+                host = obradi_domenu(conn, meta)
+                conn.commit()
+            except Exception as greska:
+                # Jedna domena ne smije srušiti worker ni blokirati
+                # ostale u batchu (ADR 0082): bilježi i preskoči,
+                # domena se ponovno pokuša u sljedećem ciklusu.
+                conn.rollback()
+                print(f"domena {meta['id']} {meta.get('domainname')}: "
+                      f"greška statistike, preskačem: {greska}",
+                      flush=True)
+                continue
             obradjeno += 1
             print(f"domena {meta['id']} {host}: statistika upisana", flush=True)
-        novih_geo = dopuni_geolokacije(conn)
-        if novih_geo:
-            conn.commit()
-            print(f"geolokacija: {novih_geo} novih IP-ova", flush=True)
-        cloud_provjera = dopuni_cloud(conn)
-        if cloud_provjera:
-            conn.commit()
-            print(f"cloud sustavi: provjereno {cloud_provjera}",
+        try:
+            novih_geo = dopuni_geolokacije(conn)
+            if novih_geo:
+                conn.commit()
+                print(f"geolokacija: {novih_geo} novih IP-ova", flush=True)
+        except Exception as greska:
+            conn.rollback()
+            print(f"geolokacija: greška, preskačem: {greska}", flush=True)
+        try:
+            cloud_provjera = dopuni_cloud(conn)
+            if cloud_provjera:
+                conn.commit()
+                print(f"cloud sustavi: provjereno {cloud_provjera}",
+                      flush=True)
+        except Exception as greska:
+            conn.rollback()
+            print(f"cloud sustavi: greška, preskačem: {greska}",
                   flush=True)
     return obradjeno
 
@@ -810,7 +850,14 @@ def run_trajan(limit=20, poll_s=30, max_ciklusa=None, spavaj=time.sleep,
     ukupno = ciklusi = 0
     while max_ciklusa is None or ciklusi < max_ciklusa:
         ciklusi += 1
-        obradjeno = obradi() or 0
+        try:
+            obradjeno = obradi() or 0
+        except Exception as greska:
+            # Worker ne pada zbog prolazne greške (baza/mreža):
+            # čeka poll i pokuša ponovno umjesto restart petlje.
+            print(f"statistika domene: greška ciklusa: {greska}",
+                  flush=True)
+            obradjeno = 0
         ukupno += obradjeno
         if limit and obradjeno >= limit:
             continue

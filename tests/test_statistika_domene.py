@@ -307,3 +307,72 @@ def test_geo_osvjezi_postojeci_zapis(monkeypatch):
     upiti.clear()
     assert not stat.upisi_geolokaciju(Conn(), "161.53.23.9")
     assert len(upiti) == 1 and "SELECT 1" in upiti[0][0]
+
+
+def test_skraceno_varchar():
+    # urllib razlog beskonačne petlje preusmjeravanja dulji je od
+    # status_reason VARCHAR(100) i srušio je worker u restart petlju
+    razlog = ("The HTTP server returned a redirect error that would "
+              "lead to an infinite loop. The last 30x error message was:")
+    assert len(razlog) > 100
+    assert len(stat.skraceno(razlog, 100)) == 100
+    assert stat.skraceno("OK", 100) == "OK"
+    assert stat.skraceno(None, 100) is None
+    assert len(stat.skraceno("Apache/" + "x" * 300, 255)) == 255
+
+
+def test_obradi_domenu_skracuje_duga_polja(monkeypatch):
+    upiti = []
+
+    class Conn:
+        def execute(self, sql, parametri=()):
+            upiti.append((sql, parametri))
+            return self
+
+        def fetchone(self):
+            return None
+
+    monkeypatch.setattr(stat, "http_telemetrija", lambda kandidati, ua=None: {
+        "host": "shop.example.hr", "realurl": "https://shop.example.hr/",
+        "status_code": 302,
+        "status_reason": "The HTTP server returned a redirect error "
+                         "that would lead to an infinite loop. " * 3,
+        "response_time_ms": 12.3, "detected_encoding": "x" * 80,
+        "content_length_bytes": 0, "redirect_chain": [],
+        "server_header": "S" * 300, "content_type_header": "C" * 300,
+        "response_headers_jsonb": "{}", "cookies_jsonb": "[]",
+        "remarks": "Status Code: 302"})
+    monkeypatch.setattr(stat, "dns_podaci", lambda host: {
+        "ns_records": [], "mx_records": [], "txt_records": [],
+        "spf_record": None, "dmarc_record": None,
+        "dnssec_enabled": False, "resolved_ips": []})
+    monkeypatch.setattr(stat, "whois_podaci", lambda host: {
+        "whois_server": "w" * 300, "registrar_url": "u" * 300,
+        "registrant_type": "t" * 80})
+    monkeypatch.setattr(stat, "upisi_geolokaciju", lambda conn, ip: False)
+    meta = {"id": 2845, "crawling_id": 16, "domainname": "example.hr",
+            "realurl": "https://shop.example.hr/", "is_subdomain": True,
+            "user_agent": "PRAPROD"}
+    assert stat.obradi_domenu(Conn(), meta) == "shop.example.hr"
+    parametri = upiti[0][1]
+    # status_reason (100), detected_encoding (50), server/content-type
+    # (255), registrant_type (50), whois_server/registrar_url (255)
+    assert len(parametri[7]) == 100
+    assert len(parametri[9]) == 50
+    assert len(parametri[12]) == 255 and len(parametri[13]) == 255
+    assert len(parametri[19]) == 50
+    assert len(parametri[20]) == 255 and len(parametri[21]) == 255
+
+
+def test_run_trajan_ne_pada_na_gresku_ciklusa():
+    pokusaji = []
+
+    def obradi():
+        pokusaji.append(1)
+        if len(pokusaji) == 1:
+            raise RuntimeError("baza nedostupna")
+        return 3
+
+    assert stat.run_trajan(limit=20, poll_s=0, max_ciklusa=2,
+                           spavaj=lambda s: None, obradi=obradi) == 3
+    assert len(pokusaji) == 2

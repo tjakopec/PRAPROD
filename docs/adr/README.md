@@ -41,3 +41,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0079 Panel „Nedostupne lokacije“ na pregledu pobiranja prije popisa Domena (zatvoren)
 - 0080 Uloge operatera (voditelj/stručnjak/asistent/administrativno) i program Operateri
 - 0081 Zaglavlje bez globalnog pretraživanja i prikaza obrađenih tvrdnji
+- 0082 Statistika domene: skraćivanje varchar polja i izolacija greške po domeni (restart petlja)
