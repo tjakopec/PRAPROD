@@ -4,6 +4,11 @@
 predlošku poruke, postojeće greške bez vrste vežu se na vrstu.
 Ručno dopunjeni opisi u šifrarniku ne prepisuju se.
 
+Vezivanje je jedan UPDATE preko privremene tablice mapiranja
+(kind, type, message) -> vrsta, a ne UPDATE po poruci: na
+velikoj tablici grešaka (cilj kompletna .hr domena) svaki
+pojedinačni UPDATE skenira cijelu tablicu.
+
 Primjer:
   DATABASE_URL=... python scripts/w3c_greske_sifrarnik.py
 """
@@ -23,17 +28,29 @@ def main():
             "SELECT DISTINCT kind, type, message FROM page_w3c_error "
             "WHERE error_type_id IS NULL").fetchall()
         vrste = {}
+        mapiranje = []
         for kind, tip, poruka in poruke:
             predlozak = w3c_greske.normaliziraj_poruku(poruka)
             kljuc = (kind, tip, predlozak)
             if kljuc not in vrste:
                 vrste[kljuc] = w3c_greske.osiguraj_vrstu(
                     conn, kind, tip, poruka)
+            mapiranje.append((kind, tip, poruka, vrste[kljuc]))
+        if mapiranje:
             conn.execute(
-                "UPDATE page_w3c_error SET error_type_id = %s "
-                "WHERE error_type_id IS NULL AND kind = %s "
-                "AND type = %s AND message = %s",
-                (vrste[kljuc], kind, tip, poruka))
+                "CREATE TEMP TABLE w3c_mapiranje ("
+                "kind TEXT, type TEXT, message TEXT, "
+                "error_type_id BIGINT) ON COMMIT DROP")
+            with conn.cursor().copy(
+                    "COPY w3c_mapiranje FROM STDIN") as kopija:
+                for red in mapiranje:
+                    kopija.write_row(red)
+            conn.execute(
+                "UPDATE page_w3c_error e "
+                "SET error_type_id = m.error_type_id "
+                "FROM w3c_mapiranje m "
+                "WHERE e.error_type_id IS NULL AND e.kind = m.kind "
+                "AND e.type = m.type AND e.message = m.message")
         conn.commit()
         ukupno = conn.execute(
             "SELECT count(*) FROM w3c_error_type").fetchone()[0]
