@@ -334,6 +334,154 @@ def set_wave_status(conn, wave_id, status, actor="sustav"):
     conn.commit()
     return {"id": wave_id, "status": status}
 
+
+# Preostali poslovi i datum zadnjeg posla po vrsti (ADR 0044). Uvjeti
+# prate workere pojedine vrste: pobiranje čeka i pojedinačno pauziran
+# posao, OCR dokumente i slike (ploča broji samo dokumente) uključujući
+# prolaznu grešku kojoj ponavljanje tek slijedi, snimke/Lighthouse
+# stranicu bez uspješnog zapisa (greška se ponavlja), tehnologije
+# završenu domenu bez provjere, W3C stranicu bez rezultata.
+_UPITI_ZAVRSETKA = {
+    "pobiranje": (
+        "SELECT count(*) FROM crawling_domain cd WHERE cd.crawling_id = %s "
+        "AND cd.status IN ('queued','running','paused')",
+        "SELECT max(cd.enddate) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s"),
+    "embedding": (
+        "SELECT count(*) FROM text_chunk tc "
+        "LEFT JOIN page p ON p.id = tc.page_id "
+        "LEFT JOIN document_text dt ON dt.id = tc.document_text_id "
+        "LEFT JOIN page_resource pr ON pr.id = dt.page_resource_id "
+        "WHERE tc.embedding IS NULL AND (p.crawling_domain_id IN "
+        "(SELECT id FROM crawling_domain WHERE crawling_id = %s) "
+        "OR pr.crawling_domain_id IN "
+        "(SELECT id FROM crawling_domain WHERE crawling_id = %s))",
+        "SELECT max(tc.embedded_at) FROM text_chunk tc "
+        "LEFT JOIN page p ON p.id = tc.page_id "
+        "LEFT JOIN document_text dt ON dt.id = tc.document_text_id "
+        "LEFT JOIN page_resource pr ON pr.id = dt.page_resource_id "
+        "WHERE p.crawling_domain_id IN "
+        "(SELECT id FROM crawling_domain WHERE crawling_id = %s) "
+        "OR pr.crawling_domain_id IN "
+        "(SELECT id FROM crawling_domain WHERE crawling_id = %s)"),
+    "ocr": (
+        "SELECT count(*) FROM page_resource pr "
+        "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
+        "WHERE cd.crawling_id = %s AND (pr.is_document OR "
+        "(pr.mime_type LIKE 'image/%%' AND "
+        "coalesce(pr.file_size_bytes, 0) > 20000)) "
+        "AND NOT EXISTS (SELECT 1 FROM document_text dt WHERE "
+        "dt.page_resource_id = pr.id AND dt.status = 'done' "
+        "AND coalesce(dt.char_count, 0) > 20) "
+        "AND coalesce(pr.ocr_status, '') NOT IN ('ok','bez-teksta')",
+        "SELECT max(pr.ocr_checked_at) FROM page_resource pr "
+        "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
+        "WHERE cd.crawling_id = %s"),
+    "snimke": (
+        "SELECT count(*) FROM page p "
+        "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "JOIN crawling c ON c.id = cd.crawling_id "
+        "WHERE cd.crawling_id = %s AND p.status_code = 200 "
+        "AND p.robots_allowed "
+        "AND (c.screenshot_scope = 'sve' OR p.level = 1) "
+        "AND NOT EXISTS (SELECT 1 FROM praprod_snimka s "
+        "WHERE s.page_id = p.id AND s.status = 'ok')",
+        "SELECT max(s.ts) FROM praprod_snimka s "
+        "JOIN page p ON p.id = s.page_id "
+        "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "WHERE cd.crawling_id = %s"),
+    "lighthouse": (
+        "SELECT count(*) FROM page p "
+        "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "JOIN crawling c ON c.id = cd.crawling_id "
+        "WHERE cd.crawling_id = %s AND p.status_code = 200 "
+        "AND p.robots_allowed "
+        "AND (c.lighthouse_scope = 'sve' OR p.level = 1) "
+        "AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse s "
+        "WHERE s.page_id = p.id AND s.status = 'ok')",
+        "SELECT max(s.ts) FROM praprod_lighthouse s "
+        "JOIN page p ON p.id = s.page_id "
+        "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "WHERE cd.crawling_id = %s"),
+    "tehnologije": (
+        "SELECT count(*) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s AND cd.status = 'done' AND "
+        "(cd.technologies_checked_at IS NULL OR "
+        "cd.technologies_checked_at < cd.enddate)",
+        "SELECT max(cd.technologies_checked_at) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s"),
+    "w3c": (
+        "SELECT count(*) FROM page p "
+        "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "JOIN crawling c ON c.id = cd.crawling_id "
+        "WHERE cd.crawling_id = %s AND p.status_code = 200 "
+        "AND p.html_local_path IS NOT NULL "
+        "AND (c.w3c_scope = 'sve' OR p.level = 1) "
+        "AND NOT EXISTS (SELECT 1 FROM page_w3c_result r "
+        "WHERE r.page_id = p.id)",
+        "SELECT max(r.checked_at) FROM page_w3c_result r "
+        "JOIN page p ON p.id = r.page_id "
+        "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "WHERE cd.crawling_id = %s"),
+}
+
+
+def _stanje_zavrsetka(cur, wave_id, vrste):
+    """(preostalo po uključenoj vrsti, datum zadnjeg posla uključenih vrsta)."""
+    preostalo, zadnji = {}, None
+    for kljuc in VRSTE_POSLOVA:
+        if not vrste.get(kljuc):
+            continue
+        upit_ceka, upit_zadnji = _UPITI_ZAVRSETKA[kljuc]
+        parametri = (wave_id,) * upit_ceka.count("%s")
+        cur.execute(upit_ceka, parametri)
+        preostalo[kljuc] = int(cur.fetchone()[0] or 0)
+        cur.execute(upit_zadnji, (wave_id,) * upit_zadnji.count("%s"))
+        vrijeme = cur.fetchone()[0]
+        if vrijeme is not None and (zadnji is None or vrijeme > zadnji):
+            zadnji = vrijeme
+    return preostalo, zadnji
+
+
+def zavrsi_gotova_pobiranja(conn, actor="sustav"):
+    """Aktivno pobiranje bez preostalih zadanih poslova -> završeno (ADR 0044).
+
+    Zadani su samo poslovi uključenih vrsta pobiranja. Prazno pobiranje
+    (bez domena) ne završava samo od sebe: vlasnik ga tek može puniti.
+    Datum završetka je datum zadnjeg posla uključenih vrsta, ne trenutak
+    provjere; bez ijednog zabilježenog posla uzima se trenutak provjere.
+    Pauzirano i nacrt se ne diraju. Vraća popis završenih pobiranja.
+    """
+    stupci = ", ".join(VRSTE_POSLOVA[k] for k in VRSTE_POSLOVA)
+    zavrsena = []
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT id, name, {stupci} FROM crawling "
+            "WHERE status = 'active' AND EXISTS (SELECT 1 FROM "
+            "crawling_domain cd WHERE cd.crawling_id = crawling.id) "
+            "ORDER BY id")
+        aktivna = cur.fetchall()
+        for red in aktivna:
+            wave_id, naziv = red[0], red[1]
+            vrste = {k: bool(red[2 + i])
+                     for i, k in enumerate(VRSTE_POSLOVA)}
+            preostalo, zadnji = _stanje_zavrsetka(cur, wave_id, vrste)
+            if sum(preostalo.values()):
+                continue
+            cur.execute(
+                "UPDATE crawling SET status = 'done', is_active = FALSE, "
+                "enddate = COALESCE(%s, CURRENT_TIMESTAMP) "
+                "WHERE id = %s AND status = 'active'",
+                (zadnji, wave_id))
+            if cur.rowcount:
+                _log(cur, actor, "status:done:auto", "crawling", wave_id,
+                     {"zadnji_posao": zadnji.isoformat() if zadnji else None,
+                      "vrste": vrste})
+                zavrsena.append({"id": wave_id, "name": naziv,
+                                 "zadnji_posao": zadnji})
+    conn.commit()
+    return zavrsena
+
 STATUSI_BRISANJA = ("draft", "paused", "done")
 
 
