@@ -178,6 +178,7 @@ PRIJEVODI = {
     "poslovi_ocr": {"hr": "OCR/vision dokumenata", "en": "Document OCR/vision"},
     "poslovi_snimke": {"hr": "Snimke naslovnica", "en": "Homepage screenshots"},
     "poslovi_lighthouse": {"hr": "Lighthouse/WCAG", "en": "Lighthouse/WCAG"},
+    "poslovi_tehnologije": {"hr": "Tehnologije", "en": "Technologies"},
     "poslovi_samo_odabrano": {"hr": "Prikazano je samo odabrano pobiranje; ostalo pauzirano i gotovo je u sklopivim panelima ispod.", "en": "Only the selected crawling is shown; other paused and finished crawlings are in the collapsible panels below."},
     "pobiranje_odabir": {"hr": "Pobiranje", "en": "Crawling"},
     "red_odabrano": {"hr": "Odabrano pobiranje", "en": "Selected crawling"},
@@ -233,6 +234,8 @@ PRIJEVODI = {
                                  "en": "Page title or URL"},
     "podaci_pretraga_poddomene": {"hr": "Poddomena", "en": "Subdomain"},
     "podaci_pretraga_dokumenta": {"hr": "URL dokumenta", "en": "Document URL"},
+    "podaci_pretraga_resursa": {"hr": "URL resursa", "en": "Resource URL"},
+    "podaci_vrsta_resursa": {"hr": "Vrsta", "en": "Kind"},
     # novo pobiranje: vrste poslova (ADR 0019)
     "vrste_poslova": {"hr": "Vrste poslova", "en": "Job types"},
     "vrste_napomena": {"hr": "Zadano je uključeno samo pobiranje domena; skupe vrste uključite po potrebi, i naknadno.",

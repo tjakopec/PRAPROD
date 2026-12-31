@@ -163,6 +163,20 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                           (u))
         vrste.append({"kljuc": kljuc, "ceka": ceka, "radi": 0,
                       "tempo_sat": tempo})
+    ceka_teh = _broj(cur, "SELECT count(*) FROM crawling_domain cd "
+                          "JOIN crawling c ON c.id=cd.crawling_id "
+                          "AND c.job_technologies AND c.status=%s "
+                          "WHERE cd.status='done' AND "
+                          "(cd.technologies_checked_at IS NULL OR "
+                          "cd.technologies_checked_at < cd.enddate)",
+                     (status,))
+    tempo_teh = _broj(cur, "SELECT count(*) FROM crawling_domain cd "
+                           "JOIN crawling c ON c.id=cd.crawling_id "
+                           "AND c.job_technologies AND c.status=%s "
+                           "WHERE cd.technologies_checked_at > "
+                           "now() - interval '1 hour'", (status,))
+    vrste.append({"kljuc": "tehnologije", "ceka": ceka_teh, "radi": 0,
+                  "tempo_sat": tempo_teh})
     for v in vrste:
         if not v["ceka"]:
             v["tempo_sat"] = 0

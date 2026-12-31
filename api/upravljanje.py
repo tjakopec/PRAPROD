@@ -24,10 +24,13 @@ VRSTE_POSLOVA = {
     "ocr": "job_ocr",
     "snimke": "job_screenshots",
     "lighthouse": "job_lighthouse",
+    "tehnologije": "job_technologies",
 }
-# Zadano samo pobiranje; skupe vrste vlasnik uključuje sam.
+# Zadano pobiranje i tehnologije (jeftina lokalna analiza, ADR 0033);
+# skupe vrste vlasnik uključuje sam.
 ZADANE_VRSTE = {"pobiranje": True, "embedding": False, "ocr": False,
-                "snimke": False, "lighthouse": False}
+                "snimke": False, "lighthouse": False,
+                "tehnologije": True}
 OPSEZI = ("naslovnice", "sve")
 
 PREDLOZAK_CSV = ("domena,kategorija\n"
@@ -195,7 +198,8 @@ def create_wave(conn, name, levels=1, description=None, actor="sustav",
             "INSERT INTO crawling (name, description, startdate, levels_crawling, "
             f"status, is_active, {stupci}, screenshot_scope, lighthouse_scope) "
             "VALUES (%s,%s,CURRENT_TIMESTAMP,%s,'draft',FALSE,"
-            "%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 2))
+            + ") RETURNING id",
             (name, description, levels,
              *(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),

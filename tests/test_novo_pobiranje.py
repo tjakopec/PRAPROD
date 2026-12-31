@@ -13,7 +13,8 @@ import podaci_ui as ui  # noqa: E402
 def test_zadane_vrste_samo_pobiranje():
     vrste = api.normaliziraj_vrste()
     assert vrste == {"pobiranje": True, "embedding": False, "ocr": False,
-                     "snimke": False, "lighthouse": False}
+                     "snimke": False, "lighthouse": False,
+                     "tehnologije": True}
     vrste = api.normaliziraj_vrste({"embedding": True, "nepoznato": True})
     assert vrste["embedding"] is True and vrste["pobiranje"] is True
     assert api.normaliziraj_opseg("sve") == "sve"

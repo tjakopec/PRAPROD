@@ -95,7 +95,8 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
     sql = (
         "SELECT c.id, c.name, c.description, c.status, c.levels_crawling, "
         "c.job_crawl, c.job_embedding, c.job_ocr, c.job_screenshots, "
-        "c.job_lighthouse, c.screenshot_scope, c.lighthouse_scope, "
+        "c.job_lighthouse, c.job_technologies, c.screenshot_scope, "
+        "c.lighthouse_scope, "
         "c.startdate, c.enddate, "
         "count(DISTINCT cd.id) AS domene, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.is_subdomain) AS poddomene, "
@@ -135,7 +136,8 @@ def get_crawling(conn, crawling_id):
     return _jedan(conn,
                   "SELECT id, name, description, status, levels_crawling, "
                   "job_crawl, job_embedding, job_ocr, job_screenshots, "
-                  "job_lighthouse, screenshot_scope, lighthouse_scope, "
+                  "job_lighthouse, job_technologies, screenshot_scope, "
+                  "lighthouse_scope, "
                   "startdate, enddate FROM crawling WHERE id = %s",
                   (crawling_id,))
 
@@ -356,5 +358,20 @@ def list_page_documents(conn, page_id, search="", page=1,
         "LEFT JOIN LATERAL (SELECT * FROM document_text dt "
         "  WHERE dt.page_resource_id = r.id ORDER BY dt.id DESC LIMIT 1) dt "
         "  ON TRUE "
+        f"WHERE {' AND '.join(uvjeti)} ORDER BY r.resource_url, r.id")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def list_page_resources(conn, page_id, search="", page=1,
+                        per_page=PO_STRANICI):
+    """Svi resursi stranice s nazivima (resource_url je puni URL)."""
+    uvjeti, parametri = ["r.page_id = %s"], [page_id]
+    if search:
+        uvjeti.append("r.resource_url ILIKE %s")
+        parametri.append(f"%{search}%")
+    sql = (
+        "SELECT r.id, r.resource_url, r.resource_type, r.file_type, "
+        "r.file_size_bytes, r.status_code, r.is_document "
+        "FROM page_resource r "
         f"WHERE {' AND '.join(uvjeti)} ORDER BY r.resource_url, r.id")
     return _popis(conn, sql, parametri, page, per_page)

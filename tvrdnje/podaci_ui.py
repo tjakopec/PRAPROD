@@ -172,7 +172,8 @@ VRSTE = (("pobiranje", "poslovi_pobiranje", "job_crawl"),
          ("embedding", "poslovi_embedding", "job_embedding"),
          ("ocr", "poslovi_ocr", "job_ocr"),
          ("snimke", "poslovi_snimke", "job_screenshots"),
-         ("lighthouse", "poslovi_lighthouse", "job_lighthouse"))
+         ("lighthouse", "poslovi_lighthouse", "job_lighthouse"),
+         ("tehnologije", "poslovi_tehnologije", "job_technologies"))
 
 
 def _opseg_select(ime, vrijednost, lang):
@@ -190,7 +191,7 @@ def polja_vrsta_poslova(lang, pobiranje=None):
                 f"<legend>{i18n.t('vrste_poslova', lang)}</legend>"]
     for kljuc, oznaka, stupac in VRSTE:
         ukljuceno = (bool(pobiranje.get(stupac)) if pobiranje
-                     else kljuc == "pobiranje")
+                     else kljuc in ("pobiranje", "tehnologije"))
         dijelovi.append(
             f'<label><input type="checkbox" name="vrsta_{kljuc}" value="1"'
             f'{" checked" if ukljuceno else ""}> '
@@ -526,7 +527,7 @@ def _redak(oznaka, vrijednost):
     return f'<tr><th>{e(oznaka)}</th><td>{vrijednost}</td></tr>'
 
 
-def prikazi_stranicu(par, lang, stranica, dokumenti):
+def prikazi_stranicu(par, lang, stranica, dokumenti, resursi=None):
     putanja = f'/podaci/stranica/{stranica["id"]}'
     snimka = stranica.get("snimka")
     if snimka and snimka.get("status") == "ok":
@@ -588,7 +589,7 @@ def prikazi_stranicu(par, lang, stranica, dokumenti):
         _redak(i18n.t("podaci_dokumenti", lang),
                broj(stranica.get("dokumenti"), lang)),
         _redak(i18n.t("podaci_resursi", lang),
-               broj(stranica.get("resursi"), lang)),
+               f'<a href="#resursi">{broj(stranica.get("resursi"), lang)}</a>'),
         _redak(i18n.t("zadnje_pobiranje", lang),
                e(datum(stranica.get("timestamp"), lang))),
     ])
@@ -613,6 +614,26 @@ def prikazi_stranicu(par, lang, stranica, dokumenti):
 {_stranicenje(par, dokumenti, putanja, lang)}
 </details>"""
 
+    resursi = resursi or {"items": [], "total": 0, "page": 1, "pages": 1}
+    redovi_resursa = []
+    for r in resursi["items"]:
+        redovi_resursa.append(
+            f'<tr><td><a href="{e(r["resource_url"])}" target="_blank" '
+            f'rel="noopener noreferrer">{e(r["resource_url"])}</a></td>'
+            f'<td>{e(r.get("resource_type") or "")}</td>'
+            f'<td>{e(r.get("file_type") or "")}</td>'
+            f'<td>{e(velicina(r.get("file_size_bytes"), lang))}</td>'
+            f'<td>{e(str(r.get("status_code") or "—"))}</td></tr>')
+    panel_resursi = f"""<details class="panel" id="resursi" open>
+<summary><h2 style="display:inline">{i18n.t("podaci_resursi", lang)} ({broj(resursi["total"], lang)})</h2></summary>
+{_filtri(putanja, [("rq", i18n.t("podaci_pretraga_resursa", lang),
+                     par.get("rq", ""), None)], lang)}
+{_tablica([i18n.t("datoteka", lang), i18n.t("podaci_vrsta_resursa", lang),
+           i18n.t("tip", lang), i18n.t("velicina", lang),
+           i18n.t("status", lang)], redovi_resursa, lang)}
+{_stranicenje(par, resursi, putanja, lang, parametar="rpage")}
+</details>"""
+
     return f"""<h1>{e(stranica["title"] or stranica["url"])}</h1>
 {_mrvice(lang, ("/podaci", i18n.t("podaci_pobiranja", lang)),
          (f'/podaci/pobiranje/{stranica["crawling_id"]}', stranica["pobiranje"]),
@@ -620,7 +641,8 @@ def prikazi_stranicu(par, lang, stranica, dokumenti):
          (None, stranica["title"] or stranica["url"]))}
 <div class="detalji"><div class="panel">{lijevo}</div>
 <div class="panel">{desno}</div></div>
-<div style="margin-top:1.4rem">{panel_dokumenti}</div>"""
+<div style="margin-top:1.4rem">{panel_dokumenti}</div>
+<div style="margin-top:1.4rem">{panel_resursi}</div>"""
 
 
 def ekran_stranica(par, lang, page_id):
@@ -631,4 +653,7 @@ def ekran_stranica(par, lang, page_id):
         dokumenti = api.list_page_documents(
             conn, page_id, search=par.get("q", ""),
             page=int(par.get("page", 1) or 1))
-    return prikazi_stranicu(par, lang, stranica, dokumenti)
+        resursi = api.list_page_resources(
+            conn, page_id, search=par.get("rq", ""),
+            page=int(par.get("rpage", 1) or 1))
+    return prikazi_stranicu(par, lang, stranica, dokumenti, resursi)
