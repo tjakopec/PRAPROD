@@ -41,6 +41,7 @@ VRSTE = {
     "snimke": {"baza": 1, "max": 6},
     "lighthouse": {"baza": 1, "max": 6},
     "w3c": {"baza": 1, "max": 4},
+    "ocr": {"baza": 1, "max": 12},
 }
 
 
@@ -75,6 +76,16 @@ def _zeljeno_po_redu(vrsta, ceka):
         if ceka > 20:
             return 4
         if ceka > 5:
+            return 2
+        return 1
+    if vrsta == "ocr":
+        if ceka > 5000:
+            return 12
+        if ceka > 2000:
+            return 8
+        if ceka > 500:
+            return 4
+        if ceka > 100:
             return 2
         return 1
     if vrsta == "w3c":
@@ -115,7 +126,7 @@ def jedinice(vrsta, broj):
     if vrsta == "pobiranje":
         return [f"praprod-crawler@{i}.service" for i in range(1, broj + 1)]
     imena = {"snimke": "praprod-snimke", "lighthouse": "praprod-lighthouse",
-             "w3c": "praprod-w3c"}
+             "w3c": "praprod-w3c", "ocr": "praprod-vision-ocr"}
     baza = imena[vrsta]
     return [f"{baza}.service"] + [f"{baza}@{i}.service"
                                    for i in range(2, broj + 1)]
@@ -145,7 +156,8 @@ class Upravljac:
         nazivi = sve_jedinice(vrsta)
         izlaz = self._systemctl("is-active", *nazivi)
         stanja = izlaz.splitlines() if izlaz else []
-        return sum(1 for s in stanja if s.strip() == "active")
+        return sum(1 for s in stanja
+                   if s.strip() in ("active", "activating"))
 
     def primijeni(self, vrsta, zeljeno, trenutne):
         """Pokreni/ugasi dodatne instance; vrati opis akcija."""
@@ -155,12 +167,12 @@ class Upravljac:
         baza = VRSTE[vrsta]["baza"]
         for naziv in cilj[baza:]:
             stanje = self._systemctl("is-active", naziv)
-            if stanje != "active":
+            if stanje not in ("active", "activating"):
                 self._systemctl("start", naziv)
                 akcije.append(f"start {naziv}")
         for naziv in sve[zeljeno:]:
             stanje = self._systemctl("is-active", naziv)
-            if stanje == "active":
+            if stanje in ("active", "activating"):
                 self._systemctl("stop", naziv)
                 akcije.append(f"stop {naziv}")
         return akcije
@@ -182,10 +194,10 @@ class Upravljac:
                 akcije += self.primijeni(vrsta, zeljeno, trenutne)
         kvota = ocr_kvota(redovi.get("ocr", 0), cpu)
         if kvota != self.ocr_kvota_sada:
-            self._systemctl("set-property", "--runtime",
-                            "praprod-vision-ocr.service",
-                            f"CPUQuota={kvota}%")
-            akcije.append(f"ocr CPUQuota={kvota}%")
+            for naziv in jedinice("ocr", VRSTE["ocr"]["max"]):
+                self._systemctl("set-property", "--runtime", naziv,
+                                f"CPUQuota={kvota}%")
+            akcije.append(f"ocr CPUQuota={kvota}%/instanca")
             self.ocr_kvota_sada = kvota
         redak = (f"cpu={cpu:.0f}% redovi="
                  + ",".join(f"{k}:{redovi.get(k, 0)}" for k in

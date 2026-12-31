@@ -251,7 +251,11 @@ def kandidati(conn, limit=0, url_like=None, slike=False,
     # dopuna kad dokumenata nema dovoljno za pun batch.
     sql += "ORDER BY pr.is_document DESC, pr.id"
     if limit:
-        sql += f" LIMIT {int(limit)}"
+        # Preuzimanje posla advisory lockom (ADR 0063): vise OCR
+        # procesa ne radi isti resurs.
+        sql = (f"SELECT * FROM ({sql} LIMIT {int(limit) * 4}) k "
+               "WHERE pg_try_advisory_lock(7104000000000 + k.id) "
+               f"LIMIT {int(limit)}")
     with conn.cursor() as cur:
         cur.execute(sql, parametri)
         return cur.fetchall()
@@ -404,87 +408,98 @@ def obradi_batch(args):
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         redovi = kandidati(conn, args.limit, args.url_like, args.slike,
                            args.preuzmi_nedostajuce)
-        statistika["kandidata"] = len(redovi)
-        print(f"kandidata: {len(redovi)}", flush=True)
-        with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-            poslovi = {}
-            for red in redovi:
-                je_dokument = bool(red[4]) if len(red) > 4 else True
-                # Trajni worker: dokumenti puni lanac, slike samo
-                # Tesseract da prazne slike ne troše GPU (ADR 0042).
-                bez_vision = args.bez_vision or (
-                    getattr(args, "trajni", False) and not je_dokument)
-                posao = pool.submit(obradi_jedan, red, data_dir,
-                                    args.preuzmi_nedostajuce, bez_vision)
-                poslovi[posao] = red
-            # Upisuj čim posao završi: jedan veliki dokument ne smije
-            # držati gotove rezultate i tempo ploče na nuli.
-            for posao in as_completed(poslovi):
-                red = poslovi[posao]
-                pr_id, url = red[0], red[1]
-                je_dokument = bool(red[4]) if len(red) > 4 else True
+        try:
+            return _obradi_redove(conn, redovi, args, data_dir, statistika)
+        finally:
+            with conn.cursor() as cur:
+                for red in redovi:
+                    cur.execute(
+                        "SELECT pg_advisory_unlock(7104000000000 + %s)",
+                        (red[0],))
+
+
+def _obradi_redove(conn, redovi, args, data_dir, statistika):
+    statistika["kandidata"] = len(redovi)
+    print(f"kandidata: {len(redovi)}", flush=True)
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        poslovi = {}
+        for red in redovi:
+            je_dokument = bool(red[4]) if len(red) > 4 else True
+            # Trajni worker: dokumenti puni lanac, slike samo
+            # Tesseract da prazne slike ne troše GPU (ADR 0042).
+            bez_vision = args.bez_vision or (
+                getattr(args, "trajni", False) and not je_dokument)
+            posao = pool.submit(obradi_jedan, red, data_dir,
+                                args.preuzmi_nedostajuce, bez_vision)
+            poslovi[posao] = red
+        # Upisuj čim posao završi: jedan veliki dokument ne smije
+        # držati gotove rezultate i tempo ploče na nuli.
+        for posao in as_completed(poslovi):
+            red = poslovi[posao]
+            pr_id, url = red[0], red[1]
+            je_dokument = bool(red[4]) if len(red) > 4 else True
+            try:
+                (pr_id, url, tekst, alat, stranica, status,
+                 local_path) = posao.result()
+            except Exception as e:
+                statistika["greska"] += 1
+                print(f"{pr_id} greska {e} {url[:100]}", flush=True)
                 try:
-                    (pr_id, url, tekst, alat, stranica, status,
-                     local_path) = posao.result()
-                except Exception as e:
-                    statistika["greska"] += 1
-                    print(f"{pr_id} greska {e} {url[:100]}", flush=True)
-                    try:
-                        oznaci_pokusaj(conn, pr_id, "greska", e)
-                    except Exception:
-                        conn.rollback()
+                    oznaci_pokusaj(conn, pr_id, "greska", e)
+                except Exception:
+                    conn.rollback()
+                continue
+            try:
+                if local_path:
+                    # Veličina i hash su metapodaci (ADR 0043);
+                    # ponovno preuzeta datoteka više nije obrisana.
+                    velicina = (os.path.getsize(local_path)
+                                if os.path.isfile(local_path) else None)
+                    otisak = os.path.splitext(
+                        os.path.basename(local_path))[0]
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "UPDATE page_resource SET local_path = %s, "
+                            "file_size_bytes = coalesce(%s, "
+                            "file_size_bytes), content_length_bytes = "
+                            "coalesce(%s, content_length_bytes), "
+                            "content_hash_sha256 = coalesce(%s, "
+                            "content_hash_sha256), "
+                            "file_deleted_at = NULL WHERE id = %s",
+                            (local_path, velicina, velicina,
+                             otisak if len(otisak) == 64 else None,
+                             pr_id))
+                    conn.commit()
+                if status != "ok":
+                    statistika[status.replace("-", "_")] = \
+                        statistika.get(status.replace("-", "_"), 0) + 1
+                    oznaci_pokusaj(conn, pr_id, status)
+                    print(f"{pr_id} {status} {url[:100]}", flush=True)
                     continue
+                dt_id, broj = upisi(conn, pr_id, tekst, alat, stranica)
+                oznaci_pokusaj(conn, pr_id, "ok")
+            except Exception as e:
+                conn.rollback()
+                statistika["greska"] += 1
+                print(f"{pr_id} greska-upisa {e} {url[:100]}",
+                      flush=True)
                 try:
-                    if local_path:
-                        # Veličina i hash su metapodaci (ADR 0043);
-                        # ponovno preuzeta datoteka više nije obrisana.
-                        velicina = (os.path.getsize(local_path)
-                                    if os.path.isfile(local_path) else None)
-                        otisak = os.path.splitext(
-                            os.path.basename(local_path))[0]
-                        with conn.cursor() as cur:
-                            cur.execute(
-                                "UPDATE page_resource SET local_path = %s, "
-                                "file_size_bytes = coalesce(%s, "
-                                "file_size_bytes), content_length_bytes = "
-                                "coalesce(%s, content_length_bytes), "
-                                "content_hash_sha256 = coalesce(%s, "
-                                "content_hash_sha256), "
-                                "file_deleted_at = NULL WHERE id = %s",
-                                (local_path, velicina, velicina,
-                                 otisak if len(otisak) == 64 else None,
-                                 pr_id))
-                        conn.commit()
-                    if status != "ok":
-                        statistika[status.replace("-", "_")] = \
-                            statistika.get(status.replace("-", "_"), 0) + 1
-                        oznaci_pokusaj(conn, pr_id, status)
-                        print(f"{pr_id} {status} {url[:100]}", flush=True)
-                        continue
-                    dt_id, broj = upisi(conn, pr_id, tekst, alat, stranica)
-                    oznaci_pokusaj(conn, pr_id, "ok")
+                    oznaci_pokusaj(conn, pr_id, "greska", e)
+                except Exception:
+                    conn.rollback()
+                continue
+            statistika["ocr"] += 1
+            statistika["chunkova"] += broj
+            if args.tvrdnje and je_dokument:
+                try:
+                    if tvrdnja_za_dokument(conn, pr_id, url, dt_id):
+                        statistika["tvrdnji"] += 1
                 except Exception as e:
                     conn.rollback()
-                    statistika["greska"] += 1
-                    print(f"{pr_id} greska-upisa {e} {url[:100]}",
-                          flush=True)
-                    try:
-                        oznaci_pokusaj(conn, pr_id, "greska", e)
-                    except Exception:
-                        conn.rollback()
-                    continue
-                statistika["ocr"] += 1
-                statistika["chunkova"] += broj
-                if args.tvrdnje and je_dokument:
-                    try:
-                        if tvrdnja_za_dokument(conn, pr_id, url, dt_id):
-                            statistika["tvrdnji"] += 1
-                    except Exception as e:
-                        conn.rollback()
-                        print(f"{pr_id} tvrdnja-greska {e}", flush=True)
-                print(f"{pr_id} ok {alat} stranica={stranica} "
-                      f"znakova={len(tekst)} chunkova={broj} {url[:80]}",
-                      flush=True)
+                    print(f"{pr_id} tvrdnja-greska {e}", flush=True)
+            print(f"{pr_id} ok {alat} stranica={stranica} "
+                  f"znakova={len(tekst)} chunkova={broj} {url[:80]}",
+                  flush=True)
     print(json.dumps(statistika, ensure_ascii=False), flush=True)
     return statistika["kandidata"]
 

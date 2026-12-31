@@ -199,14 +199,14 @@ def mete_iz_pobiranja(conn, limit=0):
         # ne radi istu stranicu; prozor kandidata pa lock pa limit,
         # inače bi sort zaključao sve kandidate.
         sql = (f"SELECT * FROM ({sql} LIMIT {int(limit) * 8}) k "
-               "WHERE pg_try_advisory_lock(7101, k.page_id) "
+               "WHERE pg_try_advisory_lock(7101000000000 + k.page_id) "
                f"LIMIT {int(limit)}")
     return conn.execute(sql).fetchall()
 
 
 def otkljucaj(conn, mete):
     for r in mete:
-        conn.execute("SELECT pg_advisory_unlock(7101, %s)", (r["page_id"],))
+        conn.execute("SELECT pg_advisory_unlock(7101000000000 + %s)", (r["page_id"],))
 
 
 def pobiranje_obradivo(conn, crawling_id):

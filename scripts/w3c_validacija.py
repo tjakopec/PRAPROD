@@ -84,7 +84,7 @@ def mete_iz_pobiranja(conn, limit=0):
     if limit:
         # Preuzimanje posla advisory lockom (ADR 0063).
         sql = (f"SELECT * FROM ({sql} LIMIT {int(limit) * 8}) k "
-               "WHERE pg_try_advisory_lock(7103, k.id) "
+               "WHERE pg_try_advisory_lock(7103000000000 + k.id) "
                f"LIMIT {int(limit)}")
     with conn.cursor() as cur:
         cur.execute(sql)
@@ -211,7 +211,7 @@ def main_iz_pobiranja(limit=25):
         finally:
             with conn.cursor() as cur:
                 for m in mete:
-                    cur.execute("SELECT pg_advisory_unlock(7103, %s)",
+                    cur.execute("SELECT pg_advisory_unlock(7103000000000 + %s)",
                                 (m[0],))
     print(f"W3C gotovo iz pobiranja: {rez}", flush=True)
     return rez["stranice"]

@@ -245,14 +245,14 @@ def mete_iz_pobiranja(conn, limit=0):
     if limit:
         # Preuzimanje posla advisory lockom (ADR 0063).
         sql = (f"SELECT * FROM ({sql} LIMIT {int(limit) * 8}) k "
-               "WHERE pg_try_advisory_lock(7102, k.page_id) "
+               "WHERE pg_try_advisory_lock(7102000000000 + k.page_id) "
                f"LIMIT {int(limit)}")
     return conn.execute(sql).fetchall()
 
 
 def otkljucaj(conn, mete):
     for r in mete:
-        conn.execute("SELECT pg_advisory_unlock(7102, %s)", (r["page_id"],))
+        conn.execute("SELECT pg_advisory_unlock(7102000000000 + %s)", (r["page_id"],))
 
 
 def pobiranje_obradivo(conn, crawling_id):

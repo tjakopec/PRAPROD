@@ -1,0 +1,19 @@
+[Unit]
+Description=PRAPROD trajni dodatni worker %i OCR/vision (autoscaler, ADR 0063) — dokumenata i slika (aktivna pobiranja, ADR 0042)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/praprod/praprod.env
+WorkingDirectory=/opt/praprod/repo
+ExecStart=/opt/praprod/venv/bin/python scripts/vision_ocr_dokumenata.py --trajni --limit 32 --poll-seconds 30 --preuzmi-nedostajuce --tvrdnje --slike --workers 16
+Restart=always
+RestartSec=10
+Nice=10
+Slice=praprod-batch.slice
+CPUWeight=20
+CPUQuota=800%
+
+[Install]
+WantedBy=multi-user.target
