@@ -40,9 +40,9 @@ def obradjuj(conn, val_id=None, limit=0, batch=32, embed=embed_batch):
     # Samo chunkovi pobiranja s uključenim embeddingom (ADR 0019).
     uvjet = ("tc.embedding IS NULL AND ("
              "p.crawling_domain_id IN (SELECT cd.id FROM crawling_domain cd "
-             "JOIN crawling c ON c.id = cd.crawling_id WHERE c.job_embedding) "
+             "JOIN crawling c ON c.id = cd.crawling_id WHERE c.job_embedding AND c.status NOT IN ('paused','draft')) "
              "OR pr.crawling_domain_id IN (SELECT cd.id FROM crawling_domain cd "
-             "JOIN crawling c ON c.id = cd.crawling_id WHERE c.job_embedding))")
+             "JOIN crawling c ON c.id = cd.crawling_id WHERE c.job_embedding AND c.status NOT IN ('paused','draft')))")
     parametri = []
     if val_id:
         uvjet += (" AND (p.crawling_domain_id IN (SELECT id FROM "

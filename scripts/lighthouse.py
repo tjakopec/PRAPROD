@@ -226,7 +226,7 @@ def mete_iz_pobiranja(conn, limit=0):
     sql = """SELECT p.id AS page_id, p.url, d.domainname AS domena
              FROM page p
              JOIN crawling_domain cd ON cd.id = p.crawling_domain_id
-             JOIN crawling c ON c.id = cd.crawling_id AND c.job_lighthouse
+             JOIN crawling c ON c.id = cd.crawling_id AND c.job_lighthouse AND c.status NOT IN ('paused','draft')
              JOIN domain_history dh ON dh.id = cd.domain_history_id
              JOIN domains d ON d.id = dh.domain_id
              WHERE p.status_code = 200 AND p.robots_allowed

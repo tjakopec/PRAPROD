@@ -85,10 +85,10 @@ def podaci_iz_baze(conn):
                               "WHERE tc.embedding IS NULL AND ("
                               "p.crawling_domain_id IN (SELECT cd.id FROM "
                               "crawling_domain cd JOIN crawling c "
-                              "ON c.id=cd.crawling_id WHERE c.job_embedding) "
+                              "ON c.id=cd.crawling_id WHERE c.job_embedding AND c.status NOT IN ('paused','draft')) "
                               "OR pr.crawling_domain_id IN (SELECT cd.id FROM "
                               "crawling_domain cd JOIN crawling c "
-                              "ON c.id=cd.crawling_id WHERE c.job_embedding))")
+                              "ON c.id=cd.crawling_id WHERE c.job_embedding AND c.status NOT IN ('paused','draft')))")
         tempo_emb = 0
         try:
             tempo_emb = _broj(cur, "SELECT count(*) FROM text_chunk "
@@ -103,7 +103,7 @@ def podaci_iz_baze(conn):
                                "JOIN crawling_domain cd "
                                "ON cd.id=pr.crawling_domain_id "
                                "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.job_ocr "
+                               "AND c.job_ocr AND c.status NOT IN ('paused','draft') "
                                "WHERE pr.is_document AND NOT EXISTS "
                                "(SELECT 1 FROM document_text dt WHERE "
                                "dt.page_resource_id=pr.id AND dt.status='done')"),
@@ -117,7 +117,7 @@ def podaci_iz_baze(conn):
                                "JOIN crawling_domain cd "
                                "ON cd.id=p.crawling_domain_id "
                                "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.job_screenshots "
+                               "AND c.job_screenshots AND c.status NOT IN ('paused','draft') "
                                "WHERE p.status_code=200 AND p.robots_allowed "
                                "AND (c.screenshot_scope='sve' OR p.level=1) "
                                "AND NOT EXISTS (SELECT 1 FROM praprod_snimka s "
@@ -131,7 +131,7 @@ def podaci_iz_baze(conn):
                                "JOIN crawling_domain cd "
                                "ON cd.id=p.crawling_domain_id "
                                "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.job_lighthouse "
+                               "AND c.job_lighthouse AND c.status NOT IN ('paused','draft') "
                                "WHERE p.status_code=200 AND p.robots_allowed "
                                "AND (c.lighthouse_scope='sve' OR p.level=1) "
                                "AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse l "

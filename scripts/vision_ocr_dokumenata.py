@@ -219,7 +219,7 @@ def kandidati(conn, limit=0, url_like=None, slike=False,
     sql = (f"SELECT pr.id, pr.resource_url, pr.local_path, pr.mime_type "
            f"FROM page_resource pr "
            "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
-           "JOIN crawling c ON c.id = cd.crawling_id AND c.job_ocr "
+           "JOIN crawling c ON c.id = cd.crawling_id AND c.job_ocr AND c.status NOT IN ('paused','draft') "
            f"WHERE {uvjet_vrste} {uvjet_datoteke} "
            "AND NOT EXISTS (SELECT 1 FROM document_text dt "
            "WHERE dt.page_resource_id = pr.id AND dt.status = 'done' "
