@@ -101,3 +101,7 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   pobiranju (pobiranje na stropu preskače se, FIFO se ne blokira),
   upravljač opterećenja drži instance prema zbroju niti aktivnih
   pobiranja. Razmak 2 s/host se ne mijenja.
+- **Ploča poslova** (ADR 0098): Čeka = samo `queued`, U tijeku =
+  samo `running`, za sve vrste jednako; procjena, graf preostalog i
+  zbrojevi računaju se iz preostalog posla (čeka + u tijeku), pa
+  procjena ne pada na „gotovo“ dok poslovi još rade.

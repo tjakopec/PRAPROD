@@ -132,11 +132,12 @@ def test_ekran_red_samo_odabrano_glavno():
         assert html.count('<details class="panel">') == 2
 
 def test_tempo_nula_kad_nista_ne_ceka():
-    # Isključena vrsta na aktivnom pobiranju: ceka=0 pa tempo mora biti 0,
-    # inače ploča izgleda kao da embedding radi.
+    # Isključena vrsta na aktivnom pobiranju: nema preostalog posla
+    # (čeka + u tijeku = 0) pa tempo mora biti 0, inače ploča izgleda
+    # kao da embedding radi. Dok poslovi rade, tempo ostaje (ADR 0098).
     korijen = os.path.join(os.path.dirname(__file__), "..")
     sadrzaj = open(os.path.join(korijen, "tvrdnje/poslovi_ploca.py")).read()
-    assert 'if not v["ceka"]:' in sadrzaj
+    assert "if not _preostalo(v):" in sadrzaj
     assert 'v["tempo_sat"] = 0' in sadrzaj
     assert "c.job_embedding AND c.status=%s" in sadrzaj
 
@@ -179,3 +180,33 @@ def test_ocr_tempo_i_uvjet_cekanja():
     assert "coalesce(dt.char_count,0) > 20" in sadrzaj
     assert "pr.ocr_checked_at >" in sadrzaj
     assert "dt.created_at > now() - interval '1 hour'" not in sadrzaj
+
+def test_ceka_ne_ukljucuje_u_tijeku():
+    # ADR 0098: vlasnik je vidio Pobiranje domena 27 / 27 — čeka je
+    # uključivalo i running. Čeka je samo queued, u tijeku running,
+    # a procjena gleda preostali posao (čeka + u tijeku).
+    class LazniKursor:
+        def __init__(self):
+            self.sql = ""
+        def execute(self, sql, parametri=()):
+            self.sql = sql
+        def fetchone(self):
+            if "cd.status='queued'" in self.sql:
+                return (0,)
+            if "cd.status='running'" in self.sql:
+                return (27,)
+            if "cd.status='done'" in self.sql:
+                return (54,)
+            return (0,)
+    vrste = pp._vrste_za_status(LazniKursor(), "active")
+    pobiranje = vrste[0]
+    assert pobiranje["kljuc"] == "pobiranje"
+    assert pobiranje["ceka"] == 0 and pobiranje["radi"] == 27
+    assert pobiranje["tempo_sat"] == 54
+    assert pobiranje["procjena_sati"] == 0.5
+    korijen = os.path.join(os.path.dirname(__file__), "..")
+    sadrzaj = open(os.path.join(korijen, "tvrdnje/poslovi_ploca.py")).read()
+    assert "cd.status IN ('queued','running')" not in sadrzaj
+    for lang in ("hr", "en"):
+        html = pp.panel(lang, [dict(pobiranje)], [])
+        assert ">0</strong>" in html and ">27</td>" in html

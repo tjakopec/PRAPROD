@@ -73,12 +73,18 @@ def oblikuj_trajanje(sati, lang):
     return f"~{sati / 24:.1f} d".replace(".", ",")
 
 
+def _preostalo(v):
+    """Preostali posao vrste: čeka u redu + već u tijeku (ADR 0098)."""
+    return v["ceka"] + v.get("radi", 0)
+
+
 def sazetak(vrste):
     """Ukupno čeka i ukupna procjena (poslovi rade usporedo: najdulja vrsta)."""
     ukupno = sum(v["ceka"] for v in vrste)
     procjene = [v["procjena_sati"] for v in vrste
                 if v["procjena_sati"] is not None]
-    nepoznato = any(v["ceka"] and v["procjena_sati"] is None for v in vrste)
+    nepoznato = any(_preostalo(v) and v["procjena_sati"] is None
+                    for v in vrste)
     return {"ukupno": ukupno,
             "procjena_sati": max(procjene) if procjene else None,
             "ima_nepoznato": nepoznato}
@@ -95,12 +101,16 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
     u=(status, wave_id, wave_id, iskljuci_id, iskljuci_id)
     assert status in ("active", "paused", "done")
     vrste = []
+    # Čeka = samo queued, u tijeku = running, kao kod ostalih vrsta
+    # (ADR 0098). Prije je čeka uključivalo i running, pa su stupci
+    # Čeka i U tijeku pokazivali isti broj kad je red bio prazan, a
+    # upravljač opterećenja dvostruko je brojao poslove u tijeku.
     vrste.append({
         "kljuc": "pobiranje",
         "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                            "JOIN crawling c ON c.id=cd.crawling_id "
                            "AND c.job_crawl AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
-                           "WHERE cd.status IN ('queued','running')", (u)),
+                           "WHERE cd.status='queued'", (u)),
         "radi": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                            "JOIN crawling c ON c.id=cd.crawling_id "
                            "AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) WHERE cd.status='running'",
@@ -244,7 +254,7 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                      f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                      "WHERE s.status='ok' "
                      "AND s.ts > now() - interval '1 hour'", (u)),
-                TEMPO_MIN[kljuc] if ceka else 0)
+                TEMPO_MIN[kljuc] if ceka + radi else 0)
         vrsta = {"kljuc": kljuc, "ceka": ceka,
                  "radi": radi if kljuc != "ocr" else 0,
                  "tempo_sat": tempo}
@@ -310,9 +320,12 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                                 "WHERE q.measured_at > now() - interval '1 hour'",
                            (u))})
     for v in vrste:
-        if not v["ceka"]:
+        # Procjena i tempo gledaju preostali posao (čeka + u tijeku):
+        # kad ništa ne čeka, ali poslovi još rade, procjena ne smije
+        # pasti na „gotovo“ ni tempo na 0 (ADR 0098).
+        if not _preostalo(v):
             v["tempo_sat"] = 0
-        v["procjena_sati"] = procjena_sati(v["ceka"], v["tempo_sat"])
+        v["procjena_sati"] = procjena_sati(_preostalo(v), v["tempo_sat"])
     return vrste
 
 
@@ -342,18 +355,18 @@ def podaci_iz_baze(conn, wave_id=None):
 
 def _graf_preostalo(vrste, lang):
     """Stupci preostalog po vrsti, logaritamska širina (embedding je velik)."""
-    najveci = max([v["ceka"] for v in vrste] + [1])
+    najveci = max([_preostalo(v) for v in vrste] + [1])
     redovi = []
     for v in vrste:
-        sirina = (math.log10(v["ceka"] + 1) / math.log10(najveci + 1) * 100
-                  if v["ceka"] else 0)
+        sirina = (math.log10(_preostalo(v) + 1) / math.log10(najveci + 1) * 100
+                  if _preostalo(v) else 0)
         redovi.append(
             f'<div style="display:flex;align-items:center;gap:.6rem;margin:.25rem 0">'
             f'<span style="width:9rem">{e(i18n.t("poslovi_" + v["kljuc"], lang))}</span>'
             f'<span style="flex:1;background:#eee;height:1.1rem">'
             f'<span style="display:block;height:100%;width:{sirina:.1f}%;'
             f'background:#b00020"></span></span>'
-            f'<strong style="width:7rem;text-align:right">{v["ceka"]:,}</strong></div>'
+            f'<strong style="width:7rem;text-align:right">{_preostalo(v):,}</strong></div>'
             .replace(",", "."))
     return "".join(redovi)
 
@@ -383,10 +396,10 @@ def _oznaka_vrste(v, lang):
 def _hide_panel(lang, naslov_kljuc, vrste):
     if not vrste:
         return ""
-    ukupno = sum(v["ceka"] for v in vrste)
+    ukupno = sum(_preostalo(v) for v in vrste)
     redovi = "".join(
         f'<tr><td>{_oznaka_vrste(v, lang)}</td>'
-        f'<td style="text-align:right"><strong>{v["ceka"]:,}</strong></td></tr>'
+        f'<td style="text-align:right"><strong>{_preostalo(v):,}</strong></td></tr>'
         .replace(",", ".") for v in vrste)
     return (f'<details class="panel"><summary><h2>'
             f'{e(i18n.t(naslov_kljuc, lang))} ({ukupno:,})</h2></summary>'

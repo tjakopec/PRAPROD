@@ -57,3 +57,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0095 W3C provjera top-down: domene od najmanje ukupnih grešaka, klik otvara greške po vrsti s brojem; šifrarnik vrsta grešaka s opisom kada se događa i najčešćim rješenjem hr/en (edukativno), nova vrsta automatski čeka opis
 - 0096 PRAPROD domena: ograda ukupne ocjene 80 bez standardne ML-KEM razmjene (draft 85), razmjena ključa nosi TLS kriterij, oznaka postkvantne spremnosti u tablici hr/en
 - 0097 Broj niti kao postavka pobiranja (zadano 10, najviše 128 fizički strop, strop u preuzimanju posla, autoscaler prati zbroj niti)
+- 0098 Čeka i U tijeku na ploči poslova: čeka samo queued, u tijeku samo running, procjena iz preostalog posla (čeka + u tijeku)
