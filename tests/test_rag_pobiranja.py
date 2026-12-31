@@ -92,7 +92,7 @@ def test_rag_sucelje_odabir_pobiranja_hr_en():
     ui = open(os.path.join(KORIJEN, "tvrdnje/upravljanje_ui.py"),
               encoding="utf-8").read()
     assert "rag_pobiranja" in ui and '"pobiranje"' in ui
-    assert "rag_sva_pobiranja" in ui
+    assert "rag_sva_pobiranja" not in ui  # ADR 0032: samo odabrano
     i18n = open(os.path.join(KORIJEN, "tvrdnje/i18n.py"),
                 encoding="utf-8").read()
     for kljuc in ("rag_pobiranje", "rag_sva_pobiranja", "rag_opseg",

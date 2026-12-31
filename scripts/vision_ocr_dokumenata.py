@@ -301,13 +301,21 @@ def tvrdnja_za_dokument(conn, pr_id, url, dt_id):
             return False
         naziv = url.rsplit("/", 1)[-1]
         cur.execute(
+            "SELECT cd.crawling_id FROM page_resource pr "
+            "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
+            "WHERE pr.id = %s", (pr_id,))
+        red = cur.fetchone()
+        if not red:
+            return False
+        cur.execute(
             "INSERT INTO claim (expert_id, area, url, claim_text, "
-            "evidence_text, source) VALUES (%s, 'Sadržaj i nakladništvo', "
-            "%s, %s, %s, 'vision-ocr') RETURNING id",
+            "evidence_text, source, crawling_id) VALUES (%s, "
+            "'Sadržaj i nakladništvo', %s, %s, %s, 'vision-ocr', %s) "
+            "RETURNING id",
             (expert[0], url,
              f"Dokument {naziv} sadržava tekst koji počinje: "
              f"„{chunk[1][:160]}…“",
-             chunk[1][:500]))
+             chunk[1][:500], red[0]))
         claim_id = cur.fetchone()[0]
         cur.execute(
             "INSERT INTO claim_evidence (claim_id, document_text_id, "

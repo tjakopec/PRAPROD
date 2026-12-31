@@ -123,7 +123,50 @@ def slug_iz_kolacica(vrijednost):
                          hashlib.sha256).hexdigest()[:32]
     return slug if hmac.compare_digest(potpis, ocekivani) else ""
 
-def tvrdnje_iz_baze():
+def pobiranja_sva():
+    """Sva pobiranja za globalni odabir (ADR 0032), najnovija prva."""
+    if not DATABASE_URL:
+        return []
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            return conn.execute(
+                "SELECT id, name, status FROM crawling ORDER BY id DESC"
+            ).fetchall()
+    except Exception:
+        return []
+
+
+def zadano_pobiranje(pobiranja):
+    """Zadano: aktivno, pa završeno, pa najnovije."""
+    for status in ("active", "done", "paused", "draft"):
+        for p in pobiranja:
+            if p["status"] == status:
+                return p["id"]
+    return pobiranja[0]["id"] if pobiranja else None
+
+
+def javno_zadano_pobiranje(pobiranja):
+    """Završeno pobiranje s najviše snapshotova (javni dashboard)."""
+    zadano = zadano_pobiranje(pobiranja)
+    if not DATABASE_URL:
+        return zadano
+    try:
+        import psycopg
+        with psycopg.connect(DATABASE_URL) as conn:
+            red = conn.execute(
+                "SELECT cd.crawling_id, count(*) AS n FROM praprod_snapshot s "
+                "JOIN page p ON p.id=s.page_id "
+                "JOIN crawling_domain cd ON cd.id=p.crawling_domain_id "
+                "JOIN crawling c ON c.id=cd.crawling_id AND c.status='done' "
+                "GROUP BY cd.crawling_id ORDER BY n DESC LIMIT 1").fetchone()
+        return red[0] if red else zadano
+    except Exception:
+        return zadano
+
+
+def tvrdnje_iz_baze(pobiranje_id=None):
     """Tvrdnje iz baze (claim + expert + dokaz FK), korak 7."""
     if not DATABASE_URL:
         return []
@@ -136,19 +179,22 @@ def tvrdnje_iz_baze():
                 "cl.domain_name AS domena, cl.url, cl.claim_text AS tvrdnja, "
                 "cl.evidence_text AS dokaz, cl.source AS izvor_tip, "
                 "e.slug AS strucnjak, e.full_name AS strucnjak_ime, "
-                "kat.code AS kategorija, ev.page_id, ev.crawling_domain_id "
+                "kat.code AS kategorija, ev.page_id, ev.crawling_domain_id, "
+                "cl.crawling_id "
                 "FROM claim cl JOIN expert e ON e.id = cl.expert_id "
                 "LEFT JOIN claim_evidence ev ON ev.claim_id = cl.id "
                 "LEFT JOIN crawling_domain cd ON cd.id = ev.crawling_domain_id "
                 "LEFT JOIN domain_category kat ON kat.id = cd.category_id "
-                "WHERE cl.status <> 'withdrawn' ORDER BY cl.legacy_id").fetchall()
+                "WHERE cl.status <> 'withdrawn' "
+                "AND (%s IS NULL OR cl.crawling_id = %s) "
+                "ORDER BY cl.legacy_id", (pobiranje_id, pobiranje_id)).fetchall()
         return [dict(r) for r in redovi]
     except Exception:
         return []
 
-def tvrdnje():
-    iz_baze = tvrdnje_iz_baze()
-    if iz_baze:
+def tvrdnje(pobiranje_id=None):
+    iz_baze = tvrdnje_iz_baze(pobiranje_id)
+    if DATABASE_URL:
         return iz_baze
     for datoteka in (DATOTEKA, PILOT_DATOTEKA):
         try:
@@ -274,7 +320,7 @@ def statistika_po_strucnjaku(sve, odg_svi):
 
 # --- Pregled pobiranja (PostgreSQL praprod_snapshot) ---
 
-def snapshot_svi():
+def snapshot_svi(pobiranje_id=None):
     """Svi snapshotovi, najnoviji prvi. Vraća (redovi, greška)."""
     if not DATABASE_URL:
         return [], "DATABASE_URL nije podešen."
@@ -283,9 +329,15 @@ def snapshot_svi():
         from psycopg.rows import dict_row
         with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
             redovi = conn.execute(
-                "SELECT id,ts,domena,kategorija,url,status,naslov,opis,jezik,tls,cert,server,"
-                "tehnologije,dns,whois,sadrzaj_hash,tekst_anon,embedding,robots_dopusteno,greska "
-                "FROM praprod_snapshot ORDER BY ts DESC,id DESC").fetchall()
+                "SELECT s.id,s.ts,s.domena,s.kategorija,s.url,s.status,s.naslov,"
+                "s.opis,s.jezik,s.tls,s.cert,s.server,s.tehnologije,s.dns,s.whois,"
+                "s.sadrzaj_hash,s.tekst_anon,s.embedding,s.robots_dopusteno,s.greska,"
+                "cd.crawling_id FROM praprod_snapshot s "
+                "LEFT JOIN page p ON p.id=s.page_id "
+                "LEFT JOIN crawling_domain cd ON cd.id=p.crawling_domain_id "
+                "WHERE (%s IS NULL OR cd.crawling_id=%s) "
+                "ORDER BY s.ts DESC,s.id DESC",
+                (pobiranje_id, pobiranje_id)).fetchall()
         for r in redovi:
             r["tehnologije"] = r["tehnologije"] or []
             r["dns"] = r["dns"] or {}
@@ -519,7 +571,7 @@ def statistika_promjena(promjene_para, par):
 
 # --- Snimke stranica i vision opis dizajna (praprod_snimka) ---
 
-def snimke_sve():
+def snimke_sve(pobiranje_id=None):
     """Sve snimke iz baze; prazno ako tablice još nema. Vraća popis dictova."""
     if not DATABASE_URL:
         return []
@@ -532,9 +584,14 @@ def snimke_sve():
                     ).fetchone()["t"]:
                 return []
             return conn.execute(
-                "SELECT id,snapshot_id,ts,domena,url,status,datoteka,hash,"
-                "velicina,sirina,visina,model,opis,opis_ts,greska "
-                "FROM praprod_snimka ORDER BY ts DESC,id DESC").fetchall()
+                "SELECT s.id,s.snapshot_id,s.ts,s.domena,s.url,s.status,"
+                "s.datoteka,s.hash,s.velicina,s.sirina,s.visina,s.model,s.opis,"
+                "s.opis_ts,s.greska,cd.crawling_id FROM praprod_snimka s "
+                "LEFT JOIN page p ON p.id=s.page_id "
+                "LEFT JOIN crawling_domain cd ON cd.id=p.crawling_domain_id "
+                "WHERE (%s IS NULL OR cd.crawling_id=%s) "
+                "ORDER BY s.ts DESC,s.id DESC",
+                (pobiranje_id, pobiranje_id)).fetchall()
     except Exception:
         return []
 
@@ -597,7 +654,7 @@ METRIKE_LH = [("lcp_ms", "LCP — najveći sadržajni element"),
               ("tti_ms", "TTI — vrijeme do interaktivnosti"),
               ("tbt_ms", "TBT — ukupno vrijeme blokiranja")]
 
-def lighthouse_sve():
+def lighthouse_sve(pobiranje_id=None):
     """Svi Lighthouse auditi iz baze; prazno ako tablice još nema."""
     if not DATABASE_URL:
         return []
@@ -610,11 +667,16 @@ def lighthouse_sve():
                     ).fetchone()["t"]:
                 return []
             return conn.execute(
-                "SELECT id,snapshot_id,ts,domena,url,status,final_url,"
-                "performance,accessibility,best_practices,seo,lcp_ms,cls,"
-                "tbt_ms,fcp_ms,si_ms,tti_ms,wcag,wcag_broj,"
-                "lighthouse_verzija,greska,trajanje_ms "
-                "FROM praprod_lighthouse ORDER BY ts DESC,id DESC").fetchall()
+                "SELECT s.id,s.snapshot_id,s.ts,s.domena,s.url,s.status,"
+                "s.final_url,s.performance,s.accessibility,s.best_practices,"
+                "s.seo,s.lcp_ms,s.cls,s.tbt_ms,s.fcp_ms,s.si_ms,s.tti_ms,"
+                "s.wcag,s.wcag_broj,s.lighthouse_verzija,s.greska,s.trajanje_ms,"
+                "cd.crawling_id FROM praprod_lighthouse s "
+                "LEFT JOIN page p ON p.id=s.page_id "
+                "LEFT JOIN crawling_domain cd ON cd.id=p.crawling_domain_id "
+                "WHERE (%s IS NULL OR cd.crawling_id=%s) "
+                "ORDER BY s.ts DESC,s.id DESC",
+                (pobiranje_id, pobiranje_id)).fetchall()
     except Exception:
         return []
 
@@ -747,7 +809,7 @@ def filtriraj_min_ocjena(redovi, auditi, vrsta="performance",
 
 # --- Nove .hr domene iz CT logova (praprod_nova_domena) ---
 
-def nove_domene_sve():
+def nove_domene_sve(pobiranje_id=None):
     """Sve domene viđene u CT logovima, najnovije prve; prazno bez tablice."""
     if not DATABASE_URL:
         return []
@@ -767,8 +829,13 @@ def nove_domene_sve():
                 "(WHERE c.izdavatelj IS NOT NULL) AS izdavatelji "
                 "FROM praprod_nova_domena d "
                 "LEFT JOIN praprod_ct_certifikat c ON c.domena=d.domena "
+                "WHERE (%s IS NULL OR d.domena IN (SELECT dom.domainname "
+                "FROM crawling_domain cd JOIN domain_history dh "
+                "ON dh.id=cd.domain_history_id JOIN domains dom "
+                "ON dom.id=dh.domain_id WHERE cd.crawling_id=%s)) "
                 "GROUP BY d.domena "
-                "ORDER BY d.prvi_put_videno DESC,d.domena").fetchall()
+                "ORDER BY d.prvi_put_videno DESC,d.domena",
+                (pobiranje_id, pobiranje_id)).fetchall()
     except Exception:
         return []
 
@@ -821,7 +888,7 @@ def statistika_novih_domena(redovi):
 # uz svaki graf ide tablica s istim brojevima (pristupacnost).
 
 JAVNI_TEKST = {
- "hr": {"naslov": "PRAPROD — javni pregled .hr domene",
+ "hr": {"pobiranje": "Pobiranje", "naslov": "PRAPROD — javni pregled .hr domene",
   "podnaslov": "Praćenje i analiza promjena na .hr domeni (projekt 581-UNIOS-66). Agregatni podaci dnevnog pobiranja uzorka naslovnica, bez pojedinačnih domena.",
   "domena": "Domene u uzorku", "snapshotova": "Snapshotova ukupno",
   "dana": "Dana pobiranja", "http200": "Dostupno (HTTP 200)",
@@ -847,7 +914,7 @@ JAVNI_TEKST = {
   "azurirano": "Podaci do", "bez_podataka": "Još nema podataka pobiranja.",
   "preskoci": "Preskoči na sadržaj", "vrijednost": "Broj domena",
   "json": "Strojno čitljivi agregati (JSON)"},
- "en": {"naslov": "PRAPROD — public overview of the .hr domain",
+ "en": {"pobiranje": "Crawling", "naslov": "PRAPROD — public overview of the .hr domain",
   "podnaslov": "Tracking and analysing changes in the .hr domain (project 581-UNIOS-66). Aggregate data from daily sampling of homepages, without individual domains.",
   "domena": "Domains in sample", "snapshotova": "Snapshots total",
   "dana": "Sampling days", "http200": "Reachable (HTTP 200)",
@@ -991,7 +1058,7 @@ def _javna_tablica(naslov, brojac, t):
             f'<th scope="col">{e(t["vrijednost"])}</th></tr>{redovi}'
             f'</table></div></section>')
 
-def javna_stranica(podaci, lang="hr"):
+def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
     t = JAVNI_TEKST.get(lang, JAVNI_TEKST["hr"])
     lang = lang if lang in JAVNI_TEKST else "hr"
     drugi = "en" if lang == "hr" else "hr"
@@ -1031,9 +1098,19 @@ def javna_stranica(podaci, lang="hr"):
     nove_redovi = "".join(
         f'<tr><td>{e(x["dan"])}</td><td>{x["ukupno"]}</td>'
         f'<td>{x["izvan_uzorka"]}</td></tr>' for x in nove["po_danu"])
-    sadrzaj = f"""<h1>{e(t['naslov'])}</h1><p>{e(t['podnaslov'])}</p>
+    odabir = ""
+    if pobiranja:
+        opcije = "".join(
+            f'<option value="{p["id"]}"'
+            f'{" selected" if p["id"] == odabrano else ""}>{e(p["name"])}</option>'
+            for p in pobiranja)
+        odabir = (f'<form method="get" action="/javno">'
+                  f'<input type="hidden" name="lang" value="{lang}">'
+                  f'<label>{e(t["pobiranje"])} <select name="pobiranje" '
+                  f'onchange="this.form.submit()">{opcije}</select></label></form>')
+    sadrzaj = f"""<h1>{e(t['naslov'])}</h1><p>{e(t['podnaslov'])}</p>{odabir}
 <p class="meta">{e(t['azurirano'])}: {e(podaci['podaci_do'])} ·
-<a href="/javno.json">{e(t['json'])}</a></p>
+<a href="/javno.json{("?pobiranje=" + str(odabrano)) if odabrano else ""}">{e(t['json'])}</a></p>
 {f'<p class="greska">{e(t["bez_podataka"])}</p>' if not podaci['domena'] else ''}
 <div class="kartice">{kartice}</div>
 <div class="detalji">{_javna_tablica(t['statusi'], podaci['statusi'], t)}
@@ -1136,6 +1213,19 @@ class Handler(BaseHTTPRequestHandler):
             return ""
         return slug_iz_kolacica(urllib.parse.unquote(c["strucnjak"].value))
 
+    def _pobiranje_id(self):
+        """Globalno odabrano pobiranje iz kolačića (ADR 0032)."""
+        pobiranja = pobiranja_sva()
+        c = SimpleCookie(self.headers.get("Cookie", ""))
+        try:
+            odabrano = int(c["pobiranje"].value) if "pobiranje" in c else None
+        except ValueError:
+            odabrano = None
+        if odabrano not in {p["id"] for p in pobiranja}:
+            odabrano = zadano_pobiranje(pobiranja)
+        self._pobiranja = pobiranja
+        return odabrano
+
     def _jezik(self):
         c = SimpleCookie(self.headers.get("Cookie", ""))
         vrijednost = c["jezik"].value if "jezik" in c else ""
@@ -1161,6 +1251,16 @@ class Handler(BaseHTTPRequestHandler):
                 ("/dokumenti", "nav_dokumenti"), ("/rag", "nav_rag"),
                 ("/posluzitelj", "nav_posluzitelj"),
                 ("/sifrarnici", "nav_sifrarnici"))]
+        pid = getattr(self, "_pid", None)
+        opcije_pob = "".join(
+            f'<option value="{p["id"]}"{" selected" if p["id"] == pid else ""}>'
+            f'{e(p["name"])} ({e(p["status"])})</option>'
+            for p in getattr(self, "_pobiranja", []))
+        odabir_pob = (f'<form method="get" action="/odabir-pobiranja">'
+                      f'<label>{i18n.t("pobiranje_odabir", lang)} '
+                      f'<select name="id" onchange="this.form.submit()">'
+                      f'{opcije_pob}</select></label></form>'
+                      if opcije_pob else "")
         nav = "".join(
             f'<a href="{u}" class="{"aktivno" if aktivno == u else ""}">{n}'
             f'{f"<span class=broj>{b}</span>" if b != "" else ""}</a>' for u, n, b in stavke)
@@ -1171,7 +1271,7 @@ class Handler(BaseHTTPRequestHandler):
 <div class="okvir"><aside><div class="logo">{branding.LOGO_HTML}</div>
 <div class="podlogo">{i18n.t("podlogo", lang)}</div><nav aria-label="{i18n.t("glavni_izbornik", lang)}">{nav}</nav>
 <div class="dno">{i18n.t("projekt", lang)}</div></aside>
-<main><header><form method="get" action="/tvrdnje" role="search">
+<main><header>{odabir_pob}<form method="get" action="/tvrdnje" role="search">
 <input type="search" name="q" value="{e(q)}" placeholder="{i18n.t("pretraga", lang)}"
 aria-label="{i18n.t("pretraga_oznaka", lang)}"></form>
 <div class="napredak-omot"><strong>{st['obradeno']}/{st['ukupno']} {i18n.t('obradeno', lang)} ({postotak} %)</strong>
@@ -1255,9 +1355,20 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                                     "Set-Cookie": "strucnjak=; Path=/; Max-Age=0; HttpOnly"})
             return
         if url.path in ("/javno", "/javno.json"):
-            snapshotovi, _ = snapshot_svi()
-            podaci = javni_podaci(snapshotovi, lighthouse_sve(),
-                                  nove_domene_sve())
+            pobiranja = pobiranja_sva()
+            try:
+                pid = int(par.get("pobiranje", ""))
+            except ValueError:
+                pid = None
+            if pid not in {p["id"] for p in pobiranja}:
+                pid = javno_zadano_pobiranje(pobiranja)
+            snapshotovi, _ = snapshot_svi(pid)
+            podaci = javni_podaci(snapshotovi, lighthouse_sve(pid),
+                                  nove_domene_sve(pid))
+            odabrano = next((p for p in pobiranja if p["id"] == pid), None)
+            podaci["pobiranje"] = ({"id": odabrano["id"],
+                                    "naziv": odabrano["name"]}
+                                   if odabrano else None)
             zag = {"Cache-Control": "public, max-age=300",
                    "X-Content-Type-Options": "nosniff"}
             if url.path == "/javno.json":
@@ -1265,13 +1376,29 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                               tip="application/json; charset=utf-8",
                               zaglavlja=zag)
             else:
-                self._posalji(javna_stranica(podaci, par.get("lang", "hr")),
+                self._posalji(javna_stranica(podaci, par.get("lang", "hr"),
+                                         pobiranja, pid),
                               zaglavlja=zag)
             return
         if not slug:
             self._posalji(self._prijava_stranica())
             return
-        sve = moje_tvrdnje(tvrdnje(), slug)
+        if url.path == "/odabir-pobiranja":
+            pobiranja = pobiranja_sva()
+            try:
+                pid = int(par.get("id", ""))
+            except ValueError:
+                pid = None
+            if pid not in {p["id"] for p in pobiranja}:
+                pid = zadano_pobiranje(pobiranja)
+            cilj = self.headers.get("Referer") or "/"
+            self._posalji("", 303, {
+                "Location": cilj,
+                "Set-Cookie": f"pobiranje={pid}; Path=/; Max-Age=31536000; "
+                              "SameSite=Lax"})
+            return
+        self._pid = self._pobiranje_id()
+        sve = moje_tvrdnje(tvrdnje(self._pid), slug)
         odg = odgovori_za_prikaz(slug, sve)
         if url.path == "/":
             self._nadzorna(slug, sve, odg)
@@ -1311,7 +1438,7 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                     url.path, sve, odg))
             else:
                 try:
-                    sadrzaj = upravljanje_ui.EKRANI[url.path](par, lang)
+                    sadrzaj = upravljanje_ui.EKRANI[url.path](par, lang, self._pid)
                 except Exception as ex:
                     sadrzaj = f'<p class="greska">{e(ex)}</p>'
                 self._posalji(self._okvir(slug, i18n.t("upravljanje", lang),
@@ -1326,9 +1453,10 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
             # stručnjak izvozi samo svoje odgovore, admin sve
             c = baza()
             if je_admin(slug):
-                redovi = c.execute(
+                redovi = [r for r in c.execute(
                     "SELECT tvrdnja_id,strucnjak,odluka,ispravak,ts FROM odgovori "
                     "ORDER BY ts").fetchall()
+                    if r[0] in {t["id"] for t in sve}]
             else:
                 redovi = c.execute(
                     "SELECT tvrdnja_id,strucnjak,odluka,ispravak,ts FROM odgovori "
@@ -1408,8 +1536,13 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                     "coalesce(sum(html_errors),0) AS html_greske, "
                     "coalesce(sum(css_errors),0) AS css_greske, "
                     "coalesce(sum(html_warnings+css_warnings),0) AS upozorenja "
-                    "FROM page_w3c_result").fetchone()
-                uvjeti, parametri = ["TRUE"], []
+                    "FROM page_w3c_result r JOIN page p ON p.id=r.page_id "
+                    "JOIN crawling_domain cd ON cd.id=p.crawling_domain_id "
+                    "WHERE (%s IS NULL OR cd.crawling_id=%s)",
+                    (self._pid, self._pid)).fetchone()
+                uvjeti, parametri = ["(%s IS NULL OR p.crawling_domain_id IN "
+                                     "(SELECT id FROM crawling_domain "
+                                     "WHERE crawling_id=%s))"], [self._pid, self._pid]
                 if vrsta:
                     uvjeti.append("e.kind=%s"); parametri.append(vrsta)
                 if tip:
@@ -1471,10 +1604,13 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
             from psycopg.rows import dict_row
             with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
                 agregati = conn.execute(
-                    "SELECT count(DISTINCT crawling_domain_id) AS domene, "
-                    "count(DISTINCT crawling_domain_id) FILTER "
+                    "SELECT count(DISTINCT q.crawling_domain_id) AS domene, "
+                    "count(DISTINCT q.crawling_domain_id) FILTER "
                     "(WHERE pq_supported) AS spremne, count(*) AS mjerenja "
-                    "FROM domain_pq_tls").fetchone()
+                    "FROM domain_pq_tls q JOIN crawling_domain cd "
+                    "ON cd.id=q.crawling_domain_id "
+                    "WHERE (%s IS NULL OR cd.crawling_id=%s)",
+                    (self._pid, self._pid)).fetchone()
                 redovi = conn.execute(
                     "SELECT d.domainname, q.hostname, q.measured_at, "
                     "q.tls_version, q.cipher, q.pq_supported, q.pq_groups, "
@@ -1485,8 +1621,9 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                     "JOIN domain_history dh ON dh.id=cd.domain_history_id "
                     "JOIN domains d ON d.id=dh.domain_id "
                     "WHERE (%s='' OR d.domainname ILIKE %s) "
+                    "AND (%s IS NULL OR cd.crawling_id=%s) "
                     "ORDER BY q.measured_at DESC LIMIT 200",
-                    (q, f"%{q}%")).fetchall()
+                    (q, f"%{q}%", self._pid, self._pid)).fetchall()
         except Exception as ex:
             greska = str(ex)
         kartice = "".join(
@@ -1517,7 +1654,7 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                                   sadrzaj, "/postkvantna", sve, odg))
 
     def _snimka_datoteka(self, id_tekst):
-        snimka = next((x for x in snimke_sve()
+        snimka = next((x for x in snimke_sve(self._pid)
                        if str(x["id"]) == id_tekst), None)
         putanja = putanja_snimke(snimka.get("datoteka")) if snimka else None
         if not putanja or not os.path.isfile(putanja):
@@ -1556,7 +1693,7 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                 f"<td>{x['obradeno']} ({x['postotak']} %)</td><td>{x['tocno']}</td>"
                 f"<td>{x['netocno']}</td><td>{x['ispravak']}</td>"
                 f"<td>{x['neobradeno']}</td></tr>"
-                for x in statistika_po_strucnjaku(tvrdnje(), odgovori_svi()))
+                for x in statistika_po_strucnjaku(tvrdnje(self._pid), odgovori_svi()))
             admin_panel = (
                 "<div class='panel' style='margin-top:1.4rem'>"
                 "<h2>Paketi po stručnjaku (admin)</h2><div class='tab-omot'><table>"
@@ -1568,7 +1705,7 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
         naslov_paketa = ("Svi paketi tvrdnji" if je_admin(slug) else
                          f"Vaš paket: {STRUCNJACI[slug][1]}")
         try:
-            panel_poslova = poslovi_ploca.panel(self._jezik())
+            panel_poslova = poslovi_ploca.panel(self._jezik(), wave_id=self._pid)
         except Exception as ex:
             panel_poslova = f'<p class="greska">{e(ex)}</p>'
         sadrzaj = (f"<h1>Nadzorna ploča</h1>{panel_poslova}<p>{e(naslov_paketa)} — "
@@ -1666,7 +1803,7 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                        f'tvrdnju ocjenjuje {e(ime_strucnjaka(t.get("strucnjak","")))}; '
                        f'kao admin je vidite, ali je ne ocjenjujete umjesto '
                        f'stručnjaka.</div>')
-        snimka_tvrdnje = (next((x for x in snimke_sve()
+        snimka_tvrdnje = (next((x for x in snimke_sve(self._pid)
                                 if x.get("id") == t.get("snimka_id")), None)
                           if t.get("snimka_id") else None)
         sadrzaj = f"""<h1>Tvrdnja {tid}</h1><div class="raspored">
@@ -1718,12 +1855,12 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
 <button>Prikaži</button></form>"""
 
     def _pobiranje(self, slug, sve, odg, par):
-        svi, greska = snapshot_svi()
+        svi, greska = snapshot_svi(self._pid)
         najnoviji = najnoviji_po_domeni(svi)
         rez = filtriraj_pobiranje(najnoviji, par.get("q", ""), par.get("kategorija", ""),
                                   par.get("status", ""), par.get("robots", ""),
                                   par.get("tehnologija", ""))
-        auditi = lighthouse_sve()
+        auditi = lighthouse_sve(self._pid)
         try:
             min_ocjena = int(par["min_ocjena"]) if par.get("min_ocjena") else None
         except ValueError:
@@ -1779,7 +1916,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
         self._posalji(self._okvir(slug, "Pobiranje", sadrzaj, "/pobiranje", sve, odg))
 
     def _pobiranje_detalj(self, slug, sve, odg, par, domena):
-        svi, greska = snapshot_svi()
+        svi, greska = snapshot_svi(self._pid)
         povijest = [r for r in svi if r["domena"] == domena]
         if not povijest:
             self._posalji(self._okvir(slug, "Pobiranje",
@@ -1791,7 +1928,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
         rez = filtriraj_pobiranje(najnoviji, par.get("q", ""), par.get("kategorija", ""),
                                   par.get("status", ""), par.get("robots", ""),
                                   par.get("tehnologija", ""))
-        auditi = lighthouse_sve()
+        auditi = lighthouse_sve(self._pid)
         try:
             min_ocjena = int(par["min_ocjena"]) if par.get("min_ocjena") else None
         except ValueError:
@@ -1824,7 +1961,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
             f'<td class="mono">{e((x["sadrzaj_hash"] or "")[:16])}</td>'
             f'<td>{x["embedding_dim"] or "—"}</td><td>{e(x["greska"])}</td></tr>'
             for x in povijest)
-        snimke = snimke_sve()
+        snimke = snimke_sve(self._pid)
         snimka = (snimka_za_snapshot(snimke, r.get("id"))
                   or najnovija_snimka(snimke, domena))
         audit = (lighthouse_za_snapshot(auditi, r.get("id"))
@@ -1863,7 +2000,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
         self._posalji(self._okvir(slug, domena, sadrzaj, "/pobiranje", sve, odg))
 
     def _pobiranje_statistika(self, slug, sve, odg):
-        svi, greska = snapshot_svi()
+        svi, greska = snapshot_svi(self._pid)
         najnoviji = najnoviji_po_domeni(svi)
         st = statistika_pobiranja(svi, najnoviji)
         def tablica(naslov, brojac):
@@ -1876,7 +2013,7 @@ var tr=document.querySelector('.popis .trenutna');if(tr)tr.scrollIntoView({{bloc
                 ("Domene", st["domena"]), ("Snapshotova", st["snapshotova"]),
                 ("Dana pobiranja", st["dana"]), ("HTTP 200", st["http200"]),
                 ("TLS 1.3", st["tls13"]), ("S embeddingom", st["embedding"])])
-        lh = statistika_lighthouse(lighthouse_sve())
+        lh = statistika_lighthouse(lighthouse_sve(self._pid))
         def prosjek(polje):
             v = lh["prosjeci"][polje]
             return f"{v:.1f}".replace(".", ",") if v is not None else "—"
@@ -1913,7 +2050,7 @@ bez WCAG prekršaja: <strong>{lh['wcag_bez_preksaja']}</strong> domena.</p>
                                   "/pobiranje", sve, odg))
 
     def _pobiranje_izvoz(self, par, csv_format):
-        svi, _ = snapshot_svi()
+        svi, _ = snapshot_svi(self._pid)
         rez = filtriraj_pobiranje(najnoviji_po_domeni(svi), par.get("q", ""),
                                   par.get("kategorija", ""), par.get("status", ""),
                                   par.get("robots", ""), par.get("tehnologija", ""))
@@ -1945,7 +2082,7 @@ bez WCAG prekršaja: <strong>{lh['wcag_bez_preksaja']}</strong> domena.</p>
 
 
     def _promjene_podaci(self, par):
-        svi, greska = snapshot_svi()
+        svi, greska = snapshot_svi(self._pid)
         promjene, parovi, dani = promjene_iz_snapshota(svi)
         par_odabran = next((x for x in parovi if x["kljuc_poslije"] == par.get("dan")),
                            parovi[-1] if parovi else None)
@@ -2052,7 +2189,7 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
         self._posalji(self._okvir(slug, "Promjene", sadrzaj, "/promjene", sve, odg))
 
     def _promjena_detalj(self, slug, sve, odg, par, domena):
-        self._snimke_cache = snimke_sve()
+        self._snimke_cache = snimke_sve(self._pid)
         svi, greska, promjene, parovi, dani, par_odabran = self._promjene_podaci(par)
         kandidati = [p for p in promjene if p["domena"] == domena]
         p = next((x for x in kandidati
@@ -2130,7 +2267,7 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
                                   "/promjene", sve, odg))
 
     def _nove_domene(self, slug, sve, odg, par):
-        sve_nove = nove_domene_sve()
+        sve_nove = nove_domene_sve(self._pid)
         st = statistika_novih_domena(sve_nove)
         rez = filtriraj_nove_domene(sve_nove, par.get("q", ""),
                                     par.get("dan", ""), par.get("uzorak", ""))
@@ -2203,7 +2340,7 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
                                   "/nove-domene", sve, odg))
 
     def _nove_domene_izvoz(self, par, csv_format):
-        rez = filtriraj_nove_domene(nove_domene_sve(), par.get("q", ""),
+        rez = filtriraj_nove_domene(nove_domene_sve(self._pid), par.get("q", ""),
                                     par.get("dan", ""), par.get("uzorak", ""))
         stupci = ["domena", "prvi_put_videno", "zadnji_put_videno", "izvor",
                   "primjer_host", "u_uzorku", "broj_certifikata",

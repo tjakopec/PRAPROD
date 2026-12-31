@@ -61,25 +61,26 @@ def _broj(cur, sql, parametri=()):
     return int(red[0] or 0) if red else 0
 
 
-def _vrste_za_status(cur, status):
-    """Brojke po vrsti samo za pobiranja zadanog statusa (ADR 0027)."""
+def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
+    """Brojke po vrsti za status, jedno pobiranje ili bez njega (ADR 0032)."""
+    u=(status, wave_id, wave_id, iskljuci_id, iskljuci_id)
     assert status in ("active", "paused", "done")
     vrste = []
     vrste.append({
         "kljuc": "pobiranje",
         "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                            "JOIN crawling c ON c.id=cd.crawling_id "
-                           "AND c.job_crawl AND c.status=%s "
-                           "WHERE cd.status IN ('queued','running')", (status,)),
+                           "AND c.job_crawl AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
+                           "WHERE cd.status IN ('queued','running')", (u)),
         "radi": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                            "JOIN crawling c ON c.id=cd.crawling_id "
-                           "AND c.status=%s WHERE cd.status='running'",
-                      (status,)),
+                           "AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) WHERE cd.status='running'",
+                      (u)),
         "tempo_sat": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                                 "JOIN crawling c ON c.id=cd.crawling_id "
-                                "AND c.job_crawl AND c.status=%s WHERE cd.status='done' "
+                                "AND c.job_crawl AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) WHERE cd.status='done' "
                                 "AND cd.enddate > now() - interval '1 hour'",
-                           (status,))})
+                           (u))})
     ceka_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
                           "LEFT JOIN page p ON p.id=tc.page_id "
                           "LEFT JOIN document_text dt "
@@ -90,11 +91,11 @@ def _vrste_za_status(cur, status):
                           "p.crawling_domain_id IN (SELECT cd.id FROM "
                           "crawling_domain cd JOIN crawling c "
                           "ON c.id=cd.crawling_id WHERE c.job_embedding "
-                          "AND c.status=%s) "
+                          "AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s)) "
                           "OR pr.crawling_domain_id IN (SELECT cd.id FROM "
                           "crawling_domain cd JOIN crawling c "
                           "ON c.id=cd.crawling_id WHERE c.job_embedding "
-                          "AND c.status=%s))", (status, status))
+                          "AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s)))", (u+u))
     tempo_emb = 0
     try:
         tempo_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
@@ -106,11 +107,11 @@ def _vrste_za_status(cur, status):
                                "WHERE tc.embedded_at > now() - interval '1 hour' "
                                "AND (p.crawling_domain_id IN (SELECT cd.id "
                                "FROM crawling_domain cd JOIN crawling c "
-                               "ON c.id=cd.crawling_id AND c.job_embedding AND c.status=%s) "
+                               "ON c.id=cd.crawling_id AND c.job_embedding AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s)) "
                                "OR pr.crawling_domain_id IN (SELECT cd.id "
                                "FROM crawling_domain cd JOIN crawling c "
-                               "ON c.id=cd.crawling_id AND c.job_embedding AND c.status=%s))",
-                          (status, status))
+                               "ON c.id=cd.crawling_id AND c.job_embedding AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s)))",
+                          (u+u))
     except Exception:
         cur.connection.rollback()
     vrste.append({"kljuc": "embedding", "ceka": ceka_emb, "radi": 0,
@@ -126,40 +127,40 @@ def _vrste_za_status(cur, status):
                               "JOIN crawling_domain cd "
                               "ON cd.id=pr.crawling_domain_id "
                               "JOIN crawling c ON c.id=cd.crawling_id "
-                              "AND c.job_ocr AND c.status=%s "
+                              "AND c.job_ocr AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
                               "WHERE pr.is_document AND NOT EXISTS "
                               "(SELECT 1 FROM document_text dt WHERE "
                               "dt.page_resource_id=pr.id AND dt.status='done')",
-                         (status,))
+                         (u))
             tempo = _broj(cur, "SELECT count(*) FROM document_text dt "
                                "JOIN page_resource pr "
                                "ON pr.id=dt.page_resource_id "
                                "JOIN crawling_domain cd "
                                "ON cd.id=pr.crawling_domain_id "
                                "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.job_ocr AND c.status=%s "
+                               "AND c.job_ocr AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
                                "WHERE dt.extraction_method='vision-ocr' "
                                "AND dt.created_at > now() - interval '1 hour'",
-                          (status,))
+                          (u))
         else:
             ceka = _broj(cur, f"SELECT count(*) FROM page p "
                               "JOIN crawling_domain cd "
                               "ON cd.id=p.crawling_domain_id "
                               "JOIN crawling c ON c.id=cd.crawling_id "
-                              f"AND c.{stupac} AND c.status=%s "
+                              f"AND c.{stupac} AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
                               "WHERE p.status_code=200 AND p.robots_allowed "
                               f"AND (c.{uvjet}='sve' OR p.level=1) "
                               f"AND NOT EXISTS (SELECT 1 FROM {tablica} s "
                               "WHERE s.page_id=p.id AND s.status='ok')",
-                         (status,))
+                         (u))
             tempo = _broj(cur, f"SELECT count(*) FROM {tablica} s "
                                "JOIN page p ON p.id=s.page_id "
                                "JOIN crawling_domain cd "
                                "ON cd.id=p.crawling_domain_id "
                                "JOIN crawling c ON c.id=cd.crawling_id "
-                               f"AND c.{stupac} AND c.status=%s "
+                               f"AND c.{stupac} AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
                                "WHERE s.ts > now() - interval '1 hour'",
-                          (status,))
+                          (u))
         vrste.append({"kljuc": kljuc, "ceka": ceka, "radi": 0,
                       "tempo_sat": tempo})
     for v in vrste:
@@ -169,18 +170,28 @@ def _vrste_za_status(cur, status):
     return vrste
 
 
-def podaci_iz_baze(conn):
-    """Aktivno glavno; pauzirano/gotovo odvojeno za hide panele."""
+def podaci_iz_baze(conn, wave_id=None):
+    """Odabrano pobiranje glavno; ostalo pauzirano/gotovo u hide panelima."""
     with conn.cursor() as cur:
-        vrste = _vrste_za_status(cur, "active")
-        dodatno = {"pauzirano": _vrste_za_status(cur, "paused"),
-                   "gotovo": _vrste_za_status(cur, "done")}
+        if wave_id:
+            cur.execute("SELECT status FROM crawling WHERE id=%s", (wave_id,))
+            red = cur.fetchone()
+            status = red[0] if red else "active"
+            vrste = _vrste_za_status(cur, status, wave_id=wave_id)
+        else:
+            vrste = _vrste_za_status(cur, "active")
+        dodatno = {"pauzirano": _vrste_za_status(cur, "paused",
+                                                 iskljuci_id=wave_id),
+                   "gotovo": _vrste_za_status(cur, "done",
+                                              iskljuci_id=wave_id)}
         cur.execute(
             "SELECT date_trunc('hour', cd.enddate) AS sat, count(*) "
             "FROM crawling_domain cd JOIN crawling c "
-            "ON c.id=cd.crawling_id AND c.status='active' "
+            "ON c.id=cd.crawling_id AND (%s IS NULL OR c.id=%s) "
+            "AND (%s IS NOT NULL OR c.status='active') "
             "WHERE cd.status='done' AND cd.enddate > "
-            "now() - interval '24 hours' GROUP BY sat ORDER BY sat")
+            "now() - interval '24 hours' GROUP BY sat ORDER BY sat",
+            (wave_id, wave_id, wave_id))
         po_satu = [(str(r[0])[11:16], int(r[1])) for r in cur.fetchall()]
     return vrste, po_satu, dodatno
 
@@ -230,13 +241,13 @@ def _hide_panel(lang, naslov_kljuc, vrste):
             .replace(f"({ukupno:,})", "(" + f"{ukupno:,}".replace(",", ".") + ")"))
 
 
-def panel(lang, vrste=None, po_satu=None, dodatno=None):
+def panel(lang, vrste=None, po_satu=None, dodatno=None, wave_id=None):
     """HTML panel; bez podataka čita bazu (DATABASE_URL)."""
     if vrste is None:
         import os
         import psycopg
         with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-            vrste, po_satu, dodatno = podaci_iz_baze(conn)
+            vrste, po_satu, dodatno = podaci_iz_baze(conn, wave_id)
     uk = sazetak(vrste)
     napomena = (f' {e(i18n.t("poslovi_dio_nepoznat", lang))}'
                 if uk["ima_nepoznato"] else "")
@@ -253,7 +264,7 @@ def panel(lang, vrste=None, po_satu=None, dodatno=None):
 {e(i18n.t("poslovi_ceka", lang))} ·
 {e(i18n.t("poslovi_procjena", lang))}
 <strong>{e(oblikuj_trajanje(uk["procjena_sati"], lang))}</strong>{napomena}</p>
-<p class="meta">{e(i18n.t("poslovi_samo_aktivno", lang))} {e(i18n.t("poslovi_napomena", lang))}</p>
+<p class="meta">{e(i18n.t("poslovi_samo_odabrano", lang))} {e(i18n.t("poslovi_napomena", lang))}</p>
 <div class="tab-omot"><table><tr>
 <th>{e(i18n.t("vrsta", lang))}</th>
 <th style="text-align:right">{e(i18n.t("poslovi_ceka_stupac", lang))}</th>

@@ -60,12 +60,11 @@ def test_panel_samo_aktivno_hide_paneli():
 def test_ploca_upiti_samo_aktivno():
     korijen = os.path.join(os.path.dirname(__file__), "..")
     sadrzaj = open(os.path.join(korijen, "tvrdnje/poslovi_ploca.py")).read()
-    assert '_vrste_za_status(cur, "active")' in sadrzaj
-    assert '_vrste_za_status(cur, "paused")' in sadrzaj
-    assert '_vrste_za_status(cur, "done")' in sadrzaj
+    assert "_vrste_za_status(cur, status, wave_id=wave_id)" in sadrzaj
+    assert 'iskljuci_id=wave_id' in sadrzaj
     assert "c.status NOT IN" not in sadrzaj
 
-def test_ekran_red_samo_aktivno_glavno():
+def test_ekran_red_samo_odabrano_glavno():
     import contextlib
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
     import upravljanje_ui as ui
@@ -75,14 +74,14 @@ def test_ekran_red_samo_aktivno_glavno():
                 "last_error": None, "status": "queued",
                 "stranice_gotove": 0, "stranice": 0, "resursi": 0,
                 "dokumenti": 0, "priority": 0}
-    def list_jobs(conn, wave_status="", page=1, **kw):
-        pozivi.append(wave_status)
-        naziv = {"active": "aktivna.hr", "paused": "pauzirana.hr",
-                 "done": "gotova.hr"}[wave_status]
+    def list_jobs(conn, wave_status="", page=1, wave_id=None, **kw):
+        pozivi.append(wave_status or "odabrano")
+        naziv = {"odabrano": "aktivna.hr", "paused": "pauzirana.hr",
+                 "done": "gotova.hr"}[wave_status or "odabrano"]
         return {"items": [posao(naziv, wave_status)], "total": 1,
                 "page": 1, "pages": 1}
     ui._spoji = lambda: contextlib.nullcontext(object())
-    ui.api.live_status = lambda conn: {
+    ui.api.live_status = lambda conn, wave_id=None: {
         "poslovi_po_statusu": {"queued": 3, "running": 1},
         "pauzirano_po_statusu": {"queued": 1494},
         "gotovo_po_statusu": {"done": 649},
@@ -93,8 +92,8 @@ def test_ekran_red_samo_aktivno_glavno():
     for lang, pauza, gotovo in (("hr", "Pauzirano (1)", "Gotovo (1)"),
                                 ("en", "Paused (1)", "Finished (1)")):
         pozivi.clear()
-        html = ui.ekran_red({}, lang)
-        assert pozivi == ["active", "paused", "done"]
+        html = ui.ekran_red({}, lang, 10)
+        assert pozivi == ["odabrano", "paused", "done"]
         glavno, ostatak = html.split("<details", 1)
         assert "aktivna.hr" in glavno
         assert "pauzirana.hr" not in glavno and "gotova.hr" not in glavno

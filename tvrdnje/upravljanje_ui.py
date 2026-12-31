@@ -93,12 +93,12 @@ def _kategorije(conn):
 
 
 # ------------------------------------------------------------------ ekrani
-def ekran_domene(par, lang):
+def ekran_domene(par, lang, pobiranje_id=None):
     with _spoji() as conn:
         rez = api.list_domains(conn, search=par.get("q", ""),
                                category=par.get("kategorija", ""),
                                source=par.get("izvor", ""),
-                               page=int(par.get("page", 1) or 1))
+                               page=int(par.get("page", 1) or 1), wave_id=pobiranje_id)
         kategorije = _kategorije(conn)
     redovi = [f'<tr><td><strong>{e(d["domainname"])}</strong></td>'
               f'<td>{e(d["izvor"] or "")}</td><td>{e(d["kategorija"] or "")}</td>'
@@ -117,23 +117,22 @@ def ekran_domene(par, lang):
 {_stranicenje(par, rez, "/domene", lang)}"""
 
 
-def ekran_red(par, lang):
-    """Red poslova: glavno samo aktivno pobiranje (ADR 0027).
+def ekran_red(par, lang, pobiranje_id=None):
+    """Red poslova: glavno samo odabrano pobiranje (ADR 0032).
 
     Pauzirano i gotovo pobiranje su u zasebnim sklopivim (hide)
     panelima; ukupne brojke svih vremena su u panelu Gotovo.
     """
     zajednicko = dict(search=par.get("q", ""), status=par.get("status", ""),
-                      wave_id=int(par["val"]) if par.get("val") else None,
                       category=par.get("kategorija", ""))
     with _spoji() as conn:
-        uzivo = api.live_status(conn)
+        uzivo = api.live_status(conn, pobiranje_id)
         rez = api.list_jobs(conn, page=int(par.get("page", 1) or 1),
-                            wave_status="active", **zajednicko)
+                            wave_id=pobiranje_id, **zajednicko)
         rez_pauzirano = api.list_jobs(conn, wave_status="paused",
-                                      **zajednicko)
-        rez_gotovo = api.list_jobs(conn, wave_status="done", **zajednicko)
-        valovi = api.list_waves(conn, per_page=100)["items"]
+                                      wave_id_not=pobiranje_id, **zajednicko)
+        rez_gotovo = api.list_jobs(conn, wave_status="done",
+                                   wave_id_not=pobiranje_id, **zajednicko)
         kategorije = _kategorije(conn)
     kartice = "".join(
         f'<div class="kartica-stat"><div class="veliki">{n}</div>'
@@ -197,15 +196,13 @@ def ekran_red(par, lang):
         f'<div class="naziv">{e(k)}</div></div>'
         for k, v in uzivo["ukupno"].items())
     return f"""<h1>{i18n.t("nav_red", lang)} · {i18n.t("uzivo", lang)}</h1>
-<h2>{i18n.t("red_aktivno", lang)}</h2>
+<h2>{i18n.t("red_odabrano", lang)}</h2>
 <div class="kartice">{kartice}</div>
 <ul>{tijeku}</ul>
 {_filtri("/red", [("q", i18n.t("domena", lang), par.get("q", ""), None),
                   ("status", i18n.t("status", lang), par.get("status", ""),
                    [("", i18n.t("sve", lang))] + [(s, i18n.t(f"status_{s}", lang)) for s in
                     ("queued", "running", "paused", "done", "failed", "cancelled", "skipped")]),
-                  ("val", i18n.t("val", lang), par.get("val", ""),
-                   [("", i18n.t("sve", lang))] + [(v["id"], v["name"]) for v in valovi]),
                   ("kategorija", i18n.t("kategorija", lang), par.get("kategorija", ""),
                    [("", i18n.t("sve", lang))] + [(k["code"], k["name_hr"]) for k in kategorije])], lang)}
 {_tablica(zaglavlja, redovi(rez))}
@@ -216,13 +213,14 @@ def ekran_red(par, lang):
 <script>setTimeout(function(){{if(!document.querySelector('input:focus,textarea:focus'))location.reload();}},30000);</script>"""
 
 
-def ekran_stranice(par, lang):
+def ekran_stranice(par, lang, pobiranje_id=None):
     with _spoji() as conn:
         rez = api.list_pages(conn, search=par.get("q", ""),
                              job_id=int(par["posao"]) if par.get("posao") else None,
                              level=int(par["razina"]) if par.get("razina") else None,
                              status_code=int(par["http"]) if par.get("http") else None,
-                             page=int(par.get("page", 1) or 1))
+                             page=int(par.get("page", 1) or 1),
+                             wave_id=pobiranje_id)
     redovi = []
     for p in rez["items"]:
         uvlaka = "&nbsp;&nbsp;&nbsp;" * max(int(p["level"] or 1) - 1, 0)
@@ -244,11 +242,12 @@ def ekran_stranice(par, lang):
 {_stranicenje(par, rez, "/stranice", lang)}"""
 
 
-def ekran_dokumenti(par, lang):
+def ekran_dokumenti(par, lang, pobiranje_id=None):
     with _spoji() as conn:
         rez = api.list_documents(conn, search=par.get("q", ""),
                                  job_id=int(par["posao"]) if par.get("posao") else None,
-                                 page=int(par.get("page", 1) or 1))
+                                 page=int(par.get("page", 1) or 1),
+                                 wave_id=pobiranje_id)
     redovi = [f'<tr><td><a href="{e(d["resource_url"])}">{e(d["resource_url"])}</a><br>'
               f'<span class="meta">{e(d["local_path"] or "")}</span></td>'
               f'<td>{e(d["file_type"] or "")}</td>'
@@ -273,11 +272,11 @@ def _embedding_upita(upit):
         return json.load(r)["embeddings"][0]
 
 
-def ekran_rag(par, lang):
-    """RAG pretraga (ADR 0029): opcija sva pobiranja ili jedno, a
-    dostupna su samo završena pobiranja sa završenim embeddingom."""
+def ekran_rag(par, lang, pobiranje_id=None):
+    """RAG pretraga (ADR 0032): samo globalno odabrano pobiranje, i to
+    kad je završeno i embedding mu je završen (ADR 0029)."""
     upit = par.get("q", "").strip()
-    odabrano = par.get("pobiranje", "").strip()
+    odabrano = str(pobiranje_id) if pobiranje_id else ""
     rezultati, nacin, poruka = [], "", ""
     with _spoji() as conn:
         pobiranja = api.rag_pobiranja(conn)
@@ -311,8 +310,8 @@ def ekran_rag(par, lang):
               if redovi else
               (f'<p>{e(poruka or i18n.t("nema_rezultata", lang))}</p>'
                if upit or poruka else ""))
-    opcije = [("", i18n.t("rag_sva_pobiranja", lang))] + [
-        (str(r["id"]), r["name"]) for r in pobiranja]
+    opcije = [(str(r["id"]), r["name"]) for r in pobiranja
+              if str(r["id"]) == odabrano] or [("", "—")]
     return f"""<h1>{i18n.t("nav_rag", lang)}</h1>
 <p class="meta">{i18n.t("rag_upit", lang)}{" · " + e(nacin) if nacin else ""}</p>
 <p class="meta">{i18n.t("rag_opseg", lang)}</p>
@@ -322,7 +321,7 @@ def ekran_rag(par, lang):
 {tijelo}"""
 
 
-def ekran_posluzitelj(par, lang):
+def ekran_posluzitelj(par, lang, pobiranje_id=None):
     with _spoji() as conn:
         zadnje = api.latest_server_metric(conn) or {}
         povijest = api.list_server_metrics(conn, page=int(par.get("page", 1) or 1),
@@ -349,7 +348,7 @@ def ekran_posluzitelj(par, lang):
 <script>setTimeout(function(){{location.reload();}},60000);</script>"""
 
 
-def ekran_sifrarnici(par, lang):
+def ekran_sifrarnici(par, lang, pobiranje_id=None):
     with _spoji() as conn:
         kategorije = api.list_categories(conn, search=par.get("q", ""),
                                          per_page=100)["items"]

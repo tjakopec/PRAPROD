@@ -451,7 +451,8 @@ def delete_wave(conn, wave_id, potvrda, actor="sustav"):
 
 
 # ---------------------------------------------------------------- domene
-def list_domains(conn, search="", category="", source="", page=1, per_page=20):
+def list_domains(conn, search="", category="", source="", page=1, per_page=20,
+                 wave_id=None):
     uvjeti, parametri = ["TRUE"], []
     if search:
         uvjeti.append("d.domainname ILIKE %s"); parametri.append(f"%{search}%")
@@ -459,6 +460,8 @@ def list_domains(conn, search="", category="", source="", page=1, per_page=20):
         uvjeti.append("kat.code = %s"); parametri.append(category)
     if source:
         uvjeti.append("d.source = %s"); parametri.append(source)
+    if wave_id:
+        uvjeti.append("cd.crawling_id = %s"); parametri.append(wave_id)
     sql = (
         "SELECT d.id, d.domainname, d.source AS izvor, kat.code AS kategorija, "
         "count(DISTINCT cd.id) AS poslovi, max(cd.enddate) AS zadnje_pobiranje "
@@ -525,7 +528,7 @@ def import_domains_parovi(conn, wave_id, parovi, source="uvoz",
 
 
 # ---------------------------------------------------------------- red poslova
-def list_jobs(conn, search="", status="", wave_id=None, category="",
+def list_jobs(conn, search="", status="", wave_id=None, category="", wave_id_not=None,
               page=1, per_page=20, wave_status=""):
     uvjeti, parametri = ["TRUE"], []
     if search:
@@ -538,6 +541,8 @@ def list_jobs(conn, search="", status="", wave_id=None, category="",
         uvjeti.append("kat.code = %s"); parametri.append(category)
     if wave_status in STATUSI_VALA:
         uvjeti.append("c.status = %s"); parametri.append(wave_status)
+    if wave_id_not:
+        uvjeti.append("cd.crawling_id <> %s"); parametri.append(wave_id_not)
     sql = (
         "SELECT cd.id, cd.crawling_id, c.name AS val, c.status AS val_status, "
         "d.domainname, cd.realurl, "
@@ -599,7 +604,7 @@ def set_job_category(conn, job_id, category_code, actor="sustav"):
     return {"id": job_id, "category": category_code}
 
 
-def live_status(conn):
+def live_status(conn, wave_id=None):
     """Statusi uživo za nadzornu ploču sučelja."""
     with conn.cursor() as cur:
         def _po_statusu(val_status):
@@ -608,7 +613,12 @@ def live_status(conn):
                 "JOIN crawling c ON c.id=cd.crawling_id AND c.status=%s "
                 "GROUP BY cd.status", (val_status,))
             return {r[0]: r[1] for r in cur.fetchall()}
-        poslovi = _po_statusu("active")
+        if wave_id:
+            cur.execute("SELECT cd.status, count(*) FROM crawling_domain cd "
+                        "WHERE cd.crawling_id=%s GROUP BY cd.status", (wave_id,))
+            poslovi = {r[0]: r[1] for r in cur.fetchall()}
+        else:
+            poslovi = _po_statusu("active")
         pauzirano = _po_statusu("paused")
         gotovo = _po_statusu("done")
         cur.execute("SELECT status, count(*) FROM crawling GROUP BY status")
@@ -621,19 +631,38 @@ def live_status(conn):
             "FROM crawling_domain cd "
             "JOIN domain_history dh ON dh.id = cd.domain_history_id "
             "JOIN domains d ON d.id = dh.domain_id "
-            "JOIN crawling c ON c.id = cd.crawling_id AND c.status='active' "
-            "WHERE cd.status = 'running' ORDER BY cd.locked_at")
+            "JOIN crawling c ON c.id = cd.crawling_id "
+            "WHERE cd.status = 'running' AND (%s IS NULL OR cd.crawling_id=%s) "
+            "ORDER BY cd.locked_at", (wave_id, wave_id))
         stupci = [d.name for d in cur.description]
         u_tijeku = [dict(zip(stupci, r)) for r in cur.fetchall()]
+        w = "cd.crawling_id=%s" if wave_id else "TRUE"
+        wp = (wave_id,) if wave_id else ()
         cur.execute(
-            "SELECT (SELECT count(*) FROM page) AS stranice, "
-            "(SELECT count(*) FROM page_resource) AS resursi, "
-            "(SELECT count(*) FROM page_resource WHERE is_document) AS dokumenti, "
-            "(SELECT count(*) FROM document_text WHERE status='done') AS dokumenti_tekst, "
-            "(SELECT count(*) FROM text_chunk) AS chunkovi, "
-            "(SELECT count(*) FROM text_chunk WHERE embedding IS NOT NULL) AS embeddingi, "
-            "(SELECT count(*) FROM claim) AS tvrdnje, "
-            "(SELECT count(*) FROM claim_answer) AS odgovori")
+            "SELECT (SELECT count(*) FROM page p JOIN crawling_domain cd "
+            f" ON cd.id=p.crawling_domain_id WHERE {w}) AS stranice, "
+            "(SELECT count(*) FROM page_resource r JOIN crawling_domain cd "
+            f" ON cd.id=r.crawling_domain_id WHERE {w}) AS resursi, "
+            "(SELECT count(*) FROM page_resource r JOIN crawling_domain cd "
+            f" ON cd.id=r.crawling_domain_id WHERE r.is_document AND {w}) AS dokumenti, "
+            "(SELECT count(*) FROM document_text dt JOIN page_resource r "
+            " ON r.id=dt.page_resource_id JOIN crawling_domain cd "
+            f" ON cd.id=r.crawling_domain_id WHERE dt.status='done' AND {w}) AS dokumenti_tekst, "
+            "(SELECT count(*) FROM text_chunk tc LEFT JOIN page p ON p.id=tc.page_id "
+            " LEFT JOIN document_text dt ON dt.id=tc.document_text_id "
+            " LEFT JOIN page_resource r ON r.id=dt.page_resource_id "
+            " JOIN crawling_domain cd ON cd.id=coalesce(p.crawling_domain_id,"
+            f" r.crawling_domain_id) WHERE {w}) AS chunkovi, "
+            "(SELECT count(*) FROM text_chunk tc LEFT JOIN page p ON p.id=tc.page_id "
+            " LEFT JOIN document_text dt ON dt.id=tc.document_text_id "
+            " LEFT JOIN page_resource r ON r.id=dt.page_resource_id "
+            " JOIN crawling_domain cd ON cd.id=coalesce(p.crawling_domain_id,"
+            f" r.crawling_domain_id) WHERE tc.embedding IS NOT NULL AND {w}) AS embeddingi, "
+            "(SELECT count(*) FROM claim cl WHERE "
+            + ("cl.crawling_id=%s" if wave_id else "TRUE") + ") AS tvrdnje, "
+            "(SELECT count(*) FROM claim_answer ca JOIN claim cl ON cl.id=ca.claim_id WHERE "
+            + ("cl.crawling_id=%s" if wave_id else "TRUE") + ") AS odgovori",
+            wp*8)
         ukupno = dict(zip([d.name for d in cur.description], cur.fetchone()))
     return {"poslovi_po_statusu": poslovi, "pauzirano_po_statusu": pauzirano,
             "gotovo_po_statusu": gotovo, "valovi_po_statusu": valovi,
@@ -642,7 +671,7 @@ def live_status(conn):
 
 # ------------------------------------------------- stranice/dokumenti/RAG
 def list_pages(conn, search="", job_id=None, level=None, status_code=None,
-               page=1, per_page=20):
+               page=1, per_page=20, wave_id=None):
     uvjeti, parametri = ["TRUE"], []
     if search:
         uvjeti.append("(p.url ILIKE %s OR p.title ILIKE %s)")
@@ -653,6 +682,8 @@ def list_pages(conn, search="", job_id=None, level=None, status_code=None,
         uvjeti.append("p.level = %s"); parametri.append(level)
     if status_code:
         uvjeti.append("p.status_code = %s"); parametri.append(status_code)
+    if wave_id:
+        uvjeti.append("cd.crawling_id = %s"); parametri.append(wave_id)
     sql = (
         "SELECT p.id, p.crawling_domain_id, p.url, p.final_url, p.title, "
         "p.lang, p.level, p.status_code, p.robots_allowed, p.html_local_path, "
@@ -664,12 +695,15 @@ def list_pages(conn, search="", job_id=None, level=None, status_code=None,
     return _popis(conn, sql, parametri, page, per_page)
 
 
-def list_documents(conn, search="", job_id=None, page=1, per_page=20):
+def list_documents(conn, search="", job_id=None, page=1, per_page=20, wave_id=None):
     uvjeti, parametri = ["r.is_document = TRUE"], []
     if search:
         uvjeti.append("r.resource_url ILIKE %s"); parametri.append(f"%{search}%")
     if job_id:
         uvjeti.append("r.crawling_domain_id = %s"); parametri.append(job_id)
+    if wave_id:
+        uvjeti.append("r.crawling_domain_id IN (SELECT id FROM crawling_domain "
+                      "WHERE crawling_id = %s)"); parametri.append(wave_id)
     sql = (
         "SELECT r.id, r.crawling_domain_id, r.page_id, r.resource_url, "
         "r.file_type, r.file_size_bytes, r.local_path, r.status_code, "
@@ -782,7 +816,8 @@ def search_chunks(conn, query, page=1, per_page=20, crawling_id=None,
 
 
 # ---------------------------------------------------------------- tvrdnje
-def list_claims(conn, search="", expert_slug="", status="", page=1, per_page=20):
+def list_claims(conn, search="", expert_slug="", status="", page=1, per_page=20,
+                wave_id=None):
     uvjeti, parametri = ["TRUE"], []
     if search:
         uvjeti.append("(cl.claim_text ILIKE %s OR cl.domain_name ILIKE %s)")
@@ -791,9 +826,11 @@ def list_claims(conn, search="", expert_slug="", status="", page=1, per_page=20)
         uvjeti.append("e.slug = %s"); parametri.append(expert_slug)
     if status:
         uvjeti.append("cl.status = %s"); parametri.append(status)
+    if wave_id:
+        uvjeti.append("cl.crawling_id = %s"); parametri.append(wave_id)
     sql = (
         "SELECT cl.id, cl.legacy_id, cl.area, cl.domain_name, cl.url, "
-        "cl.claim_text, cl.evidence_text, cl.status, e.slug AS strucnjak, "
+        "cl.claim_text, cl.evidence_text, cl.status, cl.crawling_id, e.slug AS strucnjak, "
         "ca.decision AS odluka FROM claim cl "
         "LEFT JOIN expert e ON e.id = cl.expert_id "
         "LEFT JOIN claim_answer ca ON ca.claim_id = cl.id "
@@ -933,7 +970,7 @@ def status_oznaka(status, lang="hr"):
 
 # ---------------------------------------------------------------- W3C
 def list_w3c_results(conn, search="", valid=None, job_id=None,
-                     page=1, per_page=20):
+                     page=1, per_page=20, wave_id=None):
     uvjeti, parametri = ["TRUE"], []
     if search:
         uvjeti.append("p.url ILIKE %s"); parametri.append(f"%{search}%")
@@ -941,6 +978,9 @@ def list_w3c_results(conn, search="", valid=None, job_id=None,
         uvjeti.append("r.html_valid = %s"); parametri.append(bool(valid))
     if job_id:
         uvjeti.append("p.crawling_domain_id = %s"); parametri.append(job_id)
+    if wave_id:
+        uvjeti.append("p.crawling_domain_id IN (SELECT id FROM crawling_domain "
+                      "WHERE crawling_id = %s)"); parametri.append(wave_id)
     sql = (
         "SELECT r.id, r.page_id, p.url, p.title, r.html_valid, r.html_errors, "
         "r.html_warnings, r.css_valid, r.css_errors, r.css_warnings, "
@@ -951,7 +991,7 @@ def list_w3c_results(conn, search="", valid=None, job_id=None,
 
 
 def list_w3c_errors(conn, search="", kind="", type_="", page_id=None,
-                    page=1, per_page=20):
+                    page=1, per_page=20, wave_id=None):
     """Svaka W3C greška po stranici, filtri po vrsti (html/css) i tipu."""
     uvjeti, parametri = ["TRUE"], []
     if search:
@@ -963,6 +1003,9 @@ def list_w3c_errors(conn, search="", kind="", type_="", page_id=None,
         uvjeti.append("e.type = %s"); parametri.append(type_)
     if page_id:
         uvjeti.append("e.page_id = %s"); parametri.append(page_id)
+    if wave_id:
+        uvjeti.append("p.crawling_domain_id IN (SELECT id FROM crawling_domain "
+                      "WHERE crawling_id = %s)"); parametri.append(wave_id)
     sql = (
         "SELECT e.id, e.page_id, p.url, e.kind, e.type, e.subtype, e.message, "
         "e.line_no, e.column_no, e.extract, e.resource_url "
@@ -971,12 +1014,16 @@ def list_w3c_errors(conn, search="", kind="", type_="", page_id=None,
     return _popis(conn, sql, parametri, page, per_page)
 
 
-def w3c_aggregates(conn, job_id=None):
+def w3c_aggregates(conn, job_id=None, wave_id=None):
     """Agregati za dashboard: udio valjanih, prosjek grešaka, top greške."""
     uvjet, parametri = "", []
     if job_id:
         uvjet = "WHERE p.crawling_domain_id = %s"
         parametri = [job_id]
+    elif wave_id:
+        uvjet = ("WHERE p.crawling_domain_id IN (SELECT id FROM "
+                 "crawling_domain WHERE crawling_id = %s)")
+        parametri = [wave_id]
     with conn.cursor() as cur:
         cur.execute(
             "SELECT count(*) AS stranice, "

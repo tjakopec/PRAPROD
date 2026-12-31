@@ -30,18 +30,27 @@ def migriraj(conn, tvrdnje, odgovori):
                 continue
             expert_id = red[0]
             cur.execute(
+                "SELECT cd.crawling_id FROM crawling_domain cd "
+                "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+                "JOIN domains d ON d.id = dh.domain_id "
+                "WHERE d.domainname = %s ORDER BY cd.id DESC LIMIT 1",
+                (t.get("domena"),))
+            red = cur.fetchone()
+            if not red:
+                continue  # tvrdnja bez pobiranja se ne uvozi (ADR 0032)
+            cur.execute(
                 "INSERT INTO claim (legacy_id, expert_id, area, domain_name, "
-                "url, claim_text, evidence_text, source, status) VALUES "
-                "(%s,%s,%s,%s,%s,%s,%s,%s,'pending') "
+                "url, claim_text, evidence_text, source, status, crawling_id) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s) "
                 "ON CONFLICT (legacy_id) DO UPDATE SET "
                 "expert_id = EXCLUDED.expert_id, area = EXCLUDED.area, "
                 "domain_name = EXCLUDED.domain_name, url = EXCLUDED.url, "
                 "claim_text = EXCLUDED.claim_text, "
                 "evidence_text = EXCLUDED.evidence_text, "
-                "source = EXCLUDED.source RETURNING id, (xmax = 0)",
+                "source = EXCLUDED.source, crawling_id = EXCLUDED.crawling_id RETURNING id, (xmax = 0)",
                 (t["id"], expert_id, t.get("podrucje"), t.get("domena"),
                  t.get("url"), t.get("tvrdnja"), t.get("dokaz"),
-                 t.get("izvor_tip")))
+                 t.get("izvor_tip"), red[0]))
             claim_id, je_nova = cur.fetchone()
             statistika["tvrdnji"] += 1
             statistika["novih"] += 1 if je_nova else 0
