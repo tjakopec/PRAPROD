@@ -130,6 +130,8 @@ PRIJEVODI = {
     "velicina": {"hr": "Veličina", "en": "Size"},
     "tekst_status": {"hr": "Tekst", "en": "Text"},
     "znakova": {"hr": "znakova", "en": "characters"},
+    "trazi": {"hr": "Traži", "en": "Search"},
+    "upit_oznaka": {"hr": "Upit", "en": "Query"},
     "rag_upit": {"hr": "Upit za semantičku pretragu sadržaja stranica i dokumenata",
                  "en": "Query for semantic search over page and document content"},
     "rag_pobiranje": {"hr": "Pobiranje", "en": "Crawling"},

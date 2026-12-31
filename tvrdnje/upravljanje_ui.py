@@ -53,7 +53,7 @@ def _stranicenje(par, rezultat, putanja, lang):
     return '<p class="stranicenje">' + " · ".join(dijelovi) + "</p>"
 
 
-def _filtri(putanja, polja, lang):
+def _filtri(putanja, polja, lang, gumb_kljuc="pretraga_oznaka"):
     """polja: [(ime, oznaka, vrijednost, opcije|None)]"""
     dijelovi = []
     for ime, oznaka, vrijednost, opcije in polja:
@@ -67,7 +67,7 @@ def _filtri(putanja, polja, lang):
                 f'<label>{e(oznaka)} <input name="{ime}" value="{e(vrijednost)}"></label>')
     return (f'<form class="filtri" method="get" action="{putanja}">'
             + "".join(dijelovi)
-            + f'<button type="submit">{i18n.t("pretraga_oznaka", lang)}</button></form>')
+            + f'<button type="submit">{i18n.t(gumb_kljuc, lang)}</button></form>')
 
 
 def _tablica(zaglavlja, redovi):
@@ -314,8 +314,9 @@ def ekran_rag(par, lang):
     return f"""<h1>{i18n.t("nav_rag", lang)}</h1>
 <p class="meta">{i18n.t("rag_upit", lang)}{" · " + e(nacin) if nacin else ""}</p>
 <p class="meta">{i18n.t("rag_opseg", lang)}</p>
-{_filtri("/rag", [("q", i18n.t("pretraga_oznaka", lang), upit, None),
-                  ("pobiranje", i18n.t("rag_pobiranje", lang), odabrano, opcije)], lang)}
+{_filtri("/rag", [("q", i18n.t("upit_oznaka", lang), upit, None),
+                  ("pobiranje", i18n.t("rag_pobiranje", lang), odabrano, opcije)],
+         lang, gumb_kljuc="trazi")}
 {tijelo}"""
 
 
