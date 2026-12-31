@@ -199,3 +199,64 @@ def test_sifrarnici_ekran_i_akcija_cloud():
     assert 'action="/upravljanje/cloud-sustav"' in kod
     assert 'akcija == "cloud-sustav"' in kod
     assert "upsert_cloud_system" in kod
+
+
+def test_nedostupne_lokacije_panel_zatvoren_prije_domena_hr_en():
+    pobiranje = {"id": 17, "name": "Top 100", "status": "active",
+                 "levels_crawling": 1, "startdate": "2026-12-31",
+                 "enddate": None}
+    rez = {"items": [], "total": 0, "page": 1, "pages": 1}
+    nedostupne = [
+        {"host": "index.hr", "ip_address": "104.17.27.26",
+         "cloud_code": "cloudflare", "cloud_name_hr": "Cloudflare",
+         "cloud_name_en": "Cloudflare"},
+        {"host": "slobodnadalmacija.hr",
+         "ip_address": "104.19.215.82",
+         "cloud_code": "cloudflare", "cloud_name_hr": "Cloudflare",
+         "cloud_name_en": "Cloudflare"}]
+    hr = ui.prikazi_domene({}, "hr", pobiranje, rez, nedostupne)
+    assert "Nedostupne lokacije (2)" in hr
+    assert "index.hr" in hr and "104.17.27.26" in hr
+    assert "slobodnadalmacija.hr" in hr and "Cloudflare" in hr
+    # panel zatvoren na pocetku i prije naslova Domena
+    panel = hr.index("Nedostupne lokacije")
+    assert "<details" in hr[:panel]
+    assert "open" not in hr[hr.rindex("<details", 0, panel):panel]
+    assert panel < hr.index("<h2>Domene</h2>")
+    en = ui.prikazi_domene({}, "en", pobiranje, rez, nedostupne)
+    assert "Unavailable locations (2)" in en
+    assert "IP address" in en and "Cloud system" in en
+    # bez cloud domena panel ostaje, s porukom i nulom
+    hr = ui.prikazi_domene({}, "hr", pobiranje, rez, [])
+    assert "Nedostupne lokacije (0)" in hr
+    assert "nema domena na cloud sustavu" in hr
+
+
+def test_nedostupne_lokacije_sql():
+    upiti = []
+
+    class _Cur:
+        description = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, parametri=()):
+            upiti.append((sql, parametri))
+
+        def fetchall(self):
+            return []
+
+    class _Conn:
+        def cursor(self):
+            return _Cur()
+
+    api_podaci.nedostupne_lokacije_pobiranja(_Conn(), 17)
+    sql, parametri = upiti[0]
+    assert "JOIN cloud_system cs" in sql
+    assert "COALESCE(cd.cloud_system_id, geo.cloud_system_id)" in sql
+    assert "cd.alias_of_id IS NULL" in sql
+    assert "ip_address" in sql and parametri == (17,)

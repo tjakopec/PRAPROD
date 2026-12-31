@@ -38,3 +38,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0076 OCR greške: LibreOffice profil po konverziji, trajno nedostupno, SVG tekst
 - 0077 LDAP prijava: ldap.ffos.hr nema LDAPS ni StartTLS, pričuva običan LDAP 389
 - 0078 Tehnologije: šifrarnik, vezna tablica s dokazom, otisci webappanalyzer, samo naslovnica
+- 0079 Panel „Nedostupne lokacije“ na pregledu pobiranja prije popisa Domena (zatvoren)

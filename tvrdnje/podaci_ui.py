@@ -632,7 +632,35 @@ def ekran_pobiranja(par, lang):
 
 
 # ---------------------------------------------------------------- domene
-def prikazi_domene(par, lang, pobiranje, rez):
+def _panel_nedostupne_lokacije(nedostupne, lang):
+    """Zatvoren show/hide panel prije popisa Domena (ADR 0079):
+    domene/poddomene na cloud sustavu, IP na koji upućuju i cloud
+    sustav. Lokacija poslužitelja iza cloud sustava ne moze se
+    znati (ADR 0070), pa se ne crta na karti nego se navodi ovdje.
+    Panel je na početku zatvoren (details bez open)."""
+    nedostupne = nedostupne or []
+    redovi = []
+    for d in nedostupne:
+        naziv = (d.get("cloud_name_en") if lang == "en"
+                 else d.get("cloud_name_hr")) \
+            or d.get("cloud_name_hr") or d.get("cloud_code") or ""
+        redovi.append(
+            f'<tr><td><strong>{e(d.get("host") or "")}</strong></td>'
+            f'<td>{e(d.get("ip_address") or "")}</td>'
+            f'<td>{e(naziv)}</td></tr>')
+    sadrzaj = (
+        _tablica([i18n.t("domena", lang), i18n.t("ip_adresa", lang),
+                  i18n.t("stat_cloud", lang)], redovi, lang)
+        if redovi else
+        f'<p>{i18n.t("nedostupne_lokacije_nema", lang)}</p>')
+    return f"""<details class="panel">
+<summary><h2 style="display:inline">{i18n.t("nedostupne_lokacije", lang)} ({broj(len(nedostupne), lang)})</h2></summary>
+<p class="meta">{i18n.t("nedostupne_lokacije_opis", lang)}</p>
+{sadrzaj}
+</details>"""
+
+
+def prikazi_domene(par, lang, pobiranje, rez, nedostupne=None):
     putanja = f'/podaci/pobiranje/{pobiranje["id"]}'
     redovi = []
     for d in rez["items"]:
@@ -651,6 +679,7 @@ def prikazi_domene(par, lang, pobiranje, rez):
          (None, pobiranje["name"]))}
 <p class="meta">{_status(pobiranje["status"], lang)} · {i18n.t("razine", lang)} {pobiranje["levels_crawling"]} · {datum(pobiranje["startdate"], lang)} – {datum(pobiranje["enddate"], lang) or i18n.t("podaci_u_tijeku", lang)}</p>
 <p>{akcije_pobiranja(pobiranje, lang, putanja)}</p>
+{_panel_nedostupne_lokacije(nedostupne, lang)}
 <h2>{i18n.t("podaci_domene", lang)}</h2>
 {_filtri(putanja, [("q", i18n.t("podaci_pretraga_domene", lang),
                      par.get("q", ""), None),
@@ -673,7 +702,9 @@ def ekran_domene(par, lang, crawling_id):
             conn, crawling_id, search=par.get("q", ""),
             status=par.get("status", ""),
             page=int(par.get("page", 1) or 1))
-    return prikazi_domene(par, lang, pobiranje, rez)
+        nedostupne = api.nedostupne_lokacije_pobiranja(
+            conn, crawling_id)
+    return prikazi_domene(par, lang, pobiranje, rez, nedostupne)
 
 
 # ------------------------------------------- domena: stranice i poddomene

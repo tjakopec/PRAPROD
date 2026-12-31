@@ -423,6 +423,23 @@ PRIJEVODI = {
         "en": "The IP address of these domains belongs to a cloud "
               "system edge server, so the institution server "
               "location cannot be known and is not drawn on the map."},
+    "nedostupne_lokacije": {
+        "hr": "Nedostupne lokacije",
+        "en": "Unavailable locations"},
+    "nedostupne_lokacije_opis": {
+        "hr": "Lokacija poslužitelja ovih domena ne može se znati "
+              "jer su na cloud sustavu: IP adresa je rubnog "
+              "poslužitelja, a izvorni poslužitelj iza cloud sustava "
+              "namjerno je skriven.",
+        "en": "The server location of these domains cannot be "
+              "known because they are on a cloud system: the IP "
+              "address belongs to an edge server and the origin "
+              "server behind the cloud system is deliberately "
+              "hidden."},
+    "nedostupne_lokacije_nema": {
+        "hr": "U ovom pobiranju nema domena na cloud sustavu.",
+        "en": "This crawling has no domains on a cloud system."},
+    "ip_adresa": {"hr": "IP adresa", "en": "IP address"},
     "stat_registrirano": {"hr": "Registrirano (CARNET)", "en": "Registered (CARNET)"},
     "stat_tip_registranta": {"hr": "Tip registranta", "en": "Registrant type"},
     "stat_registrant": {"hr": "Registrant", "en": "Registrant"},

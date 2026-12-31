@@ -253,6 +253,34 @@ def cloud_domene_pobiranja(conn, ids):
     return cloud
 
 
+def nedostupne_lokacije_pobiranja(conn, crawling_id):
+    """Domene/poddomene pobiranja čija se lokacija poslužitelja ne
+    moze znati jer su na cloud sustavu (ADR 0070/0079): naziv
+    domene, IP adresa na koju upucuje (rubni poslužitelj) i cloud
+    sustav iz šifrarnika, za panel "Nedostupne lokacije" na
+    pregledu pobiranja prije popisa Domena. Oznaka vrijedi s
+    domene ili s IP-a (jednom po IP-u). Spojeni alias poslovi ne
+    navode se. Vraća popis redova sortiran po sustavu i domeni."""
+    return _svi(
+        conn,
+        "SELECT COALESCE(NULLIF(cd.normalized_host, ''), "
+        + _HOST_SQL + ") AS host, "
+        "COALESCE(cd.ipv4_address, cd.ipv6_address)::text "
+        "AS ip_address, cs.code AS cloud_code, "
+        "cs.name_hr AS cloud_name_hr, cs.name_en AS cloud_name_en "
+        "FROM crawling_domain cd "
+        "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+        "JOIN domains d ON d.id = dh.domain_id "
+        "LEFT JOIN ip_geolocation geo ON geo.ip_address = "
+        "COALESCE(cd.ipv4_address, cd.ipv6_address) "
+        "JOIN cloud_system cs ON cs.id = "
+        "COALESCE(cd.cloud_system_id, geo.cloud_system_id) "
+        "WHERE cd.crawling_id = %s "
+        "AND cd.alias_of_id IS NULL "
+        "ORDER BY cs.sort_order, cs.code, host",
+        (crawling_id,))
+
+
 def get_crawling(conn, crawling_id):
     return _jedan(conn,
                   "SELECT id, name, description, status, levels_crawling, "
