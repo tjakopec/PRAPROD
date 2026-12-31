@@ -222,3 +222,60 @@ gap:1rem;border-bottom:2px solid #cc2229;padding-bottom:.6rem;margin-bottom:.6re
 .karta-modal-zaglavlje h2{margin:0;font-size:1.4rem}
 .karta-modal-popis{list-style:none;margin:0;padding:0}
 .karta-modal-popis li{padding:.35rem 0;border-top:1px solid #e8e9ea}
+
+/* Javni dio (ADR 0068): hero, KPI s kontekstom, sekcije, metodologija */
+.javni-sadrzaj{max-width:1280px}
+.javni-hero{background:linear-gradient(135deg,#26282a,#3c3f41 62%,#7a1419);
+color:#fff;border-radius:22px;padding:2.2rem;margin-bottom:1rem;
+box-shadow:0 8px 28px rgba(38,40,42,.22)}
+.javni-hero h1{font-size:2.5rem;line-height:1.15;margin:.2rem 0 .8rem;max-width:22ch}
+.javni-eyebrow{color:#f5b301;font-weight:800;letter-spacing:.08em;
+text-transform:uppercase;margin:0}
+.javni-podnaslov{font-size:1.2rem;max-width:68ch;margin:0 0 1.2rem;color:#f0f0f1}
+.javne-oznake{display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:1.4rem}
+.javna-oznaka{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.35);
+border-radius:99px;padding:.35rem .95rem;font-weight:700;font-size:.98rem}
+.javna-traka{display:flex;gap:1rem;flex-wrap:wrap;align-items:end}
+.javni-odabir label{color:#fff;display:flex;flex-direction:column;gap:.4rem}
+.javni-odabir select{min-width:min(420px,86vw)}
+.javni-json{color:#fff;font-weight:800;border:2px solid rgba(255,255,255,.6);
+border-radius:14px;padding:.85rem 1.4rem;min-height:3.4rem;
+display:inline-flex;align-items:center;text-decoration:none}
+.javni-json:hover{border-color:#fff;background:rgba(255,255,255,.12)}
+.javna-navigacija{position:sticky;top:0;z-index:6;background:#f4f4f5;
+display:flex;gap:.5rem;flex-wrap:wrap;padding:.7rem 0;margin-bottom:1rem}
+.javna-navigacija a{background:#fff;border:2px solid #d9dadb;color:#26282a;
+border-radius:99px;padding:.55rem 1.1rem;font-weight:700;text-decoration:none}
+.javna-navigacija a:hover{border-color:#cc2229;color:#cc2229}
+.javne-kartice{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+.javna-kartica{border-top:6px solid #cc2229}
+.javna-kartica-pod{color:#6b6e70;font-weight:600;margin-top:.25rem}
+.javni-nalazi{border-left:8px solid #cc2229;margin-bottom:1.4rem}
+.javni-nalazi ul{margin:.4rem 0 0;padding-left:1.3rem;font-size:1.12rem}
+.javni-nalazi li{margin:.45rem 0}
+.javni-sekcija{font-size:1.7rem;margin:2rem 0 1rem;scroll-margin-top:5rem}
+.javni-panel{margin-bottom:1.4rem}
+.detalji .javni-panel{margin-bottom:0}
+.detalji{margin-bottom:1.4rem}
+.javni-stupac{display:grid;grid-template-columns:minmax(110px,1fr) 2fr 64px 58px;
+gap:.8rem;align-items:center;padding:.42rem 0;border-bottom:1px solid #eef0f0}
+.javni-stupac:last-of-type{border-bottom:0}
+.javni-stupac-naziv{font-weight:600;overflow-wrap:anywhere}
+.javni-stupac-traka{background:#e8e9ea;border-radius:99px;height:16px;overflow:hidden}
+.javni-stupac-traka span{display:block;height:16px;border-radius:99px;
+background:linear-gradient(90deg,#e05257,#cc2229)}
+.javni-stupac-broj{text-align:right;font-variant-numeric:tabular-nums}
+.javni-stupac-udio{color:#6b6e70;text-align:right;font-variant-numeric:tabular-nums}
+.javna-tablica{margin-top:.9rem}
+.javna-tablica summary{cursor:pointer;font-weight:700;color:#cc2229;padding:.4rem 0}
+.javni-koraci{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));
+gap:1rem;margin-bottom:1rem}
+.javni-korak{background:#f7f7f7;border-radius:14px;padding:1rem 1.1rem}
+.javni-korak h4{margin:0 0 .5rem;color:#cc2229}
+.javni-korak p{margin:0}
+.javna-metodologija h3{margin:1.4rem 0 .7rem}
+.javna-metodologija h3:first-child{margin-top:0}
+.javna-metodologija ul{padding-left:1.3rem}
+.javna-metodologija li{margin:.45rem 0}
+@media(max-width:640px){.javni-hero{padding:1.4rem}.javni-hero h1{font-size:2rem}
+.javni-stupac{grid-template-columns:minmax(90px,1fr) 1.2fr 52px 50px;gap:.5rem}}

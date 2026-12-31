@@ -49,7 +49,7 @@ def test_stranica_hr_en_pristupacna_bez_cdn():
 
 def test_prazno_stanje():
     p = app.javni_podaci([], [])
-    assert p["domena"] == 0 and "Još nema podataka" in app.javna_stranica(p)
+    assert p["domena"] == 0 and "Još nema dovršenog pobiranja" in app.javna_stranica(p)
 
 def test_javno_samo_dovrsena():
     pob = [{"id": 16, "name": "Nacrt", "status": "draft"},
@@ -66,8 +66,36 @@ def test_javna_stranica_domene_poddomene_stranice():
     hr = app.javna_stranica(p, "hr",
                             [{"id": 14, "name": "FFOS test #1",
                               "status": "done"}], 14)
-    assert "Još nema podataka" not in hr
+    assert "Još nema dovršenog pobiranja" not in hr
     for oznaka in ("Domene", "Poddomene", "Stranice", ">25<", ">368<"):
         assert oznaka in hr
     en = app.javna_stranica(p, "en")
     assert "Subdomains" in en and "Pages" in en
+
+
+def test_metodologija_iz_pobiranja_ne_fiksna():
+    p = app.javni_podaci([], [])
+    p.update({"domena": 9, "poddomena": 120, "stranice": 5432,
+              "snapshotova": 5432, "http200": 110, "tls13": 80,
+              "resursi": 20000, "dokumenti": 300,
+              "tls": {"TLSv1.3": 80, "TLSv1.2": 20},
+              "tehnologije": {"WordPress": 40},
+              "pq": {"mjereno": 50, "podrzano": 5},
+              "w3c": {"provjereno": 100, "html_valjano": 30,
+                      "css_valjano": 60},
+              "pobiranje_meta": {
+                  "naziv": "Sva HR sveučilišta",
+                  "pocetak": "2026-12-31 10:47", "kraj": "2027-01-02 08:00",
+                  "razine": 1,
+                  "vrste": ["pobiranje", "tehnologije", "lighthouse"],
+                  "opsezi": {"lighthouse": "naslovnice"}}})
+    hr, en = app.javna_stranica(p, "hr"), app.javna_stranica(p, "en")
+    for stranica in (hr, en):
+        assert "100 .hr domena" not in stranica
+        assert "100 .hr domains" not in stranica
+        assert "dnevno" not in stranica and "daily" not in stranica
+    assert "Sva HR sveučilišta" in hr and "Ključni nalazi" in hr
+    assert "WordPress" in hr and "do 1. razine" in hr
+    assert "pobiranje domena" in hr and "samo naslovnice" in hr
+    assert "Key findings" in en and "domain crawling" in en
+    assert "homepages only" in en and "Methodology and limitations" in en

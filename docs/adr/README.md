@@ -2,7 +2,6 @@
 
 Kratke odluke vlasnika i razlozi. Nova odluka = nova datoteka, stara se
 ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
-
 - 0001 Shema baze: vlasnikov database.sql izvor istine, migracije
 - 0002 Razina pobiranja i dokumenti izuzeti od razine
 - 0003 Sirovi HTML i datoteke uvijek na disk (content-addressed)
@@ -28,3 +27,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0066 Karta poslužitelja: popis domena lokacije i modal „Vidi sve“
 - 0067 Geolokacija IP-a: IP2Location LITE DB11 primarni izvor, DB-IP pričuva
 - 0068 Karta poslužitelja: „Vidi sve“ otvara modal (modal prije skripti, lijeno traženje)
+- 0068 Javni dio: novi UI/UX, metodologija iz odabranog pobiranja
