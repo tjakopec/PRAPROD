@@ -109,6 +109,7 @@ def test_stranica_snimka_lijevo_detalji_desno():
                 "snimka": {"id": 42, "status": "ok", "ts": "2026-12-30"}}
     html = ui.prikazi_stranicu({}, "hr", stranica, _rez([]))
     assert "/snimka/42" in html
+    assert '<a href="https://24sata.hr/" target="_blank" rel="noopener noreferrer">' in html
     assert html.index("Snimka stranice") < html.index("Detalji stranice")
     for tekst in ("24sata", "200", "120,6 kB", "WordPress", "W3C",
                   "Performance 51"):

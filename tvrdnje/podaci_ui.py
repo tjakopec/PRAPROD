@@ -420,7 +420,7 @@ def prikazi_stranicu(par, lang, stranica, dokumenti):
     detalji = "".join([
         _redak(i18n.t("naslov_stranice", lang),
                f'<strong>{e(stranica["title"] or "—")}</strong>'),
-        _redak("URL", f'<a href="{e(stranica["url"])}">{e(stranica["url"])}</a>'),
+        _redak("URL", f'<a href="{e(stranica["url"])}" target="_blank" rel="noopener noreferrer">{e(stranica["url"])}</a>'),
         _redak(i18n.t("status", lang),
                e(str(stranica["status_code"] or "—"))),
         _redak(i18n.t("velicina", lang),
