@@ -10,11 +10,12 @@ import podaci_ui as ui  # noqa: E402
 
 
 def test_globalni_stil_gumba():
-    assert "button{font:inherit;font-size:1.15rem" in app.STIL
-    assert "min-height:3.5rem" in app.STIL
-    assert "button[type=submit]{background:#cc2229" in app.STIL
-    assert ".gumb-opasni{" in app.STIL
-    assert ".obrazac-raspored{display:grid" in app.STIL
+    css = app.CSS_SADRZAJ.decode("utf-8")
+    assert "button{font:inherit;font-size:1.15rem" in css
+    assert "min-height:3.5rem" in css
+    assert "button[type=submit]{background:#cc2229" in css
+    assert ".gumb-opasni{" in css
+    assert ".obrazac-raspored{display:grid" in css
 
 
 def test_novo_pobiranje_lijevo_vrste_desno_podaci():

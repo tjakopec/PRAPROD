@@ -25,9 +25,12 @@ def test_eu_vidljivost_hr_en():
         assert "NextGenerationEU" in footer or "Next Generation EU" in footer
     assert "Financira Europska unija" in branding.EU_ALT["hr"]
     assert "Funded by the European Union" in branding.EU_ALT["en"]
-    # zaštitni prostor i minimalna istaknutost u stilu
-    assert "padding:1rem" in branding.EU_STIL
-    assert "min-width:230px" in branding.EU_STIL
+    # zaštitni prostor i minimalna istaknutost u vanjskom CSS-u (ADR 0025)
+    css = open(os.path.join(KORIJEN, "tvrdnje", "static", "praprod.css"),
+               encoding="utf-8").read()
+    assert ".eu-vidljivost{" in css
+    assert "padding:1rem" in css
+    assert "min-width:230px" in css
 
 
 def test_i18n_svi_kljucevi_na_oba_jezika():

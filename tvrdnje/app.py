@@ -43,6 +43,16 @@ except ImportError:  # pokretanje iz korijena repozitorija (testovi)
     from tvrdnje import (saml_prijava, branding, i18n, upravljanje_ui,
                          poslovi_ploca, podaci_ui)
 
+# Stil sucelja je vanjska datoteka (ADR 0025); hash u poveznici znaci
+# da promjena sadrzaja automatski daje novi URL, pa cache smije biti dug.
+CSS_PUT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                       "static", "praprod.css")
+with open(CSS_PUT, "rb") as _f:
+    CSS_SADRZAJ = _f.read()
+CSS_HASH = hashlib.sha256(CSS_SADRZAJ).hexdigest()[:12]
+CSS_LINK = (f'<link rel="stylesheet" '
+            f'href="/static/praprod.css?v={CSS_HASH}">')
+
 KOD = os.environ.get("TVRDNJE_KOD", "")
 KODOVI_ENV = os.environ.get("TVRDNJE_KODOVI", "")
 DATOTEKA = os.environ.get("TVRDNJE_DATOTEKA", "tvrdnje/tvrdnje-sve.jsonl")
@@ -1067,14 +1077,7 @@ def javna_stranica(podaci, lang="hr"):
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {branding.FAVICON_LINK}
 <meta name="description" content="{e(t['podnaslov'])}">
-<title>{e(t['naslov'])}</title><style>{STIL}{branding.EU_STIL}
-.graf{{width:100%;height:auto}}.svg-tekst{{font-size:13px;fill:#26282a}}
-.sr-only{{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
-.preskoci{{position:absolute;left:-9999px}}.preskoci:focus{{left:1rem;top:1rem;
-background:#fff;padding:.6rem 1rem;z-index:9}}
-.javni-vrh{{background:#3c3f41;color:#fff;padding:1rem 1.6rem;display:flex;
-justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:center}}
-.javni-vrh a{{color:#fff;font-weight:700}}</style></head><body>
+<title>{e(t['naslov'])}</title>{CSS_LINK}</head><body>
 <a class="preskoci" href="#sadrzaj">{e(t['preskoci'])}</a>
 <header class="javni-vrh"><span class="logo">{branding.LOGO_HTML}</span>
 <nav aria-label="Language / Jezik"><a href="/javno?lang={drugi}" hreflang="{drugi}">
@@ -1083,165 +1086,6 @@ justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:center}}
 <footer class="sadrzaj"><p class="meta">PRAPROD · 581-UNIOS-66</p>{branding.eu_footer(lang)}</footer></body></html>"""
 
 
-STIL = """
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;
-background:#f4f4f5;color:#26282a;font-size:18px;line-height:1.5}
-a{color:#cc2229}:focus-visible{outline:3px solid #f5b301;outline-offset:2px}
-input,select,textarea{font:inherit;font-size:1.15rem;line-height:1.4;color:#26282a;
-background:#fff;border:2px solid #c9cbcc;border-radius:14px;padding:.85rem 1.1rem;
-min-height:3.4rem;max-width:100%}
-input:focus,select:focus,textarea:focus{border-color:#cc2229;outline:none;
-box-shadow:0 0 0 4px #fbeaea}
-input[type=checkbox],input[type=radio]{width:1.5rem;height:1.5rem;min-height:0;
-padding:0;accent-color:#cc2229;vertical-align:-.3rem}
-input[type=file]{padding:.7rem 1rem;background:#f7f7f7}
-label{font-weight:600}
-button{font:inherit;font-size:1.15rem;font-weight:700;line-height:1.3;
-padding:.9rem 1.8rem;min-height:3.5rem;border:2px solid #c9cbcc;border-radius:14px;
-background:#f4f4f5;color:#26282a;cursor:pointer}
-button:hover{border-color:#cc2229;color:#cc2229}
-button[type=submit]{background:#cc2229;border-color:#cc2229;color:#fff}
-button[type=submit]:hover{filter:brightness(1.1);color:#fff}
-.gumb-opasni{background:#fff;border-color:#cc2229;color:#cc2229}
-.gumb-opasni:hover{background:#cc2229;color:#fff;filter:none}
-.obrazac{display:flex;flex-direction:column;gap:1.1rem}
-.obrazac-raspored{display:grid;grid-template-columns:minmax(300px,430px) 1fr;
-gap:1.8rem;align-items:start}
-.obrazac-stupac{display:flex;flex-direction:column;gap:1.1rem;min-width:0}
-.obrazac fieldset.vrste-poslova label{flex-wrap:wrap}
-.obrazac fieldset.vrste-poslova select{flex:1;min-width:190px}
-@media(max-width:900px){.obrazac-raspored{grid-template-columns:1fr}}
-.obrazac label{display:flex;flex-direction:column;gap:.45rem;font-size:1.1rem}
-.obrazac input,.obrazac select,.obrazac textarea{width:100%}
-.obrazac fieldset{border:2px solid #e8e9ea;border-radius:14px;padding:1.1rem 1.3rem;
-display:flex;flex-direction:column;gap:.9rem;margin:0}
-.obrazac legend{font-weight:800;font-size:1.15rem;padding:0 .5rem}
-.obrazac fieldset label{flex-direction:row;align-items:center;gap:.7rem}
-.obrazac fieldset label select{width:auto;flex:1}
-.obrazac-panel{max-width:1180px}
-.obrazac-gumbi{display:flex;gap:1rem;flex-wrap:wrap;align-items:center;margin:0}
-.gumb-primarni{display:inline-block;font-size:1.25rem;font-weight:800;padding:1rem 2.2rem;
-min-height:3.7rem;border:2px solid #cc2229;border-radius:14px;background:#cc2229;
-color:#fff;cursor:pointer;text-decoration:none}
-.gumb-primarni:hover{filter:brightness(1.1);color:#fff}
-.gumb-odustani{display:inline-block;font-size:1.2rem;font-weight:700;padding:.95rem 2rem;
-min-height:3.7rem;border:2px solid #c9cbcc;border-radius:14px;background:#f4f4f5;
-color:#26282a;text-decoration:none}
-.gumb-odustani:hover{border-color:#cc2229;color:#cc2229}
-.okvir{display:flex;min-height:100vh}
-aside{width:250px;flex:0 0 250px;background:linear-gradient(180deg,#3c3f41,#26282a);color:#fff;
-padding:1.4rem 1rem;display:flex;flex-direction:column;gap:.4rem;position:sticky;top:0;height:100vh}
-.logo{font-size:1.7rem;font-weight:800;letter-spacing:.04em}.logo span{color:#cc2229}
-.logo-slika{width:100%;max-width:230px;height:auto;background:#fff;border-radius:10px;padding:.45rem .6rem;display:block}
-.prijava .logo-slika{max-width:320px;margin:0 auto 1rem}
-.javni-vrh .logo-slika{max-width:280px}
-.podlogo{color:#d7d8d9;margin-bottom:1.6rem}
-aside nav{display:flex;flex-direction:column;gap:.35rem}
-aside nav a{color:#eeeeee;text-decoration:none;padding:.8rem 1rem;border-radius:12px;font-size:1.05rem}
-aside nav a:hover{background:#55585a}aside nav a.aktivno{background:#cc2229;color:#fff;font-weight:700}
-aside .broj{float:right;background:#f5b301;color:#26282a;border-radius:99px;padding:0 .55rem;font-weight:700}
-aside .dno{margin-top:auto;color:#d7d8d9;font-size:.9rem}
-main{flex:1;min-width:0;display:flex;flex-direction:column}
-header{background:#fff;border-bottom:1px solid #d9dadb;padding:.9rem 1.6rem;display:flex;
-align-items:center;gap:1.2rem;flex-wrap:wrap;position:sticky;top:0;z-index:5}
-header form{flex:1;min-width:220px}header input[type=search]{width:100%}
-.napredak-omot{min-width:220px;flex:1}.napredak{background:#e8e9ea;border-radius:99px;height:16px}
-.napredak div{background:linear-gradient(90deg,#cc2229,#cc2229);height:16px;border-radius:99px}
-.korisnik{font-weight:700}.odjava{background:#f4f4f5;border:2px solid #c9cbcc;border-radius:14px;
-padding:.85rem 1.6rem;min-height:3.5rem;display:inline-flex;align-items:center;
-text-decoration:none;color:#26282a;font-weight:700;font-size:1.1rem}
-.odjava:hover{border-color:#cc2229;color:#cc2229}
-.sadrzaj{padding:1.6rem;max-width:1500px;width:100%;margin:0 auto}
-h1{font-size:2rem;margin:.2rem 0 1rem}h2{margin-top:0}
-.kartice{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:1rem;margin-bottom:1.4rem}
-.kartica-stat{background:#fff;border-radius:18px;padding:1.2rem;box-shadow:0 2px 10px rgba(38,40,42,.08)}
-.kartica-stat .veliki{font-size:2.6rem;font-weight:800;line-height:1.1}
-.kartica-stat .naziv{color:#6b6e70;font-weight:600}
-.raspored{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:1.4rem;align-items:start}
-.raspored-stupac{display:grid;grid-template-columns:1fr;gap:1.4rem}
-.panel{background:#fff;border-radius:18px;padding:1.6rem;box-shadow:0 2px 10px rgba(38,40,42,.08)}
-.paneli-pobiranja{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:1.4rem;margin-bottom:1.4rem}
-.panel-pobiranje{display:flex;flex-direction:column;gap:.4rem}
-.panel-zaglavlje{display:flex;justify-content:space-between;align-items:start;gap:1rem}
-.panel-zaglavlje h3{margin:0;font-size:1.35rem}
-.panel-zaglavlje a{color:#26282a;text-decoration:none}
-.panel-zaglavlje a:hover{color:#cc2229;text-decoration:underline}
-.s-pobiranje-active{background:#dcf2e3;color:#145c28}
-.s-pobiranje-paused{background:#fdeeda;color:#8a5205}
-.s-pobiranje-done{background:#e8e9ea;color:#55585a}
-.s-pobiranje-draft{background:#e8edf4;color:#3d4a5c}
-.panel-statistika{display:grid;grid-template-columns:repeat(3,1fr);gap:.8rem;margin:.6rem 0}
-.panel-statistika .stat{background:#f7f7f7;border-radius:12px;padding:.7rem .9rem}
-.panel-statistika .stat-naziv{color:#6b6e70;font-weight:600;font-size:.9rem}
-.panel-statistika .stat-broj{font-size:1.6rem;font-weight:800;text-align:right}
-.panel-pobiranje .napredak{margin-top:.4rem}
-.panel-podnozje{border-top:1px solid #e8e9ea;padding-top:1rem;margin-top:auto;display:flex;gap:.8rem;flex-wrap:wrap;align-items:center}
-.panel-podnozje button{font-size:1.12rem;font-weight:700;padding:.85rem 1.6rem;min-height:3.5rem;border:2px solid #c9cbcc;border-radius:14px;background:#f4f4f5;color:#26282a;cursor:pointer}
-.panel-podnozje button:hover{border-color:#cc2229;color:#cc2229;filter:none}
-.panel-podnozje button.gumb-opasni{background:#fff;border-color:#cc2229;color:#cc2229}
-.panel-podnozje button.gumb-opasni:hover{background:#cc2229;color:#fff}
-.vrste{margin:.2rem 0}
-.oznaka{display:inline-block;background:#fbeaea;color:#cc2229;font-weight:700;border-radius:99px;
-padding:.2rem .8rem;margin-right:.4rem;font-size:.95rem}
-.tvrdnja-tekst{font-size:1.65rem;font-weight:700;line-height:1.35;margin:1rem 0}
-.dokaz{background:#f7f7f7;border-left:6px solid #cc2229;border-radius:10px;padding:1rem 1.2rem;margin:1rem 0}
-textarea{width:100%;min-height:7.5rem;resize:vertical}
-.gumbi{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin-top:1.2rem}
-.gumbi button{font-size:1.5rem;font-weight:800;padding:1.3rem .6rem;border:0;border-radius:16px;
-cursor:pointer;color:#fff}.gumbi button small{display:block;font-size:.95rem;font-weight:500;opacity:.9}
-.tocno{background:#1a7f37}.netocno{background:#c1271b}.ispravi{background:#e8890c}
-.gumbi button:hover{filter:brightness(1.1)}
-.navigacija{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-top:1.4rem}
-.navigacija a{background:#3c3f41;color:#fff;text-decoration:none;font-weight:700;font-size:1.2rem;
-padding:1rem 2rem;min-height:3.7rem;display:inline-flex;align-items:center;border-radius:14px}.navigacija a.onemoguceno{background:#c9cbcc;pointer-events:none}
-.popis{list-style:none;margin:0;padding:0;max-height:72vh;overflow:auto}
-.popis li a{display:block;text-decoration:none;color:#26282a;padding:.75rem .9rem;border-radius:12px;
-border:1px solid transparent}.popis li a:hover{background:#f7f7f7}
-.popis li a.trenutna{background:#fbeaea;border-color:#cc2229}
-.popis .meta{color:#6b6e70;font-size:.9rem}
-.tocka{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;margin-right:.5rem}
-.t-tocno{background:#1a7f37}.t-netocno{background:#c1271b}.t-ispravak{background:#e8890c}
-.t-neobradeno{background:#c9cbcc}
-table{width:100%;border-collapse:collapse;background:#fff;border-radius:14px;overflow:hidden}
-th,td{text-align:left;padding:.8rem 1rem;border-bottom:1px solid #e8e9ea;vertical-align:top}
-th{background:#3c3f41;color:#fff}
-.filtri{display:flex;gap:.8rem;flex-wrap:wrap;margin-bottom:1.2rem}
-.filtri label{display:flex;align-items:center;gap:.6rem}
-.filtri button{font-size:1.1rem;font-weight:700;padding:.85rem 1.6rem;min-height:3.4rem;border:0;border-radius:14px;
-background:#cc2229;color:#fff;cursor:pointer}
-.status-oznaka{font-weight:700;border-radius:99px;padding:.15rem .7rem;white-space:nowrap}
-.s-tocno{background:#dcf2e3;color:#145c28}.s-netocno{background:#fbe3e0;color:#8f1d12}
-.s-ispravak{background:#fdeeda;color:#8a5205}.s-neobradeno{background:#e8edf4;color:#6b6e70}
-.prijava{max-width:480px;margin:8vh auto;background:#fff;border-radius:20px;padding:2.2rem;
-box-shadow:0 4px 24px rgba(38,40,42,.15)}
-.prijava input{width:100%;font-size:1.25rem;margin:.3rem 0 1rem}
-.prijava button{width:100%;font-size:1.4rem;font-weight:800;padding:1rem;border:0;border-radius:14px;
-background:#1a7f37;color:#fff;cursor:pointer}
-.greska{background:#fbe3e0;color:#8f1d12;border-radius:12px;padding:1rem;font-weight:700}
-.prečaci{color:#6b6e70;text-align:center}
-.tab-omot{overflow-x:auto}.detalji{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:1.4rem;align-items:start}
-pre{white-space:pre-wrap;word-break:break-word;background:#f7f7f7;border-radius:12px;padding:1rem;font-size:.95rem;max-height:420px;overflow:auto}
-.tekst-okvir{max-height:480px;overflow:auto;background:#fbfcfe;border:1px solid #e8e9ea;border-radius:12px;padding:1rem}
-.mono{font-family:ui-monospace,monospace;font-size:.92rem;word-break:break-all}
-.s-200{background:#dcf2e3;color:#145c28}.s-bez{background:#fbe3e0;color:#8f1d12}
-.v-nestala{background:#fbe3e0;color:#8f1d12}.v-vratila-se{background:#dcf2e3;color:#145c28}
-.v-promijenjena{background:#fdeeda;color:#8a5205}.v-drift{background:#e6e0fb;color:#3d2a8a}
-.v-nova{background:#fbeaea;color:#cc2229}.drift-velik{font-weight:800;color:#3d2a8a}
-.snimka{max-width:100%;height:auto;border:1px solid #d9dadb;border-radius:12px;display:block}
-.opis-dizajna{white-space:pre-wrap;background:#f7f7f7;border-left:6px solid #cc2229;
-border-radius:10px;padding:1rem 1.2rem}
-.meta{color:#6b6e70;font-size:.95rem}
-details.panel>summary{cursor:pointer;margin-bottom:1rem}
-details.panel>summary h2{margin:0}
-.lh-ocjene{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1rem;margin-bottom:1.2rem}
-.lh-ocjena{border-radius:14px;padding:1rem;text-align:center;font-weight:700}
-.lh-broj{font-size:2.6rem;font-weight:800;line-height:1.1}
-.lh-dobra{background:#dcf2e3;color:#145c28}.lh-srednja{background:#fdeeda;color:#8a5205}
-.lh-losa{background:#fbe3e0;color:#8f1d12}.lh-bez{background:#e8edf4;color:#6b6e70}
-@media(max-width:1000px){.raspored{grid-template-columns:1fr}}
-@media(max-width:760px){.okvir{flex-direction:column}aside{width:auto;flex:none;height:auto;position:static}
-aside nav{flex-direction:row;flex-wrap:wrap}.gumbi{grid-template-columns:1fr}.sadrzaj{padding:1rem}}
-"""
 
 def e(x):
     return html.escape(str(x or ""))
@@ -1323,7 +1167,7 @@ class Handler(BaseHTTPRequestHandler):
         return f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {branding.FAVICON_LINK}
-<title>{e(naslov)} — PRAPROD</title><style>{STIL}{branding.EU_STIL}</style></head><body>
+<title>{e(naslov)} — PRAPROD</title>{CSS_LINK}</head><body>
 <div class="okvir"><aside><div class="logo">{branding.LOGO_HTML}</div>
 <div class="podlogo">{i18n.t("podlogo", lang)}</div><nav aria-label="{i18n.t("glavni_izbornik", lang)}">{nav}</nav>
 <div class="dno">{i18n.t("projekt", lang)}</div></aside>
@@ -1341,7 +1185,7 @@ aria-label="{i18n.t("pretraga_oznaka", lang)}"></form>
         return f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {branding.FAVICON_LINK}
-<title>{i18n.t('prijava_naslov', lang)}</title><style>{STIL}{branding.EU_STIL}</style></head><body>
+<title>{i18n.t('prijava_naslov', lang)}</title>{CSS_LINK}</head><body>
 <div class="prijava"><div class="logo">{branding.LOGO_HTML}</div>
 <p>{i18n.t('prijava_opis', lang)}</p>{i18n.prekidac(lang)}
 <p><a href="/prijava/aai" style="display:block;text-align:center;background:#3c3f41;
@@ -1366,6 +1210,15 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
             self._posalji("", 303, {
                 "Location": cilj,
                 "Set-Cookie": f"jezik={novi}; Path=/; Max-Age=31536000; SameSite=Lax"})
+            return
+        if url.path == "/static/praprod.css":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/css; charset=utf-8")
+            self.send_header("Content-Length", str(len(CSS_SADRZAJ)))
+            self.send_header("Cache-Control",
+                             "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.wfile.write(CSS_SADRZAJ)
             return
         if url.path in ("/static/praprod_logo.png", "/favicon.png",
                         "/favicon.ico", "/static/eu-financira-hr.png",

@@ -798,14 +798,6 @@ BttjNFMAAAAASUVORK5CYII=
 EU_LOGO_PNG = {"hr": base64.b64decode(_EU_HR_B64),
                "en": base64.b64decode(_EU_EN_B64)}
 
-EU_STIL = """
-.eu-vidljivost{background:#fff;border-radius:12px;padding:1rem;margin-top:1rem;
-border:1px solid #d9dadb}
-.eu-vidljivost img{width:100%;min-width:230px;max-width:320px;height:auto;display:block}
-.eu-vidljivost p{font-size:.78rem;line-height:1.45;color:#3c3f41;margin:.7rem 0 0}
-aside .eu-vidljivost img{min-width:0}
-footer .eu-vidljivost{max-width:760px}
-"""
 
 
 def eu_footer(lang="hr"):

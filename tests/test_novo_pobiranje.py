@@ -124,8 +124,11 @@ def test_unosna_polja_veci_stil():
     korijen = os.path.join(os.path.dirname(__file__), "..")
     with open(os.path.join(korijen, "tvrdnje/app.py"), encoding="utf-8") as f:
         app = f.read()
-    assert "input,select,textarea{font:inherit;font-size:1.15rem" in app
-    assert "min-height:3.4rem" in app
+    with open(os.path.join(korijen, "tvrdnje/static/praprod.css"),
+              encoding="utf-8") as f:
+        css = f.read()
+    assert "input,select,textarea{font:inherit;font-size:1.15rem" in css
+    assert "min-height:3.4rem" in css
     assert 'dijelovi == ["podaci", "novo"]' in app
 
 

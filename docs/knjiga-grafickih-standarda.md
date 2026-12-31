@@ -103,3 +103,9 @@ tekst prate jezik. Novi ekran bez oba jezika ne ide u produkciju.
 WCAG 2.1 AA cilj: kontrast, vidljiv fokus, aria oznake navigacije i
 napretka, alt tekst logotipova, preskoči-poveznica na javnom
 dashboardu, tablični ekvivalenti grafova, rad tipkovnicom.
+
+## 8. CSS datoteka
+
+Stil sučelja živi u vanjskoj datoteci `tvrdnje/static/praprod.css`
+(ADR 0025), ne inline u HTML-u. Poveznica nosi hash sadržaja, cache je
+dug i immutable. Nova pravila idu u tu datoteku.
