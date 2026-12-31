@@ -383,12 +383,32 @@ def get_page(conn, page_id):
                 "accessibility": _postotak(ocjene.get("accessibility")),
                 "best_practices": _postotak(ocjene.get("best_practices")),
                 "seo": _postotak(ocjene.get("seo"))}
-    red["snimka"] = _jedan(
+    red["snimka"] = snimka_za_stranicu(red, _jedan(
         conn,
         "SELECT id, ts, status, datoteka, sirina, visina, velicina, opis "
         "FROM praprod_snimka WHERE page_id = %s "
-        "ORDER BY (status = 'ok') DESC, ts DESC, id DESC LIMIT 1", (page_id,))
+        "ORDER BY (status = 'ok') DESC, ts DESC, id DESC LIMIT 1", (page_id,)))
     return red
+
+
+def snimka_za_stranicu(stranica, snimka):
+    """Snimka za detalj stranice, s pričuvom na page.screenshot_path.
+
+    Novije snimke imaju zapis u praprod_snimka; stariji zapisi mogu imati
+    samo putanju na stranici. Obje se prikazuju ispod naslova panela
+    snimke, a datoteku poslužuje /snimka-stranice/<page_id>.
+    """
+    if snimka and snimka.get("status") == "ok" and snimka.get("datoteka"):
+        return {**snimka, "url": f"/snimka/{snimka['id']}"}
+    if stranica.get("screenshot_path"):
+        return {"id": None, "status": "ok",
+                "datoteka": stranica["screenshot_path"],
+                "ts": stranica.get("timestamp"),
+                "sirina": (snimka or {}).get("sirina"),
+                "visina": (snimka or {}).get("visina"),
+                "velicina": (snimka or {}).get("velicina"),
+                "url": f"/snimka-stranice/{stranica['id']}"}
+    return snimka
 
 
 def _postotak(ocjena):

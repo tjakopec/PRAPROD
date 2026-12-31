@@ -76,9 +76,19 @@ def test_snimka_mapiranje_i_putanja():
     assert app.snimka_za_snapshot(sve, 99) is None
     assert app.najnovija_snimka(sve, "a.hr")["id"] == 1
     assert app.putanja_snimke("../tajna.txt") is None
+    assert app.putanja_snimke("/etc/passwd") is None
     assert app.putanja_snimke("") is None
     assert app.putanja_snimke("2026-12-29/a.hr.jpg").endswith(
         os.path.join("2026-12-29", "a.hr.jpg"))
+    assert app.putanja_snimke("snimke/2026-12-29/a.hr.jpg").endswith(
+        os.path.join("snimke", "2026-12-29", "a.hr.jpg"))
+    assert app.putanja_snimke(
+        "/opt/praprod/podaci/snimke/a.jpg") == \
+        "/opt/praprod/podaci/snimke/a.jpg"
+    kod = open("tvrdnje/app.py", encoding="utf-8").read()
+    assert "snimke_sve(self._pid)" not in kod.split(
+        "def _snimka_datoteka", 1)[1].split("def _nadzorna", 1)[0]
+    assert '"/snimka-stranice/"' in kod
 
 def test_pripremi_sliku_bez_pillowa_ili_mala():
     # neispravni podaci / bez Pillowa: vraća original, ne puca

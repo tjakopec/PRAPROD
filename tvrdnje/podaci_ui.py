@@ -643,11 +643,18 @@ def prikazi_stranicu(par, lang, stranica, dokumenti, resursi=None):
     putanja = f'/podaci/stranica/{stranica["id"]}'
     snimka = stranica.get("snimka")
     if snimka and snimka.get("status") == "ok":
+        snimka_url = snimka.get("url") or f'/snimka/{snimka["id"]}'
+        meta_snimke = " · ".join(x for x in [
+            datum(snimka.get("ts"), lang),
+            (f'{snimka["sirina"]}×{snimka["visina"]}'
+             if snimka.get("sirina") and snimka.get("visina") else ""),
+            velicina(snimka.get("velicina"), lang)
+            if snimka.get("velicina") else ""] if x and x != "—")
         lijevo = f"""<h2>{i18n.t("podaci_snimka", lang)}</h2>
-<a href="/snimka/{snimka["id"]}" target="_blank" rel="noopener">
-<img class="snimka" src="/snimka/{snimka["id"]}"
+<a href="{e(snimka_url)}" target="_blank" rel="noopener">
+<img class="snimka" src="{e(snimka_url)}"
  alt="{e(i18n.t("podaci_snimka", lang))} {e(stranica["host"])}" loading="lazy"></a>
-<p class="meta">{datum(snimka.get("ts"), lang)}</p>"""
+<p class="meta">{e(meta_snimke)}</p>"""
     else:
         lijevo = f"""<h2>{i18n.t("podaci_snimka", lang)}</h2>
 <p>{i18n.t("podaci_nema_snimke", lang)}</p>"""

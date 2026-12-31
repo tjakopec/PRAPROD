@@ -130,6 +130,30 @@ def test_stranica_bez_snimke_poruka():
     assert "There is no screenshot of this page." in en
 
 
+def test_stranica_snimka_iz_screenshot_path_ispod_slike():
+    stranica = {"id": 763, "timestamp": "2026-12-31 07:50",
+                "screenshot_path": "2026-12-31/stranica-763.jpg"}
+    snimka = api.snimka_za_stranicu(stranica, None)
+    assert snimka["status"] == "ok"
+    assert snimka["url"] == "/snimka-stranice/763"
+    # zapis snimke ima prednost kad ima datoteku
+    zapis = {"id": 42, "status": "ok", "datoteka": "2026-12-31/a.jpg"}
+    assert api.snimka_za_stranicu(stranica, zapis)["url"] == "/snimka/42"
+
+    stranica.update({"crawling_id": 7, "pobiranje": "Test",
+                     "crawling_domain_id": 700, "host": "ffos.hr",
+                     "url": "https://www.ffos.hr/", "title": "FFOS",
+                     "level": 1, "status_code": 200, "html_bytes": 123,
+                     "lang": "hr", "dokumenti": 0, "resursi": 0,
+                     "tehnologije": [], "w3c": None, "lighthouse": None,
+                     "snimka": {**snimka, "sirina": 1280, "visina": 800,
+                                "velicina": 224256}})
+    html = ui.prikazi_stranicu({}, "hr", stranica, _rez([]))
+    assert 'src="/snimka-stranice/763"' in html
+    assert html.index('src="/snimka-stranice/763"') < \
+        html.index("2026-12-31 07:50 · 1280×800 · 219,0 kB")
+
+
 def test_navigacija_ispod_nadzorne():
     app = open(os.path.join(KORIJEN, "tvrdnje/app.py"), encoding="utf-8").read()
     assert app.index('"/podaci"') > app.index('nav_nadzorna')

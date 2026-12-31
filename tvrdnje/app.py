@@ -60,6 +60,7 @@ PILOT_DATOTEKA = "tvrdnje/tvrdnje-pilot.jsonl"
 BAZA = os.environ.get("TVRDNJE_BAZA", "tvrdnje/odgovori.db")
 PORT = int(os.environ.get("TVRDNJE_PORT", "3100"))
 SNIMKE_DIR = os.environ.get("SNIMKE_DIR", "/opt/praprod/snimke")
+PODACI_DIR = os.environ.get("PRAPROD_DATA_DIR", "/opt/praprod/podaci")
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 ODLUKE = {"tocno": "Točno", "netocno": "Netočno", "ispravak": "Ispravak"}
@@ -603,13 +604,79 @@ def najnovija_snimka(snimke, domena):
     return next((x for x in snimke if x.get("domena") == domena), None)
 
 def putanja_snimke(datoteka):
-    """Puna putanja datoteke snimke; None ako bi izašla iz SNIMKE_DIR."""
+    """Puna putanja datoteke snimke unutar dopuštenih mapa.
+
+    Zapisi snimki iz pobiranja nose relativnu putanju ispod SNIMKE_DIR,
+    a stariji `page.screenshot_path` može biti apsolutan ili relativan
+    prema mapi podataka. Sve izvan SNIMKE_DIR/PODACI_DIR odbija se.
+    """
     if not datoteka:
         return None
-    import os.path
-    baza = os.path.realpath(SNIMKE_DIR)
-    puna = os.path.realpath(os.path.join(baza, datoteka))
-    return puna if puna.startswith(baza + os.sep) else None
+    korijeni = [os.path.realpath(SNIMKE_DIR), os.path.realpath(PODACI_DIR)]
+    kandidati = [datoteka] if os.path.isabs(datoteka) else [
+        os.path.join(korijen, datoteka) for korijen in korijeni
+    ] + [os.path.join(os.path.dirname(korijeni[0]), datoteka)]
+    for kandidat in kandidati:
+        puna = os.path.realpath(kandidat)
+        if any(puna.startswith(korijen + os.sep) for korijen in korijeni):
+            return puna
+    return None
+
+
+def snimka_po_id(snimka_id):
+    """Snimka po ID-u, neovisno o globalno odabranom pobiranju.
+
+    Detalj stranice u Podacima u bazi može pripadati pobiranju koje nije
+    trenutačno odabrano na vrhu aplikacije; slika se tada ne smije
+    izgubiti samo zbog odabira.
+    """
+    if not DATABASE_URL:
+        return None
+    try:
+        snimka_id = int(snimka_id)
+    except (TypeError, ValueError):
+        return None
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            if not conn.execute(
+                    "SELECT to_regclass('praprod_snimka') AS t"
+                    ).fetchone()["t"]:
+                return None
+            return conn.execute(
+                "SELECT id,page_id,ts,domena,url,status,datoteka,velicina,"
+                "sirina,visina FROM praprod_snimka WHERE id=%s",
+                (snimka_id,)).fetchone()
+    except Exception:
+        return None
+
+
+def snimka_stranice_po_id(page_id):
+    """Datoteka snimke stranice iz zapisa snimke ili screenshot_path."""
+    if not DATABASE_URL:
+        return None
+    try:
+        page_id = int(page_id)
+    except (TypeError, ValueError):
+        return None
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            red = conn.execute(
+                "SELECT p.screenshot_path, "
+                "(SELECT s.datoteka FROM praprod_snimka s "
+                " WHERE s.page_id=p.id AND s.status='ok' "
+                "   AND coalesce(s.datoteka,'')<>'' "
+                " ORDER BY s.ts DESC,s.id DESC LIMIT 1) AS datoteka "
+                "FROM page p WHERE p.id=%s", (page_id,)).fetchone()
+            if not red:
+                return None
+            return {"datoteka": red.get("datoteka")
+                    or red.get("screenshot_path")}
+    except Exception:
+        return None
 
 def prikaz_snimke(snimka, naslov="Snimka stranice i opis dizajna"):
     """HTML panel snimke + vision opisa (hrvatski), za detalje."""
@@ -1422,6 +1489,9 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
         elif url.path.startswith("/promjene/"):
             self._promjena_detalj(slug, sve, odg, par,
                                   urllib.parse.unquote(url.path[len("/promjene/"):]))
+        elif url.path.startswith("/snimka-stranice/"):
+            self._snimka_datoteka(url.path.rsplit("/", 1)[1],
+                                  po_stranici=True)
         elif url.path.startswith("/snimka/"):
             self._snimka_datoteka(url.path.rsplit("/", 1)[1])
         elif url.path == "/nove-domene":
@@ -1656,9 +1726,9 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
         self._posalji(self._okvir(slug, i18n.t("nav_postkvantna", lang),
                                   sadrzaj, "/postkvantna", sve, odg))
 
-    def _snimka_datoteka(self, id_tekst):
-        snimka = next((x for x in snimke_sve(self._pid)
-                       if str(x["id"]) == id_tekst), None)
+    def _snimka_datoteka(self, id_tekst, po_stranici=False):
+        snimka = (snimka_stranice_po_id(id_tekst) if po_stranici
+                  else snimka_po_id(id_tekst))
         putanja = putanja_snimke(snimka.get("datoteka")) if snimka else None
         if not putanja or not os.path.isfile(putanja):
             self._posalji("Nema snimke", 404)

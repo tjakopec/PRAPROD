@@ -14,8 +14,13 @@ statistiku pobiranja i izvoz CSV/JSON. U detalju domene (Pobiranje, a i
 Promjene prije/poslije) prikazuje se **snimka naslovnice** (1280×800,
 `/snimka/<id>`, samo prijavljeni) i **vision opis dizajna** na hrvatskom
 (tipografija, boje, raspored, slikovni elementi, gestalt) iz tablice
-`praprod_snimka`; snimke i opise radi `scripts/snimke.py` (cron 04:00,
-datoteke u `SNIMKE_DIR`, zadano `/opt/praprod/snimke`).
+`praprod_snimka`; snimke i opise radi `scripts/snimke.py` (trajni worker
+po vrsti posla pobiranja, datoteke u `SNIMKE_DIR`, zadano
+`/opt/praprod/snimke`). U Podacima u bazi detalj stranice prikazuje
+snimku u lijevom panelu, s datumom, dimenzijama i veličinom ispod slike;
+datoteka se poslužuje po ID-u snimke (`/snimka/<id>`), a stariji zapis
+samo s `page.screenshot_path` preko `/snimka-stranice/<page_id>`, neovisno
+o globalno odabranom pobiranju.
 Samo Python standardna biblioteka, responzivno i pristupačno.
 
 ## Tvrdnje po stručnjaku
