@@ -1644,3 +1644,66 @@ def pq_aggregates(conn, wave_id=None):
             dict(zip([d.name for d in cur.description], r))
             for r in cur.fetchall()]
     return agregati
+
+
+# ------------------------------------------------- šifrarnik W3C grešaka
+STATUSI_OPISA = ("potpun", "ceka-opis")
+
+
+def list_w3c_error_types(conn, search="", kind="", type_="",
+                         description_status="", page=1, per_page=10):
+    """Šifrarnik vrsta W3C grešaka (ADR 0095): naziv, opis kada se
+    događa i najčešće rješenje hr/en, broj grešaka po vrsti.
+    Vrste koje čekaju opis prve."""
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(code ILIKE %s OR message_template ILIKE %s "
+                      "OR name_hr ILIKE %s OR name_en ILIKE %s)")
+        parametri += [f"%{search}%"] * 4
+    if kind in ("html", "css"):
+        uvjeti.append("kind = %s"); parametri.append(kind)
+    if type_ in ("error", "warning", "info"):
+        uvjeti.append("type = %s"); parametri.append(type_)
+    if description_status in STATUSI_OPISA:
+        uvjeti.append("description_status = %s")
+        parametri.append(description_status)
+    sql = ("SELECT id, code, kind, type, message_template, name_hr, "
+           "name_en, description_hr, description_en, solution_hr, "
+           "solution_en, description_status, first_seen_at, "
+           "last_seen_at, sort_order, is_active, "
+           "(SELECT count(*) FROM page_w3c_error e "
+           "WHERE e.error_type_id = w3c_error_type.id) AS gresaka "
+           "FROM w3c_error_type "
+           f"WHERE {' AND '.join(uvjeti)} "
+           "ORDER BY (description_status = 'ceka-opis') DESC, "
+           "sort_order, gresaka DESC, code")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def upsert_w3c_error_type(conn, code, name_hr=None, name_en=None,
+                          description_hr=None, description_en=None,
+                          solution_hr=None, solution_en=None,
+                          description_status="potpun", sort_order=0,
+                          is_active=True, actor="sustav"):
+    """Uređivanje vrste greške u šifrarniku (voditelj dopunjuje
+    opis/rješenje hr/en). Kod i predložak poruke ne mijenjaju se."""
+    if description_status not in STATUSI_OPISA:
+        description_status = "ceka-opis"
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE w3c_error_type SET name_hr = %s, name_en = %s, "
+            "description_hr = %s, description_en = %s, "
+            "solution_hr = %s, solution_en = %s, "
+            "description_status = %s, sort_order = %s, "
+            "is_active = %s, last_seen_at = CURRENT_TIMESTAMP "
+            "WHERE code = %s RETURNING id",
+            (name_hr, name_en, description_hr, description_en,
+             solution_hr, solution_en, description_status, sort_order,
+             is_active, code))
+        red = cur.fetchone()
+        if not red:
+            raise ValueError(f"nepoznata vrsta W3C greške: {code}")
+        _log(cur, actor, "upsert", "w3c_error_type", red[0],
+             {"code": code, "description_status": description_status})
+    conn.commit()
+    return red[0]

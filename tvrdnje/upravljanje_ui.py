@@ -729,6 +729,11 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
             conn, search=par.get("q", ""),
             support_status=par.get("podrska", ""),
             page=int(par.get("page_tip", 1) or 1), per_page=10)
+        w3c_vrste = api.list_w3c_error_types(
+            conn, search=par.get("q_w3c", ""),
+            kind=par.get("vrsta_w3c", ""), type_=par.get("tip_w3c", ""),
+            description_status=par.get("opis_w3c", ""),
+            page=int(par.get("page_w3c", 1) or 1), per_page=10)
     redovi_kat = [
         f'<tr><td>{e(k["code"])}</td><td>{e(k["name_hr"])}</td>'
         f'<td>{e(k["name_en"] or "")}</td><td>{e(k["name_uk"] or "")}</td>'
@@ -799,6 +804,54 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
         stranicenje_tip = (f'<p class="meta">'
                            f'{i18n.t("ukupno_redova", lang)}: '
                            f'{tipovi["total"]}</p>')
+
+    def opis_tekst(status):
+        return i18n.t(f"opis_{status}", lang)
+    redovi_w3c = [
+        f'<tr><td>{e(v["kind"])} · {e(v["type"])}</td>'
+        f'<td>{e(v["name_hr"] if lang == "hr" else v["name_en"] or v["name_hr"] or "")}'
+        f'<br><span class="meta">{e(v["message_template"] or "")}</span></td>'
+        f'<td>{e((v["description_hr"] if lang == "hr" else v["description_en"]) or "")}</td>'
+        f'<td>{e((v["solution_hr"] if lang == "hr" else v["solution_en"]) or "")}</td>'
+        f'<td>{e(opis_tekst(v["description_status"]))}</td>'
+        f'<td class="broj">{v.get("gresaka") or 0}</td>'
+        f'<td>{e(str(v["last_seen_at"] or "")[:10])}</td>'
+        f'<td>{"✓" if v["is_active"] else "—"}</td></tr>'
+        for v in w3c_vrste["items"]]
+    opcije_opisa = "".join(
+        f'<option value="{st}"'
+        f'{" selected" if par.get("opis_w3c") == st else ""}>'
+        f'{e(opis_tekst(st))}</option>' for st in api.STATUSI_OPISA)
+    opcije_vrste_w3c = "".join(
+        f'<option value="{v}"'
+        f'{" selected" if par.get("vrsta_w3c") == v else ""}>{v}</option>'
+        for v in ("html", "css"))
+    opcije_tipa_w3c = "".join(
+        f'<option value="{v}"'
+        f'{" selected" if par.get("tip_w3c") == v else ""}>{v}</option>'
+        for v in ("error", "warning", "info"))
+    if w3c_vrste["pages"] > 1:
+        def veza_w3c(n, oznaka):
+            pp = dict(par); pp["page_w3c"] = str(n)
+            return (f'<a href="/sifrarnici?'
+                    f'{urllib.parse.urlencode(pp)}">{oznaka}</a>')
+        dijelovi_w3c = []
+        if w3c_vrste["page"] > 1:
+            dijelovi_w3c.append(veza_w3c(
+                w3c_vrste["page"] - 1, i18n.t("prethodna", lang)))
+        dijelovi_w3c.append(
+            f'{i18n.t("stranica_od", lang)} {w3c_vrste["page"]}/'
+            f'{w3c_vrste["pages"]} ({i18n.t("ukupno_redova", lang)} '
+            f'{w3c_vrste["total"]})')
+        if w3c_vrste["page"] < w3c_vrste["pages"]:
+            dijelovi_w3c.append(veza_w3c(
+                w3c_vrste["page"] + 1, i18n.t("sljedeca", lang)))
+        stranicenje_w3c = ('<p class="stranicenje">'
+                           + " · ".join(dijelovi_w3c) + "</p>")
+    else:
+        stranicenje_w3c = (f'<p class="meta">'
+                           f'{i18n.t("ukupno_redova", lang)}: '
+                           f'{w3c_vrste["total"]}</p>')
     return f"""<h1>{i18n.t("nav_sifrarnici", lang)}</h1>
 <h2>{i18n.t("kategorije", lang)}</h2>
 {_tablica([i18n.t("kod", lang), "hr", "en", "uk", i18n.t("redoslijed", lang),
@@ -862,6 +915,39 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
 <label>{i18n.t("status_podrske", lang)} <select name="support_status">{opcije_podrske}</select></label>
 <label>{i18n.t("opis", lang)} hr <input name="description_hr"></label>
 <label>{i18n.t("opis", lang)} en <input name="description_en"></label>
+<label>{i18n.t("redoslijed", lang)} <input name="sort_order" type="number" value="0"></label>
+<label>{i18n.t("aktivan", lang)} <input name="is_active" type="checkbox" value="1" checked></label>
+<button type="submit">{i18n.t("spremi", lang)}</button></form>
+
+<h2>{i18n.t("w3c_sifrarnik", lang)}</h2>
+<p>{i18n.t("w3c_sifrarnik_opis", lang)}</p>
+<form method="get" action="/sifrarnici" role="search">
+<label>{i18n.t("trazi", lang)} <input name="q_w3c" value="{e(par.get("q_w3c", ""))}"></label>
+<label>{i18n.t("vrsta", lang)} <select name="vrsta_w3c">
+<option value="">{i18n.t("sve", lang)}</option>{opcije_vrste_w3c}</select></label>
+<label>{i18n.t("tip", lang)} <select name="tip_w3c">
+<option value="">{i18n.t("sve", lang)}</option>{opcije_tipa_w3c}</select></label>
+<label>{i18n.t("w3c_status_opisa", lang)} <select name="opis_w3c">
+<option value="">{i18n.t("svi_statusi_opisa", lang)}</option>{opcije_opisa}</select></label>
+<button type="submit">{i18n.t("trazi", lang)}</button></form>
+{_tablica([i18n.t("vrsta", lang) + " · " + i18n.t("tip", lang),
+           i18n.t("w3c_vrsta_greske", lang),
+           i18n.t("w3c_kada_se_dogadja", lang),
+           i18n.t("w3c_rjesenje", lang),
+           i18n.t("w3c_status_opisa", lang),
+           i18n.t("w3c_gresaka_broj", lang),
+           i18n.t("zadnji_vidjen", lang), i18n.t("aktivan", lang)],
+          redovi_w3c)}
+{stranicenje_w3c}
+<form method="post" action="/upravljanje/w3c-vrsta-greske">
+<label>{i18n.t("kod", lang)} <input name="kod" required></label>
+<label>{i18n.t("naziv", lang)} hr <input name="name_hr"></label>
+<label>{i18n.t("naziv", lang)} en <input name="name_en"></label>
+<label>{i18n.t("w3c_kada_se_dogadja", lang)} hr <input name="description_hr"></label>
+<label>{i18n.t("w3c_kada_se_dogadja", lang)} en <input name="description_en"></label>
+<label>{i18n.t("w3c_rjesenje", lang)} hr <input name="solution_hr"></label>
+<label>{i18n.t("w3c_rjesenje", lang)} en <input name="solution_en"></label>
+<label>{i18n.t("w3c_status_opisa", lang)} <select name="description_status">{opcije_opisa}</select></label>
 <label>{i18n.t("redoslijed", lang)} <input name="sort_order" type="number" value="0"></label>
 <label>{i18n.t("aktivan", lang)} <input name="is_active" type="checkbox" value="1" checked></label>
 <button type="submit">{i18n.t("spremi", lang)}</button></form>
@@ -1204,6 +1290,19 @@ def obradi_akciju(akcija, podaci, actor):
                 support_status=v("support_status", "ceka-podrsku"),
                 description_hr=v("description_hr") or None,
                 description_en=v("description_en") or None,
+                sort_order=int(v("sort_order", "0") or 0),
+                is_active=v("is_active") == "1", actor=actor)
+            return "/sifrarnici"
+
+        if akcija == "w3c-vrsta-greske":
+            api.upsert_w3c_error_type(
+                conn, v("kod"), v("name_hr") or None,
+                v("name_en") or None,
+                description_hr=v("description_hr") or None,
+                description_en=v("description_en") or None,
+                solution_hr=v("solution_hr") or None,
+                solution_en=v("solution_en") or None,
+                description_status=v("description_status", "potpun"),
                 sort_order=int(v("sort_order", "0") or 0),
                 is_active=v("is_active") == "1", actor=actor)
             return "/sifrarnici"

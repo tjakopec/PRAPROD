@@ -2172,12 +2172,23 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
                                   sadrzaj, "/podaci", sve, odg))
 
     def _w3c_stranica(self, slug, sve, odg, par):
-        """W3C valjanost: agregati + svaka greška, filtri vrsta/tip/pretraga."""
+        """W3C valjanost (ADR 0095): gore agregati odabranog
+        pobiranja, dolje top-down popis domena/poddomena od najmanje
+        ukupnih grešaka prema najviše. Klik na domenu (hide/show
+        panel) otvara njezine greške grupirane po vrsti iz
+        šifrarnika, s brojem, opisom kada se greška događa i
+        najčešćim rješenjem hr/en (edukativna komponenta)."""
         lang = self._jezik()
         vrsta = par.get("vrsta", "") if par.get("vrsta") in ("html", "css") else ""
         tip = par.get("tip", "") if par.get("tip") in ("error", "warning", "info") else ""
         q = par.get("q", "")
-        agregati, redovi, greska = {}, [], ""
+        try:
+            stranica = max(1, int(par.get("page", 1) or 1))
+        except ValueError:
+            stranica = 1
+        po_stranici = 10
+        agregati, domene, vrste_po_domeni = {}, [], {}
+        ukupno_domena, greska = 0, ""
         try:
             import psycopg
             from psycopg.rows import dict_row
@@ -2193,22 +2204,82 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
                     "JOIN crawling_domain cd ON cd.id=p.crawling_domain_id "
                     "WHERE (%s::int IS NULL OR cd.crawling_id=%s)",
                     (self._pid, self._pid)).fetchone()
-                uvjeti, parametri = ["(%s::int IS NULL OR p.crawling_domain_id IN "
-                                     "(SELECT id FROM crawling_domain "
-                                     "WHERE crawling_id=%s))"], [self._pid, self._pid]
+                # Domene/poddomene s W3C provjerom, od najmanje
+                # ukupnih grešaka (error) prema najviše; filtri
+                # vrsta/tip sužavaju brojanje, q traži host.
+                uvjeti_e, par_e = ["TRUE"], []
                 if vrsta:
-                    uvjeti.append("e.kind=%s"); parametri.append(vrsta)
+                    uvjeti_e.append("e.kind=%s"); par_e.append(vrsta)
                 if tip:
-                    uvjeti.append("e.type=%s"); parametri.append(tip)
+                    uvjeti_e.append("e.type=%s"); par_e.append(tip)
+                uvjet_e = " AND ".join(uvjeti_e)
+                host_sql = ("COALESCE(NULLIF(cd.normalized_host,''), "
+                            "CASE WHEN cd.is_subdomain THEN "
+                            "regexp_replace(split_part(split_part("
+                            "cd.realurl,'://',2),'/',1),'^www\\.','') "
+                            "ELSE d.domainname END)")
+                osnovni = (
+                    "FROM crawling_domain cd "
+                    "JOIN domain_history dh ON dh.id=cd.domain_history_id "
+                    "JOIN domains d ON d.id=dh.domain_id "
+                    "JOIN page p ON p.crawling_domain_id=cd.id "
+                    "JOIN page_w3c_result r ON r.page_id=p.id "
+                    "LEFT JOIN page_w3c_error e ON e.page_id=p.id AND "
+                    + uvjet_e + " "
+                    "WHERE (%s::int IS NULL OR cd.crawling_id=%s) "
+                    "AND cd.alias_of_id IS NULL")
+                par_osnovni = par_e + [self._pid, self._pid]
                 if q:
-                    uvjeti.append("(e.message ILIKE %s OR p.url ILIKE %s)")
-                    parametri += [f"%{q}%", f"%{q}%"]
-                redovi = conn.execute(
-                    "SELECT p.url, e.kind, e.type, e.message, e.line_no, "
-                    "e.column_no, e.resource_url FROM page_w3c_error e "
-                    "JOIN page p ON p.id=e.page_id WHERE " + " AND ".join(uvjeti) +
-                    " ORDER BY e.page_id, e.kind, e.line_no LIMIT 200",
-                    parametri).fetchall()
+                    osnovni += f" AND {host_sql} ILIKE %s"
+                    par_osnovni.append(f"%{q}%")
+                ukupno_domena = conn.execute(
+                    "SELECT count(*) AS n FROM (SELECT cd.id "
+                    + osnovni + " GROUP BY cd.id) t",
+                    par_osnovni).fetchone()["n"]
+                domene = conn.execute(
+                    f"SELECT cd.id, {host_sql} AS host, "
+                    "count(DISTINCT r.page_id) AS stranice, "
+                    "count(e.id) FILTER (WHERE e.type='error') AS greske, "
+                    "count(e.id) FILTER (WHERE e.kind='html' "
+                    "AND e.type='error') AS html_greske, "
+                    "count(e.id) FILTER (WHERE e.kind='css' "
+                    "AND e.type='error') AS css_greske, "
+                    "count(e.id) FILTER (WHERE e.type='warning') "
+                    "AS upozorenja, "
+                    "count(e.id) FILTER (WHERE e.type='info') AS info "
+                    + osnovni +
+                    f" GROUP BY cd.id, {host_sql} "
+                    "ORDER BY greske ASC, upozorenja ASC, host ASC "
+                    "LIMIT %s OFFSET %s",
+                    par_osnovni + [po_stranici,
+                                   (stranica - 1) * po_stranici]).fetchall()
+                if domene:
+                    # Greške po vrsti samo za prikazane domene.
+                    uvjeti_v = ["p.crawling_domain_id = ANY(%s)"]
+                    par_v = [[d["id"] for d in domene]]
+                    if vrsta:
+                        uvjeti_v.append("e.kind=%s"); par_v.append(vrsta)
+                    if tip:
+                        uvjeti_v.append("e.type=%s"); par_v.append(tip)
+                    for red in conn.execute(
+                            "SELECT p.crawling_domain_id AS domena_id, "
+                            "e.kind, e.type, count(*) AS broj, "
+                            "t.name_hr, t.name_en, t.message_template, "
+                            "t.description_hr, t.description_en, "
+                            "t.solution_hr, t.solution_en "
+                            "FROM page_w3c_error e "
+                            "JOIN page p ON p.id=e.page_id "
+                            "LEFT JOIN w3c_error_type t "
+                            "ON t.id=e.error_type_id WHERE "
+                            + " AND ".join(uvjeti_v) +
+                            " GROUP BY p.crawling_domain_id, e.kind, "
+                            "e.type, t.name_hr, t.name_en, "
+                            "t.message_template, t.description_hr, "
+                            "t.description_en, t.solution_hr, "
+                            "t.solution_en "
+                            "ORDER BY broj DESC", par_v).fetchall():
+                        vrste_po_domeni.setdefault(
+                            red["domena_id"], []).append(red)
         except Exception as ex:
             greska = str(ex)
         def opcije(vrijednosti, odabrano):
@@ -2225,24 +2296,71 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
                 ("HTML " + i18n.t("w3c_greske", lang), agregati.get("html_greske", 0)),
                 ("CSS " + i18n.t("w3c_greske", lang), agregati.get("css_greske", 0)),
                 (i18n.t("w3c_upozorenja", lang), agregati.get("upozorenja", 0))])
-        tablica = "".join(
-            f"<tr><td>{e(r['kind'])}</td><td>{e(r['type'])}</td>"
-            f"<td>{e(r['message'])}<br><span class=meta>{e(r['url'])}"
-            f"{' · ' + e(r['resource_url']) if r['resource_url'] else ''}</span></td>"
-            f"<td>{e(str(r['line_no'] or ''))}:{e(str(r['column_no'] or ''))}</td></tr>"
-            for r in redovi)
+        def vrsta_red(r):
+            naziv = (r["name_hr"] if lang == "hr" else r["name_en"]) \
+                or r["name_hr"] or r["message_template"] or ""
+            opis = (r["description_hr"] if lang == "hr"
+                    else r["description_en"]) or ""
+            rjesenje = (r["solution_hr"] if lang == "hr"
+                        else r["solution_en"]) or ""
+            predlozak = r["message_template"] or ""
+            return (f"<tr><td>{e(naziv)}<br><span class=meta>"
+                    f"{e(r['kind'])} · {e(r['type'])}"
+                    f"{' · ' + e(predlozak) if predlozak else ''}</span></td>"
+                    f'<td class="broj">{r["broj"]}</td>'
+                    f"<td>{e(opis)}</td><td>{e(rjesenje)}</td></tr>")
+        paneli = []
+        for d in domene:
+            vrste = vrste_po_domeni.get(d["id"], [])
+            if vrste:
+                tijelo = ('<div class="tab-omot"><table><thead><tr>'
+                          f"<th>{i18n.t('w3c_vrsta_greske', lang)}</th>"
+                          f"<th>{i18n.t('w3c_broj', lang)}</th>"
+                          f"<th>{i18n.t('w3c_kada_se_dogadja', lang)}</th>"
+                          f"<th>{i18n.t('w3c_rjesenje', lang)}</th>"
+                          "</tr></thead><tbody>"
+                          + "".join(vrsta_red(r) for r in vrste)
+                          + "</tbody></table></div>")
+            else:
+                tijelo = f"<p>{i18n.t('w3c_bez_gresaka', lang)}</p>"
+            sazetak = (
+                f"{i18n.t('w3c_ukupno_gresaka', lang)}: {d['greske']} · "
+                f"HTML {d['html_greske']} · CSS {d['css_greske']} · "
+                f"{i18n.t('w3c_upozorenja', lang)}: {d['upozorenja']} · "
+                f"{i18n.t('w3c_provjerenih_stranica', lang)}: "
+                f"{d['stranice']}")
+            paneli.append(
+                f'<details class="panel w3c-domena"><summary>'
+                f"<strong>{e(d['host'])}</strong> "
+                f'<span class="meta">{e(sazetak)}</span></summary>'
+                f"{tijelo}</details>")
+        if not paneli and not greska:
+            paneli.append(f"<p>{i18n.t('w3c_nema_domene', lang)}</p>")
+        stranica_od = (f"{i18n.t('stranica_od', lang)} {stranica} · "
+                       f"{i18n.t('ukupno_redova', lang)} {ukupno_domena}")
+        veze = []
+        def veza(n, oznaka):
+            pp = {"vrsta": vrsta, "tip": tip, "q": q, "page": n}
+            return (f'<a href="/w3c?{urllib.parse.urlencode(pp)}">'
+                    f"{oznaka}</a>")
+        if stranica > 1:
+            veze.append(veza(stranica - 1, i18n.t("prethodna", lang)))
+        veze.append(stranica_od)
+        if stranica * po_stranici < ukupno_domena:
+            veze.append(veza(stranica + 1, i18n.t("sljedeca", lang)))
+        stranicenje = '<p class="stranicenje">' + " · ".join(veze) + "</p>"
         sadrzaj = f"""<h1>{i18n.t('w3c_naslov', lang)}</h1>
 {f'<p class="greska">{e(greska)}</p>' if greska else ''}
 <div class="kartice">{kartice}</div>
+<h2>{i18n.t('w3c_domene_najmanje', lang)}</h2>
+<p>{i18n.t('w3c_domene_opis', lang)}</p>
 <form class="filtri" method="get" action="/w3c">
 <label>{i18n.t('vrsta', lang)} <select name="vrsta">{opcije(['', 'html', 'css'], vrsta)}</select></label>
 <label>{i18n.t('tip', lang)} <select name="tip">{opcije(['', 'error', 'warning', 'info'], tip)}</select></label>
-<input type="search" name="q" value="{e(q)}" placeholder="{i18n.t('poruka', lang)}">
-<button type="submit">{i18n.t('pretraga_oznaka', lang)}</button></form>
-<div class="tab-omot"><table><thead><tr><th>{i18n.t('vrsta', lang)}</th>
-<th>{i18n.t('tip', lang)}</th><th>{i18n.t('poruka', lang)}</th>
-<th>{i18n.t('redak_stupac', lang)}</th></tr></thead>
-<tbody>{tablica}</tbody></table></div>"""
+<input type="search" name="q" value="{e(q)}" placeholder="{i18n.t('domena', lang)}">
+<button type="submit">{i18n.t('trazi', lang)}</button></form>
+{''.join(paneli)}
+{stranicenje}"""
         self._posalji(self._okvir(slug, i18n.t("nav_w3c", lang), sadrzaj,
                                   "/w3c", sve, odg))
 

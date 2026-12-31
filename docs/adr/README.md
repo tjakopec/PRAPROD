@@ -54,3 +54,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0092 Snimke/Lighthouse: red poslova page_job, završna greška nakon 3 pokušaja, istinita ploča, skala 150k domena
 - 0093 Embedding: red poslova embedding_job, deduplikacija po stranici hash indeksom, skala 150k domena
 - 0094 PRAPROD domena: nagrada za najbolju domenu, top 10 po pobiranju, težine kriterija u bazi, lokacija HR > Europa > svijet, nepotpune domene izostavljene, bez sadržaja
+- 0095 W3C provjera top-down: domene od najmanje ukupnih grešaka, klik otvara greške po vrsti s brojem; šifrarnik vrsta grešaka s opisom kada se događa i najčešćim rješenjem hr/en (edukativno), nova vrsta automatski čeka opis

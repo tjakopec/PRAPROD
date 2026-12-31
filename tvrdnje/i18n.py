@@ -627,6 +627,52 @@ PRIJEVODI = {
     "opseg_w3c": {"hr": "W3C: opseg", "en": "W3C: scope"},
     "w3c_detalji": {"hr": "W3C greške i upozorenja", "en": "W3C errors and warnings"},
     "w3c_redak": {"hr": "Redak/stupac", "en": "Line/column"},
+    "w3c_domene_najmanje": {"hr": "Domene s najmanje grešaka",
+                            "en": "Domains with the fewest errors"},
+    "w3c_domene_opis": {
+        "hr": "Domene i poddomene odabranog pobiranja poredane po "
+              "ukupnom broju grešaka, od najmanje prema najviše. "
+              "Klik na domenu otvara popis njezinih grešaka po "
+              "vrstama, s opisom kada se greška događa i najčešćim "
+              "rješenjem.",
+        "en": "Domains and subdomains of the selected crawling "
+              "ordered by the total number of errors, from fewest to "
+              "most. Clicking a domain opens its errors grouped by "
+              "type, with a description of when the error occurs and "
+              "the most common fix."},
+    "w3c_ukupno_gresaka": {"hr": "Ukupno grešaka", "en": "Total errors"},
+    "w3c_provjerenih_stranica": {"hr": "Provjerenih stranica",
+                                 "en": "Pages checked"},
+    "w3c_vrsta_greske": {"hr": "Vrsta greške", "en": "Error type"},
+    "w3c_broj": {"hr": "Broj", "en": "Count"},
+    "w3c_kada_se_dogadja": {"hr": "Kada se događa",
+                            "en": "When it occurs"},
+    "w3c_rjesenje": {"hr": "Najčešće rješenje",
+                     "en": "Most common fix"},
+    "w3c_bez_gresaka": {"hr": "Bez grešaka", "en": "No errors"},
+    "w3c_nema_domene": {
+        "hr": "Za odabrano pobiranje još nema W3C provjere.",
+        "en": "There is no W3C check yet for the selected crawling."},
+    "w3c_sifrarnik": {"hr": "W3C vrste grešaka",
+                      "en": "W3C error types"},
+    "w3c_sifrarnik_opis": {
+        "hr": "Svaka vrsta greške validatora s opisom kada se "
+              "događa i najčešćim rješenjem (edukativna komponenta). "
+              "Nova vrsta upisuje se automatski; vrste koje čekaju "
+              "opis prve su na popisu.",
+        "en": "Every validator error type with a description of "
+              "when it occurs and the most common fix (educational "
+              "component). A new type is registered automatically; "
+              "types waiting for a description come first."},
+    "w3c_predlozak": {"hr": "Predložak poruke validatora",
+                      "en": "Validator message template"},
+    "w3c_status_opisa": {"hr": "Status opisa",
+                         "en": "Description status"},
+    "opis_potpun": {"hr": "Opis potpun", "en": "Description complete"},
+    "opis_ceka-opis": {"hr": "Čeka opis", "en": "Waiting for description"},
+    "svi_statusi_opisa": {"hr": "Svi statusi opisa",
+                          "en": "All description statuses"},
+    "w3c_gresaka_broj": {"hr": "Grešaka", "en": "Errors"},
     "opseg_naslovnice": {"hr": "Samo naslovnice", "en": "Homepages only"},
     "opseg_sve": {"hr": "Sve stranice", "en": "All pages"},
     # izvozi

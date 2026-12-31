@@ -85,3 +85,11 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   bazi (`award_criterion`), uređuje voditelj; domena bez mjerenja
   aktivnog kriterija izostavlja se iz poretka. Zasad samo sustav,
   ne javno.
+- **W3C šifrarnik grešaka** (ADR 0095): svaka greška validatora
+  pripada vrsti u `w3c_error_type` (normalizirani predložak poruke,
+  naziv + opis kada se događa + najčešće rješenje hr/en, edukativna
+  komponenta). Nova vrsta upisuje se automatski kao „čeka opis“ i
+  opis se dopuni u Šifrarnicima; ručno dopunjeni opisi ne
+  prepisuju se. W3C stranica je top-down: domene od najmanje
+  ukupnih grešaka, klik otvara greške po vrsti s brojem. Javno
+  kasnije bez naziva domena.

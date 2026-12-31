@@ -5,7 +5,9 @@ Nu Html Checker (vnu) instaliran na ffosaiju, bez vanjskog W3C servisa:
 HTML se provjerava iz sirovog HTML-a na disku (page.html_local_path),
 CSS iz preuzetih .css resursa stranice. Svaka greška/upozorenje upisuje
 se u page_w3c_error (vrsta html/css, tip, poruka, redak/stupac, isječak),
-sažetak u page_w3c_result i page_technical_metrics.w3c_*.
+sažetak u page_w3c_result i page_technical_metrics.w3c_*. Svaka greška
+veže se na vrstu iz šifrarnika w3c_error_type (ADR 0095); nova vrsta
+upisuje se automatski s opisom i rješenjem hr/en.
 
 Vrsta posla pobiranja (ADR 0034): trajni worker obrađuje samo pobiranja
 s uključenom vrstom W3C, poštuje pauzu/nacrt i opseg (samo naslovnice
@@ -22,6 +24,9 @@ import subprocess
 import sys
 import time
 from collections import defaultdict
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from api import w3c_greske  # noqa: E402
 
 VNU = os.environ.get(
     "VNU_BIN", "/opt/praprod/validator/vnu-runtime-image/bin/vnu")
@@ -163,17 +168,28 @@ def obradi_stranice(conn, stranice, obradivo=None):
                 result_id = cur.fetchone()[0]
                 cur.execute("DELETE FROM page_w3c_error "
                             "WHERE page_w3c_result_id = %s", (result_id,))
+                # Šifrarnik vrsta grešaka (ADR 0095): nova vrsta
+                # upisuje se automatski, greška se veže na nju.
+                vrste_cache = {}
+                redovi = []
+                for vrsta, poruka, resource_url in poruke:
+                    poruka_tekst = cisti_tekst(poruka.get("message", ""))
+                    kljuc = (vrsta, _tip(poruka),
+                             w3c_greske.normaliziraj_poruku(poruka_tekst))
+                    if kljuc not in vrste_cache:
+                        vrste_cache[kljuc] = w3c_greske.osiguraj_vrstu(
+                            conn, vrsta, _tip(poruka), poruka_tekst)
+                    redovi.append(
+                        (result_id, page_id, vrsta, _tip(poruka),
+                         cisti_tekst(poruka.get("subType")), poruka_tekst,
+                         poruka.get("lastLine"), poruka.get("lastColumn"),
+                         cisti_tekst((poruka.get("extract") or "")[:500]),
+                         cisti_tekst(resource_url), vrste_cache[kljuc]))
                 cur.executemany(
                     "INSERT INTO page_w3c_error (page_w3c_result_id, page_id, "
                     "kind, type, subtype, message, line_no, column_no, "
-                    "extract, resource_url) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    [(result_id, page_id, vrsta, _tip(poruka),
-                      cisti_tekst(poruka.get("subType")),
-                      cisti_tekst(poruka.get("message", "")),
-                      poruka.get("lastLine"), poruka.get("lastColumn"),
-                      cisti_tekst((poruka.get("extract") or "")[:500]),
-                      cisti_tekst(resource_url))
-                     for vrsta, poruka, resource_url in poruke])
+                    "extract, resource_url, error_type_id) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", redovi)
                 ukupno_gresaka += len(poruke)
                 cur.execute(
                     "INSERT INTO page_technical_metrics (page_id, w3c_html_valid, "
