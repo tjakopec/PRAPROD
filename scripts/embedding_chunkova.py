@@ -37,7 +37,8 @@ def vektor_literal(vektor):
 
 def obradjuj(conn, val_id=None, limit=0, batch=32, embed=embed_batch):
     """Puni embedding chunkovima bez njega; vraca statistiku."""
-    # Samo chunkovi pobiranja s uključenim embeddingom (ADR 0019).
+    # Samo chunkovi pobiranja s uključenim embeddingom (ADR 0019);
+    # aktivno i završeno (dovršava obradu, ADR 0022), pauzirano/nacrt ne.
     uvjet = ("tc.embedding IS NULL AND ("
              "p.crawling_domain_id IN (SELECT cd.id FROM crawling_domain cd "
              "JOIN crawling c ON c.id = cd.crawling_id WHERE c.job_embedding AND c.status NOT IN ('paused','draft')) "

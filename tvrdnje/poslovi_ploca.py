@@ -77,7 +77,7 @@ def _vrste_za_status(cur, status):
                       (status,)),
         "tempo_sat": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                                 "JOIN crawling c ON c.id=cd.crawling_id "
-                                "AND c.status=%s WHERE cd.status='done' "
+                                "AND c.job_crawl AND c.status=%s WHERE cd.status='done' "
                                 "AND cd.enddate > now() - interval '1 hour'",
                            (status,))})
     ceka_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
@@ -106,10 +106,10 @@ def _vrste_za_status(cur, status):
                                "WHERE tc.embedded_at > now() - interval '1 hour' "
                                "AND (p.crawling_domain_id IN (SELECT cd.id "
                                "FROM crawling_domain cd JOIN crawling c "
-                               "ON c.id=cd.crawling_id AND c.status=%s) "
+                               "ON c.id=cd.crawling_id AND c.job_embedding AND c.status=%s) "
                                "OR pr.crawling_domain_id IN (SELECT cd.id "
                                "FROM crawling_domain cd JOIN crawling c "
-                               "ON c.id=cd.crawling_id AND c.status=%s))",
+                               "ON c.id=cd.crawling_id AND c.job_embedding AND c.status=%s))",
                           (status, status))
     except Exception:
         cur.connection.rollback()
@@ -137,7 +137,7 @@ def _vrste_za_status(cur, status):
                                "JOIN crawling_domain cd "
                                "ON cd.id=pr.crawling_domain_id "
                                "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.status=%s "
+                               "AND c.job_ocr AND c.status=%s "
                                "WHERE dt.extraction_method='vision-ocr' "
                                "AND dt.created_at > now() - interval '1 hour'",
                           (status,))
@@ -157,12 +157,14 @@ def _vrste_za_status(cur, status):
                                "JOIN crawling_domain cd "
                                "ON cd.id=p.crawling_domain_id "
                                "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.status=%s "
+                               f"AND c.{stupac} AND c.status=%s "
                                "WHERE s.ts > now() - interval '1 hour'",
                           (status,))
         vrste.append({"kljuc": kljuc, "ceka": ceka, "radi": 0,
                       "tempo_sat": tempo})
     for v in vrste:
+        if not v["ceka"]:
+            v["tempo_sat"] = 0
         v["procjena_sati"] = procjena_sati(v["ceka"], v["tempo_sat"])
     return vrste
 

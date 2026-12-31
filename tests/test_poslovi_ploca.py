@@ -100,3 +100,12 @@ def test_ekran_red_samo_aktivno_glavno():
         assert "pauzirana.hr" not in glavno and "gotova.hr" not in glavno
         assert pauza in html and gotovo in html
         assert html.count('<details class="panel">') == 2
+
+def test_tempo_nula_kad_nista_ne_ceka():
+    # Isključena vrsta na aktivnom pobiranju: ceka=0 pa tempo mora biti 0,
+    # inače ploča izgleda kao da embedding radi.
+    korijen = os.path.join(os.path.dirname(__file__), "..")
+    sadrzaj = open(os.path.join(korijen, "tvrdnje/poslovi_ploca.py")).read()
+    assert 'if not v["ceka"]:' in sadrzaj
+    assert 'v["tempo_sat"] = 0' in sadrzaj
+    assert "c.job_embedding AND c.status=%s" in sadrzaj
