@@ -243,8 +243,16 @@ def mete_iz_pobiranja(conn, limit=0):
                                  AND l.ts > now() - interval '1 hour')
              ORDER BY p.id"""
     if limit:
-        sql += f" LIMIT {int(limit)}"
+        # Preuzimanje posla advisory lockom (ADR 0063).
+        sql = (f"SELECT * FROM ({sql} LIMIT {int(limit) * 8}) k "
+               "WHERE pg_try_advisory_lock(7102, k.page_id) "
+               f"LIMIT {int(limit)}")
     return conn.execute(sql).fetchall()
+
+
+def otkljucaj(conn, mete):
+    for r in mete:
+        conn.execute("SELECT pg_advisory_unlock(7102, %s)", (r["page_id"],))
 
 
 def pobiranje_obradivo(conn, crawling_id):
@@ -285,25 +293,32 @@ def main_iz_pobiranja(limit=0, timeout=180):
         conn.execute(SHEMA)
         mete = mete_iz_pobiranja(conn, limit)
         print(f"meta iz pobiranja: {len(mete)}", flush=True)
-        for r in mete:
-            if not pobiranje_obradivo(conn, r["crawling_id"]):
-                print(f"preskačem {r['url']}: pobiranje pauzirano, "
-                      "u nacrtu ili je Lighthouse isključen", flush=True)
-                continue
-            pocetak = time.time()
-            try:
-                rez = pokreni_lighthouse(r["url"], timeout=timeout)
-                upisi_stranicu(conn, r, "ok", rez,
-                               greska=rez["runtime_greska"][:500],
-                               trajanje_ms=int(
-                                   (time.time() - pocetak) * 1000))
-                broj["ok"] += 1
-            except Exception as ex:
-                upisi_stranicu(conn, r, "greska", greska=str(ex)[:500],
-                               trajanje_ms=int(
-                                   (time.time() - pocetak) * 1000))
-                broj["greska"] += 1
-            conn.commit()
+        try:
+            return _obradi_mete(conn, mete, timeout, broj)
+        finally:
+            otkljucaj(conn, mete)
+
+
+def _obradi_mete(conn, mete, timeout, broj):
+    for r in mete:
+        if not pobiranje_obradivo(conn, r["crawling_id"]):
+            print(f"preskačem {r['url']}: pobiranje pauzirano, "
+                  "u nacrtu ili je Lighthouse isključen", flush=True)
+            continue
+        pocetak = time.time()
+        try:
+            rez = pokreni_lighthouse(r["url"], timeout=timeout)
+            upisi_stranicu(conn, r, "ok", rez,
+                           greska=rez["runtime_greska"][:500],
+                           trajanje_ms=int(
+                               (time.time() - pocetak) * 1000))
+            broj["ok"] += 1
+        except Exception as ex:
+            upisi_stranicu(conn, r, "greska", greska=str(ex)[:500],
+                           trajanje_ms=int(
+                               (time.time() - pocetak) * 1000))
+            broj["greska"] += 1
+        conn.commit()
     print(f"gotovo iz pobiranja: {broj}", flush=True)
     return broj["ok"] + broj["greska"]
 

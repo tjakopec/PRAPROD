@@ -7,10 +7,11 @@ Wants=network-online.target
 Type=simple
 EnvironmentFile=/etc/praprod/praprod.env
 WorkingDirectory=/opt/praprod/repo
-ExecStart=/opt/praprod/venv/bin/python scripts/vision_ocr_dokumenata.py --trajni --limit 12 --poll-seconds 30 --preuzmi-nedostajuce --tvrdnje --slike --workers 12
+ExecStart=/opt/praprod/venv/bin/python scripts/vision_ocr_dokumenata.py --trajni --limit 48 --poll-seconds 30 --preuzmi-nedostajuce --tvrdnje --slike --workers 24
 Restart=always
 RestartSec=10
 Nice=10
+Slice=praprod-batch.slice
 CPUWeight=20
 CPUQuota=800%
 

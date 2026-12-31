@@ -12,6 +12,7 @@ ExecStart=/opt/praprod/venv/bin/python scripts/snimke.py --iz-pobiranja --trajni
 Restart=always
 RestartSec=10
 Nice=10
+Slice=praprod-batch.slice
 CPUWeight=20
 
 [Install]

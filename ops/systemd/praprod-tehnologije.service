@@ -11,6 +11,7 @@ ExecStart=/opt/praprod/venv/bin/python scripts/tehnologije.py --trajni --limit 5
 Restart=always
 RestartSec=10
 Nice=10
+Slice=praprod-batch.slice
 CPUWeight=20
 
 [Install]

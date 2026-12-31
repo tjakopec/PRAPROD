@@ -1,0 +1,7 @@
+[Unit]
+Description=PRAPROD batch poslovi (kvota 2600% = 26/32 jezgre, cilj ~80% CPU, ADR 0063)
+Before=slices.target
+
+[Slice]
+CPUQuota=2600%
+CPUWeight=20

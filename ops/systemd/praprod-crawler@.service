@@ -13,6 +13,7 @@ ExecStart=/opt/praprod/venv/bin/python main.py --trajni --poll-seconds 10
 Restart=always
 RestartSec=10
 Nice=10
+Slice=praprod-batch.slice
 CPUWeight=20
 
 [Install]

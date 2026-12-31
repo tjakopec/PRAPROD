@@ -11,6 +11,7 @@ ExecStart=/opt/praprod/venv/bin/python scripts/lighthouse.py --iz-pobiranja --tr
 Restart=always
 RestartSec=10
 Nice=10
+Slice=praprod-batch.slice
 CPUWeight=20
 
 [Install]

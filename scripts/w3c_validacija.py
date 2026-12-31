@@ -82,7 +82,10 @@ def mete_iz_pobiranja(conn, limit=0):
            "AND NOT EXISTS (SELECT 1 FROM page_w3c_result r "
            "WHERE r.page_id = p.id) ORDER BY p.id")
     if limit:
-        sql += f" LIMIT {int(limit)}"
+        # Preuzimanje posla advisory lockom (ADR 0063).
+        sql = (f"SELECT * FROM ({sql} LIMIT {int(limit) * 8}) k "
+               "WHERE pg_try_advisory_lock(7103, k.id) "
+               f"LIMIT {int(limit)}")
     with conn.cursor() as cur:
         cur.execute(sql)
         return [(r[0], r[1], r[2]) for r in cur.fetchall()
@@ -201,9 +204,15 @@ def main_iz_pobiranja(limit=25):
     with psycopg.connect(url) as conn:
         mete = mete_iz_pobiranja(conn, limit)
         print(f"W3C meta iz pobiranja: {len(mete)}", flush=True)
-        rez = obradi_stranice(
-            conn, mete,
-            obradivo=lambda cid: pobiranje_obradivo(conn, cid))
+        try:
+            rez = obradi_stranice(
+                conn, mete,
+                obradivo=lambda cid: pobiranje_obradivo(conn, cid))
+        finally:
+            with conn.cursor() as cur:
+                for m in mete:
+                    cur.execute("SELECT pg_advisory_unlock(7103, %s)",
+                                (m[0],))
     print(f"W3C gotovo iz pobiranja: {rez}", flush=True)
     return rez["stranice"]
 

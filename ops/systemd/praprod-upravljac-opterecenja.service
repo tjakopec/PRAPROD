@@ -1,0 +1,15 @@
+[Unit]
+Description=PRAPROD upravljac opterecenja (autoscaler, cilj ~80% CPU, ADR 0063)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/praprod/praprod.env
+WorkingDirectory=/opt/praprod/repo
+ExecStart=/opt/praprod/venv/bin/python scripts/upravljac_opterecenja.py --trajni --poll-seconds 60
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

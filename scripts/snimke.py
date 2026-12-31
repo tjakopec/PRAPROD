@@ -195,8 +195,18 @@ def mete_iz_pobiranja(conn, limit=0):
                                  AND s.ts > now() - interval '1 hour')
              ORDER BY p.id"""
     if limit:
-        sql += f" LIMIT {int(limit)}"
+        # Preuzimanje posla advisory lockom (ADR 0063): više instanci
+        # ne radi istu stranicu; prozor kandidata pa lock pa limit,
+        # inače bi sort zaključao sve kandidate.
+        sql = (f"SELECT * FROM ({sql} LIMIT {int(limit) * 8}) k "
+               "WHERE pg_try_advisory_lock(7101, k.page_id) "
+               f"LIMIT {int(limit)}")
     return conn.execute(sql).fetchall()
+
+
+def otkljucaj(conn, mete):
+    for r in mete:
+        conn.execute("SELECT pg_advisory_unlock(7101, %s)", (r["page_id"],))
 
 
 def pobiranje_obradivo(conn, crawling_id):
@@ -234,41 +244,49 @@ def main_iz_pobiranja(limit=0):
         print(f"meta iz pobiranja: {len(mete)}", flush=True)
         if not mete:
             return 0
-        with sync_playwright() as pw:
-            preglednik = pw.chromium.launch(headless=True,
-                                            args=["--no-sandbox"])
-            kontekst = preglednik.new_context(
-                viewport={"width": SIRINA, "height": VISINA},
-                user_agent=USER_AGENT, locale="hr-HR")
-            for r in mete:
-                if not pobiranje_obradivo(conn, r["crawling_id"]):
-                    print(f"preskačem {r['url']}: pobiranje pauzirano, "
-                          "u nacrtu ili su snimke isključene", flush=True)
-                    continue
-                pocetak = time.time()
-                rel = os.path.join(
-                    dan, f"stranica-{r['page_id']}.jpg")
-                puna = os.path.join(SNIMKE_DIR, rel)
-                stranica = kontekst.new_page()
-                try:
-                    snimi_jednu(stranica, r["url"], puna)
-                    with open(puna, "rb") as f:
-                        podaci = f.read()
-                    upisi_stranicu(conn, r, "ok", rel,
-                                   hash_datoteke(podaci), len(podaci),
-                                   trajanje_ms=int(
-                                       (time.time() - pocetak) * 1000))
-                    broj["ok"] += 1
-                except Exception as ex:
-                    upisi_stranicu(conn, r, "greska",
-                                   greska=str(ex)[:500],
-                                   trajanje_ms=int(
-                                       (time.time() - pocetak) * 1000))
-                    broj["greska"] += 1
-                finally:
-                    stranica.close()
-                conn.commit()
-            preglednik.close()
+        try:
+            return _snimi_mete(conn, mete, dan, broj)
+        finally:
+            otkljucaj(conn, mete)
+
+
+def _snimi_mete(conn, mete, dan, broj):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        preglednik = pw.chromium.launch(headless=True,
+                                        args=["--no-sandbox"])
+        kontekst = preglednik.new_context(
+            viewport={"width": SIRINA, "height": VISINA},
+            user_agent=USER_AGENT, locale="hr-HR")
+        for r in mete:
+            if not pobiranje_obradivo(conn, r["crawling_id"]):
+                print(f"preskačem {r['url']}: pobiranje pauzirano, "
+                      "u nacrtu ili su snimke isključene", flush=True)
+                continue
+            pocetak = time.time()
+            rel = os.path.join(
+                dan, f"stranica-{r['page_id']}.jpg")
+            puna = os.path.join(SNIMKE_DIR, rel)
+            stranica = kontekst.new_page()
+            try:
+                snimi_jednu(stranica, r["url"], puna)
+                with open(puna, "rb") as f:
+                    podaci = f.read()
+                upisi_stranicu(conn, r, "ok", rel,
+                               hash_datoteke(podaci), len(podaci),
+                               trajanje_ms=int(
+                                   (time.time() - pocetak) * 1000))
+                broj["ok"] += 1
+            except Exception as ex:
+                upisi_stranicu(conn, r, "greska",
+                               greska=str(ex)[:500],
+                               trajanje_ms=int(
+                                   (time.time() - pocetak) * 1000))
+                broj["greska"] += 1
+            finally:
+                stranica.close()
+            conn.commit()
+        preglednik.close()
     print(f"gotovo iz pobiranja: {broj}", flush=True)
     return broj["ok"] + broj["greska"]
 
