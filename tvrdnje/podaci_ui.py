@@ -4,6 +4,7 @@ Pobiranja -> domene pobiranja -> stranice i poddomene (hide/show
 paneli) -> stranica (snimka lijevo, detalji desno). Svaki zaslon ima
 pretraživanje i straničenje po 10. Samo prijavljeni; hr/en.
 """
+import datetime
 import html
 import json
 import os
@@ -43,6 +44,37 @@ def datum(vrijednost, lang):
         return ""
     tekst = str(vrijednost)
     return tekst[:16].replace("T", " ")
+
+
+def _trenutak(vrijednost):
+    if isinstance(vrijednost, datetime.datetime):
+        return vrijednost
+    if not vrijednost:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(str(vrijednost))
+    except ValueError:
+        return None
+
+
+def trajanje(pocetak, kraj):
+    """Ukupno trajanje pobiranja (ADR 0053): '2d 12:45' (dani, sati:minute),
+    kraće od dana samo sati i minute ('1:41'). Bez kraja (u tijeku) ili
+    neispravnih datuma prazan tekst — ukupno još nije poznato."""
+    p, k = _trenutak(pocetak), _trenutak(kraj)
+    if p is None or k is None:
+        return ""
+    if (p.tzinfo is None) != (k.tzinfo is None):
+        p = p.replace(tzinfo=None)
+        k = k.replace(tzinfo=None)
+    minute = int((k - p).total_seconds()) // 60
+    if minute < 0:
+        return ""
+    dani, ostatak = divmod(minute, 24 * 60)
+    sati, minute = divmod(ostatak, 60)
+    if dani:
+        return f"{dani}d {sati}:{minute:02d}"
+    return f"{sati}:{minute:02d}"
 
 
 def velicina(bajtova, lang):
@@ -329,6 +361,9 @@ def obrazac_uvoz_domena(pobiranje, kategorije, lang):
 def _panel_pobiranja(c, lang):
     """Jedan panel pobiranja: zaglavlje, statistika, napredak, akcije."""
     kraj = datum(c["enddate"], lang) or i18n.t("podaci_u_tijeku", lang)
+    ukupno = trajanje(c.get("startdate"), c.get("enddate"))
+    trajanje_html = (f' · {i18n.t("podaci_trajanje", lang)}: {ukupno}'
+                     if ukupno else "")
     ukupno_poslova = (int(c.get("gotove") or 0) + int(c.get("u_redu") or 0)
                       + int(c.get("u_tijeku") or 0)
                       + int(c.get("pale") or 0))
@@ -358,7 +393,7 @@ def _panel_pobiranja(c, lang):
 </div>
 <p class="meta">#{c["id"]}{opis}</p>
 <p class="meta">{i18n.t("podaci_pocetak", lang)}: {datum(c["startdate"], lang)} ·
-{i18n.t("podaci_kraj", lang)}: {e(kraj)}</p>
+{i18n.t("podaci_kraj", lang)}: {e(kraj)}{trajanje_html}</p>
 {vrste_html}
 <div class="panel-statistika">{statistika}</div>
 <div class="napredak" role="progressbar" aria-valuenow="{postotak}"

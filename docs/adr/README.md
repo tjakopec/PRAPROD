@@ -16,3 +16,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0011 Postkvantna spremnost servera domena (MLKEM proba)
 - 0043 Veličina kao metapodatak i brisanje datoteka nakon obrade
 - 0049 Postkvantna spremnost kao vrsta posla pobiranja; checkbox u redu labele
+- 0053 Ukupno trajanje na panelu pobiranja

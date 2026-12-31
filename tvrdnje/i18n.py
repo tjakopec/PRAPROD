@@ -247,6 +247,7 @@ PRIJEVODI = {
                     "en": "Browse crawled data from crawling to domain and page."},
     "podaci_pocetak": {"hr": "Početak", "en": "Start"},
     "podaci_kraj": {"hr": "Kraj", "en": "End"},
+    "podaci_trajanje": {"hr": "Trajanje", "en": "Duration"},
     "podaci_u_tijeku": {"hr": "u tijeku", "en": "in progress"},
     "podaci_domene": {"hr": "Domene", "en": "Domains"},
     "podaci_poddomene": {"hr": "Poddomene", "en": "Subdomains"},
