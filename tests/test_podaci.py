@@ -354,3 +354,31 @@ def test_karta_posluzitelja_siroki_zaslon_hr_en():
     # bez lokacija: poruka na zaslonu
     hr = ui.prikazi_kartu("hr", pobiranje, [])
     assert "Još nema geolokacija" in hr
+
+
+def test_panel_pobiranja_vrste_poslova_skrivene_i_statistika_puna_sirina():
+    # ADR 0083: vrste poslova u hide/show panelu inicijalno
+    # skrivene (details bez open); paneli statistike (Domene,
+    # Poddomene, Stranice, ...) jedan ispod drugoga, svaki
+    # sirine 100% roditelja.
+    rez = _rez([{"id": 16, "name": "Sva HR sveučilišta",
+                 "description": None, "status": "active",
+                 "levels_crawling": 2,
+                 "startdate": "2026-12-31 09:21", "enddate": None,
+                 "job_crawl": True, "job_embedding": True,
+                 "domene": 9, "poddomene": 449, "stranice": 9068,
+                 "dokumenti": 10, "resursi": 100, "disk_bajtova": 0,
+                 "gotove": 9, "u_redu": 40, "u_tijeku": 6, "pale": 0}])
+    hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 10:21")
+    assert '<details class="vrste-poslova-panel">' in hr
+    assert '<details class="vrste-poslova-panel" open' not in hr
+    assert "<summary>Vrste poslova</summary>" in hr
+    assert hr.index("vrste-poslova-panel") < hr.index("panel-statistika")
+    en = ui.prikazi_pobiranja({}, "en", rez, sada="2026-12-31 10:21")
+    assert "<summary>Job types</summary>" in en
+    css = open(os.path.join(KORIJEN, "tvrdnje", "static",
+                            "praprod.css"), encoding="utf-8").read()
+    assert ".paneli-pobiranja{display:grid;grid-template-columns:1fr;" in css
+    assert ".panel-statistika{display:grid;grid-template-columns:1fr;" in css
+    assert ".panel-statistika .stat{" in css and "width:100%" in css
+    assert ".raspored-stupac>.panel{width:100%}" in css

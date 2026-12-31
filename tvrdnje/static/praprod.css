@@ -80,10 +80,11 @@ h1{font-size:2rem;margin:.2rem 0 1rem}h2{margin-top:0}
 .kartica-stat .veliki{font-size:2.6rem;font-weight:800;line-height:1.1}
 .kartica-stat .naziv{color:#6b6e70;font-weight:600}
 .raspored{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:1.4rem;align-items:start}
-.raspored-stupac{display:grid;grid-template-columns:1fr;gap:1.4rem}
+.raspored-stupac{display:grid;grid-template-columns:1fr;gap:1.4rem;width:100%}
+.raspored-stupac>.panel{width:100%}
 .panel{background:#fff;border-radius:18px;padding:1.6rem;box-shadow:0 2px 10px rgba(38,40,42,.08)}
-.paneli-pobiranja{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:1.4rem;margin-bottom:1.4rem}
-.panel-pobiranje{display:flex;flex-direction:column;gap:.4rem}
+.paneli-pobiranja{display:grid;grid-template-columns:1fr;gap:1.4rem;margin-bottom:1.4rem;width:100%}
+.panel-pobiranje{display:flex;flex-direction:column;gap:.4rem;width:100%}
 .panel-zaglavlje{display:flex;justify-content:space-between;align-items:start;gap:1rem}
 .panel-zaglavlje h3{margin:0;font-size:1.35rem}
 .panel-zaglavlje a{color:#26282a;text-decoration:none}
@@ -92,8 +93,10 @@ h1{font-size:2rem;margin:.2rem 0 1rem}h2{margin-top:0}
 .s-pobiranje-paused{background:#fdeeda;color:#8a5205}
 .s-pobiranje-done{background:#e8e9ea;color:#55585a}
 .s-pobiranje-draft{background:#e8edf4;color:#3d4a5c}
-.panel-statistika{display:grid;grid-template-columns:repeat(3,1fr);gap:.8rem;margin:.6rem 0}
-.panel-statistika .stat{background:#f7f7f7;border-radius:12px;padding:.7rem .9rem}
+.panel-statistika{display:grid;grid-template-columns:1fr;gap:.8rem;margin:.6rem 0;width:100%}
+.panel-statistika .stat{background:#f7f7f7;border-radius:12px;padding:.7rem .9rem;width:100%}
+.vrste-poslova-panel{width:100%}
+.vrste-poslova-panel>summary{cursor:pointer;font-weight:700;padding:.4rem 0}
 .panel-statistika .stat-naziv{color:#6b6e70;font-weight:600;font-size:.9rem}
 .panel-statistika .stat-broj{font-size:1.6rem;font-weight:800;text-align:right}
 .panel-pobiranje .napredak{margin-top:.4rem}

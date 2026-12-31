@@ -581,7 +581,12 @@ def _panel_pobiranja(c, lang, sada=None):
     vrste = "".join(
         f'<span class="oznaka">{i18n.t(oznaka, lang)}</span>'
         for _kljuc, oznaka, stupac in VRSTE if c.get(stupac))
-    vrste_html = f'<p class="vrste">{vrste}</p>' if vrste else ""
+    # Vrste poslova u hide/show panelu, inicijalno skrivene
+    # (details bez open, ADR 0083).
+    vrste_html = (
+        f'<details class="vrste-poslova-panel">'
+        f'<summary>{i18n.t("vrste_poslova", lang)}</summary>'
+        f'<p class="vrste">{vrste}</p></details>') if vrste else ""
     opis = f' · {e(c["description"])}' if c.get("description") else ""
     return f"""<section class="panel panel-pobiranje">
 <div class="panel-zaglavlje">
