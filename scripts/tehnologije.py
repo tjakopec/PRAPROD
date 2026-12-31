@@ -154,6 +154,13 @@ KATEGORIJE_HR = {
     "Accessibility": "Pristupačnost",
     "Cookie compliance": "Privole za kolačiće",
     "Live chat": "Razgovor uživo", "Comments": "Komentari",
+    "Web server": "Web poslužitelji",
+    "JavaScript library": "JavaScript biblioteke",
+    "JavaScript framework": "JavaScript okviri",
+    "UI framework": "UI okviri", "Image format": "Formati slika",
+    "Repository": "Repozitoriji", "Publishing": "Izdavaštvo",
+    "Website builder": "Graditelji mrežnih mjesta",
+    "Font scripts": "Fontovi", "Miscellaneous": "Razno",
     "Forums": "Forumi", "Social": "Društvene mreže",
     "Media": "Mediji", "Photos": "Fotografije",
 }
