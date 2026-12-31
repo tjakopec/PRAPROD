@@ -210,7 +210,7 @@ def spremi_datoteku(sadrzaj, ext, data_dir):
 
 def kandidati(conn, limit=0, url_like=None, slike=False,
               preuzmi_nedostajuce=False):
-    uvjet_vrste = ("(pr.is_document OR (pr.mime_type LIKE 'image/%' "
+    uvjet_vrste = ("(pr.is_document OR (pr.mime_type LIKE 'image/%%' "
                    "AND coalesce(pr.file_size_bytes, 0) > 20000))"
                    if slike else "pr.is_document")
     uvjet_datoteke = ("" if preuzmi_nedostajuce
