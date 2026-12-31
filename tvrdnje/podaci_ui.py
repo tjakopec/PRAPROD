@@ -866,6 +866,24 @@ def _panel_statistike_domene(domena, lang):
         ]),
         ("stat_postkvantna", _pq_polja(domena, lang)),
     ]
+    # tehnologije naslovnice s dokazom (ADR 0078)
+    teh_redovi = []
+    for teh in domena.get("tehnologije") or []:
+        kategorija = (teh.get("category_en") if lang == "en"
+                      else teh.get("category_hr")) \
+            or teh.get("category_en") or teh.get("category_hr") or ""
+        naziv = teh.get("technology_name") or ""
+        if teh.get("version"):
+            naziv += f" {teh['version']}"
+        dokaz = teh.get("evidence_text") or ""
+        teh_redovi.append(
+            f"<tr><th>{e(naziv)}</th><td>{e(kategorija)}"
+            f" · {teh.get('confidence_score') or 100} %"
+            + (f"<br><span class=\"meta\">{e(dokaz)}</span>"
+               if dokaz else "")
+            + "</td></tr>")
+    if not teh_redovi:
+        teh_redovi = [f"<tr><td>{e(i18n.t('teh_nema', lang))}</td></tr>"]
     dijelovi = []
     for naslov, polja in grupe:
         redovi = "".join(
@@ -879,6 +897,9 @@ def _panel_statistike_domene(domena, lang):
             dijelovi.append(
                 f'<p class="meta">'
                 f'{e(i18n.t("stat_cloud_napomena", lang))}</p>')
+    dijelovi.append(
+        f"<h3>{e(i18n.t('stat_tehnologije', lang))}</h3>"
+        f'<table class="detalji">{"".join(teh_redovi)}</table>')
     return f"""<details class="panel">
 <summary><h2 style="display:inline">{i18n.t("podaci_statistika_domene", lang)}</h2></summary>
 {"".join(dijelovi)}

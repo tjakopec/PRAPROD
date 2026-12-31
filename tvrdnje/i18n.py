@@ -382,6 +382,18 @@ PRIJEVODI = {
         "hr": "PRAPROD koristi IP2Location LITE bazu za geolokaciju IP-a.",
         "en": "PRAPROD uses the IP2Location LITE database for IP geolocation."},
     "cloud_sustavi": {"hr": "Cloud sustavi", "en": "Cloud systems"},
+    "tehnologije_sifrarnik": {"hr": "Tehnologije",
+                              "en": "Technologies"},
+    "stat_tehnologije": {"hr": "Tehnologije naslovnice",
+                         "en": "Homepage technologies"},
+    "teh_kategorija": {"hr": "Kategorija", "en": "Category"},
+    "teh_dokaz": {"hr": "Dokaz prepoznavanja",
+                  "en": "Detection evidence"},
+    "teh_pouzdanost": {"hr": "Pouzdanost", "en": "Confidence"},
+    "teh_nema": {"hr": "Tehnologije još nisu provjerene ili nisu "
+                       "prepoznate na naslovnici.",
+                 "en": "Technologies have not been checked yet or "
+                       "none were detected on the homepage."},
     "stat_cloud": {"hr": "Cloud sustav", "en": "Cloud system"},
     "stat_cloud_sustav": {"hr": "Sustav", "en": "System"},
     "stat_cloud_izvor": {"hr": "Izvor detekcije",

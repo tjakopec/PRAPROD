@@ -999,7 +999,8 @@ JAVNI_TEKST = {
   "sek_nove": "Nove domene", "sek_metodologija": "Metodologija",
   "statusi": "HTTP statusi", "kategorije": "Po kategoriji",
   "tehnologije": "Tehnologije", "tls": "TLS verzije", "jezici": "Jezici naslovnica",
-  "tehnologije_opis": "Detekcija iz resursa i oznaka stranice; jedna domena može imati više tehnologija.",
+  "tehnologije_opis": "Detekcija samo s naslovnice (oznake, resursi, zaglavlja, kolačići) po otiscima webappanalyzer; jedna domena može imati više tehnologija, ista tehnologija više domena.",
+  "kategorije_tehnologija": "Kategorije tehnologija",
   "tls_opis": "Zadnje mjerenje po domeni i poddomeni, samo gdje je mjerenje provedeno.",
   "pq": "Postkvantna spremnost", "pq_mjereno": "Izmjereno poslužitelja",
   "pq_podrzano": "Podržava postkvantnu grupu",
@@ -1036,7 +1037,7 @@ JAVNI_TEKST = {
   "met_ogr1": "Rezultati opisuju odabrani opseg ovog pobiranja, ne cijelu .hr domenu; udio se uvijek odnosi na domene i poddomene u opsegu, odnosno na izmjereni dio gdje je tako navedeno.",
   "met_ogr2": "Snimka je stanje u trenutku pobiranja: sadržaj, dostupnost i tehnologije mogu se promijeniti odmah nakon.",
   "met_ogr3": "Domene koje zabranjuju pobiranje, ne odgovaraju ili traže prijavu vide se samo u statusima — njihov sadržaj nije analiziran.",
-  "met_ogr4": "Detekcija tehnologija i jezika je heuristička; Lighthouse je laboratorijsko mjerenje na mobilnoj emulaciji.",
+  "met_ogr4": "Detekcija tehnologija je heuristička i samo s naslovnice, bez izvršavanja JavaScripta; zaključene tehnologije (npr. PHP uz WordPress) imaju nižu pouzdanost. Lighthouse je laboratorijsko mjerenje na mobilnoj emulaciji.",
   "met_ogr5": "Nove domene iz CT logova znače prvi viđeni certifikat, ne nužno novu registraciju domene.",
   "met_drift": "Semantički drift, gdje je prikazan, kosinusna je udaljenost embeddinga teksta naslovnice između uzastopnih pobiranja (prag 0,05).",
   "vrsta_pobiranje": "pobiranje domena", "vrsta_embedding": "embedding teksta",
@@ -1070,7 +1071,8 @@ JAVNI_TEKST = {
   "sek_nove": "New domains", "sek_metodologija": "Methodology",
   "statusi": "HTTP statuses", "kategorije": "By category",
   "tehnologije": "Technologies", "tls": "TLS versions", "jezici": "Homepage languages",
-  "tehnologije_opis": "Detected from page resources and markup; one domain can use several technologies.",
+  "tehnologije_opis": "Detected from the homepage only (markup, resources, headers, cookies) using webappanalyzer fingerprints; one domain can use several technologies and one technology can appear on many domains.",
+  "kategorije_tehnologija": "Technology categories",
   "tls_opis": "Latest measurement per domain and subdomain, only where a measurement was made.",
   "pq": "Post-quantum readiness", "pq_mjereno": "Servers measured",
   "pq_podrzano": "Supports a post-quantum group",
@@ -1107,7 +1109,7 @@ JAVNI_TEKST = {
   "met_ogr1": "Results describe the selected scope of this crawling, not the whole .hr domain; shares always refer to the domains and subdomains in scope, or to the measured part where stated.",
   "met_ogr2": "A crawling is a snapshot in time: content, availability and technology can change immediately afterwards.",
   "met_ogr3": "Domains that disallow crawling, do not respond or require sign-in appear only in the statuses — their content was not analysed.",
-  "met_ogr4": "Technology and language detection is heuristic; Lighthouse is a lab measurement on mobile emulation.",
+  "met_ogr4": "Technology detection is heuristic and homepage-only, without executing JavaScript; implied technologies (e.g. PHP with WordPress) carry lower confidence. Lighthouse is a lab measurement on mobile emulation.",
   "met_ogr5": "New domains from CT logs mean a first-seen certificate, not necessarily a new domain registration.",
   "met_drift": "Semantic drift, where shown, is the cosine distance between homepage text embeddings of consecutive crawlings (threshold 0.05).",
   "vrsta_pobiranje": "domain crawling", "vrsta_embedding": "text embedding",
@@ -1172,6 +1174,7 @@ def javni_podaci(snapshotovi, auditi, nove=None):
         "statusi": dict(st["statusi"].most_common()),
         "kategorije": dict(st["kategorije"].most_common()),
         "tehnologije": dict(st["tehnologije"].most_common(15)),
+        "kategorije_tehnologija": {},
         "tls": dict(Counter(r.get("tls") or "—"
                             for r in najnoviji).most_common()),
         "jezici": dict(st["jezici"].most_common(10)),
@@ -1247,14 +1250,38 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                 " WHERE cd.crawling_id=%s AND cd.alias_of_id IS NULL "
                 "GROUP BY kat.code, kat.name_hr"
                 " ORDER BY n DESC", pobiranje_id)}
+            # vezna tablica (ADR 0078); jedna domena vise
+            # tehnologija, ista tehnologija na vise domena
             tehnologije = {r["technology_name"]: r["n"] for r in svi(
-                "SELECT dt.technology_name,"
-                " count(DISTINCT dt.crawling_domain_id) AS n"
-                " FROM domain_technology dt"
-                " JOIN crawling_domain cd ON cd.id=dt.crawling_domain_id"
+                "SELECT t.name AS technology_name,"
+                " count(DISTINCT cdt.crawling_domain_id) AS n"
+                " FROM crawling_domain_technology cdt"
+                " JOIN technology t ON t.id=cdt.technology_id"
+                " JOIN crawling_domain cd ON cd.id=cdt.crawling_domain_id"
                 " WHERE cd.crawling_id=%s AND cd.alias_of_id IS NULL "
-                "GROUP BY dt.technology_name"
+                "GROUP BY t.name"
                 " ORDER BY n DESC LIMIT 15", pobiranje_id)}
+            if not tehnologije:
+                tehnologije = {r["technology_name"]: r["n"] for r in svi(
+                    "SELECT dt.technology_name,"
+                    " count(DISTINCT dt.crawling_domain_id) AS n"
+                    " FROM domain_technology dt"
+                    " JOIN crawling_domain cd ON cd.id=dt.crawling_domain_id"
+                    " WHERE cd.crawling_id=%s AND cd.alias_of_id IS NULL "
+                    "GROUP BY dt.technology_name"
+                    " ORDER BY n DESC LIMIT 15", pobiranje_id)}
+            kategorije_tehnologija = {
+                (r["category_hr"] or r["category_en"] or "—"): r["n"]
+                for r in svi(
+                    "SELECT t.category_hr, t.category_en,"
+                    " count(DISTINCT cdt.crawling_domain_id) AS n"
+                    " FROM crawling_domain_technology cdt"
+                    " JOIN technology t ON t.id=cdt.technology_id"
+                    " JOIN crawling_domain cd"
+                    " ON cd.id=cdt.crawling_domain_id"
+                    " WHERE cd.crawling_id=%s AND cd.alias_of_id IS NULL "
+                    "GROUP BY t.category_hr, t.category_en"
+                    " ORDER BY n DESC LIMIT 15", pobiranje_id)}
             tls_redovi = svi(
                 "SELECT DISTINCT ON (cd.id) cd.id, pq.tls_version"
                 " FROM crawling_domain cd"
@@ -1352,6 +1379,7 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                      if "1.3" in (r["tls_version"] or "")),
         "statusi": statusi, "kategorije": kategorije,
         "tehnologije": tehnologije,
+            "kategorije_tehnologija": kategorije_tehnologija,
         "tls": dict(Counter(r["tls_version"] or "—"
                             for r in tls_redovi).most_common()),
         "jezici": jezici,
@@ -1656,6 +1684,7 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
 {trend_html}
 <h2 class="javni-sekcija" id="tehnologija">{e(t['sek_tehnologija'])}</h2>
 <div class="detalji">{_javna_tablica(t['tehnologije'], podaci['tehnologije'], t, t['tehnologije_opis'], ukupno)}
+{_javna_tablica(t['kategorije_tehnologija'], podaci.get('kategorije_tehnologija') or {}, t, ukupno=ukupno)}
 {_javna_tablica(t['tls'], podaci['tls'], t, t['tls_opis'])}
 {pq_html}</div>
 <h2 class="javni-sekcija" id="kvaliteta">{e(t['sek_kvaliteta'])}</h2>

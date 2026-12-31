@@ -357,6 +357,32 @@ def get_crawling_domain(conn, cd_id):
     if red:
         red["host"] = prikazni_host(red["domainname"], red["realurl"],
                                     red["is_subdomain"])
+        # tehnologije naslovnice s dokazom (ADR 0078); vezna
+        # tablica, pricuva plosnati domain_technology
+        try:
+            red["tehnologije"] = _svi(
+                conn,
+                "SELECT t.name AS technology_name, "
+                "t.category_hr, t.category_en, t.website, "
+                "cdt.version, cdt.confidence_score, "
+                "cdt.evidence_text, cdt.evidence_model, "
+                "cdt.tool_source, cdt.signals_jsonb "
+                "FROM crawling_domain_technology cdt "
+                "JOIN technology t ON t.id = cdt.technology_id "
+                "WHERE cdt.crawling_domain_id = %s "
+                "ORDER BY t.category_hr, t.name", (cd_id,))
+        except Exception:
+            red["tehnologije"] = []
+        if not red["tehnologije"]:
+            red["tehnologije"] = _svi(
+                conn,
+                "SELECT technology_name, category_name AS category_en, "
+                "category_name AS category_hr, version, "
+                "confidence_score, NULL AS evidence_text, "
+                "NULL AS evidence_model, 'vlastita-detekcija' "
+                "AS tool_source, NULL AS website, NULL AS signals_jsonb "
+                "FROM domain_technology WHERE crawling_domain_id = %s "
+                "ORDER BY category_name, technology_name", (cd_id,))
     return red
 
 

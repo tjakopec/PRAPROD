@@ -1161,6 +1161,53 @@ def upsert_cloud_system(conn, code, name_hr, name_en=None,
     return {"id": cloud_id, "code": code}
 
 
+def list_technologies(conn, search="", page=1, per_page=50):
+    """Šifrarnik tehnologija (ADR 0078) s brojem domena po
+    tehnologiji preko vezne tablice crawling_domain_technology."""
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(code ILIKE %s OR name ILIKE %s "
+                      "OR category_hr ILIKE %s OR category_en ILIKE %s)")
+        parametri += [f"%{search}%"] * 4
+    sql = ("SELECT id, code, name, category_code, category_hr, "
+           "category_en, website, description_hr, description_en, "
+           "source, sort_order, is_active, "
+           "(SELECT count(*) FROM crawling_domain_technology cdt "
+           " WHERE cdt.technology_id = technology.id) AS domena "
+           "FROM technology "
+           f"WHERE {' AND '.join(uvjeti)} "
+           "ORDER BY category_hr, sort_order, name")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def upsert_technology(conn, code, name, category_hr=None,
+                      category_en=None, website=None,
+                      description_hr=None, description_en=None,
+                      sort_order=0, is_active=True, actor="sustav"):
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO technology (code, name, category_hr, "
+            "category_en, website, description_hr, description_en, "
+            "source, sort_order, is_active) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,'rucno',%s,%s) "
+            "ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, "
+            "category_hr = EXCLUDED.category_hr, "
+            "category_en = EXCLUDED.category_en, "
+            "website = EXCLUDED.website, "
+            "description_hr = EXCLUDED.description_hr, "
+            "description_en = EXCLUDED.description_en, "
+            "sort_order = EXCLUDED.sort_order, "
+            "is_active = EXCLUDED.is_active, "
+            "updated_at = CURRENT_TIMESTAMP RETURNING id",
+            (code, name, category_hr, category_en, website,
+             description_hr, description_en, sort_order, is_active))
+        tehnologija_id = cur.fetchone()[0]
+        _log(cur, actor, "upsert", "technology", tehnologija_id,
+             {"code": code})
+    conn.commit()
+    return {"id": tehnologija_id, "code": code}
+
+
 def list_experts(conn, search="", page=1, per_page=50):
     uvjeti, parametri = ["TRUE"], []
     if search:

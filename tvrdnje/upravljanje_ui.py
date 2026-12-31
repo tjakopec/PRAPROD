@@ -722,6 +722,8 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
         cloud_sustavi = api.list_cloud_systems(
             conn, search=par.get("q", ""), per_page=100)["items"]
         strucnjaci = api.list_experts(conn, per_page=100)["items"]
+        tehnologije = api.list_technologies(
+            conn, search=par.get("q", ""), per_page=100)["items"]
     redovi_kat = [
         f'<tr><td>{e(k["code"])}</td><td>{e(k["name_hr"])}</td>'
         f'<td>{e(k["name_en"] or "")}</td><td>{e(k["name_uk"] or "")}</td>'
@@ -740,6 +742,14 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
         f'<tr><td>{e(s["slug"])}</td><td>{e(s["full_name"])}</td>'
         f'<td>{e(s["area"] or "")}</td><td>{"admin" if s["is_admin"] else ""}</td>'
         f'<td>{"✓" if s["is_active"] else "—"}</td></tr>' for s in strucnjaci]
+    redovi_teh = [
+        f'<tr><td>{e(t["code"])}</td><td>{e(t["name"])}</td>'
+        f'<td>{e(t["category_hr"] or "")}</td>'
+        f'<td>{e(t["category_en"] or "")}</td>'
+        f'<td>{e(t["website"] or "")}</td>'
+        f'<td>{"✓" if t["is_active"] else "—"}</td>'
+        f'<td>{t.get("domena") or 0}</td></tr>'
+        for t in tehnologije]
     return f"""<h1>{i18n.t("nav_sifrarnici", lang)}</h1>
 <h2>{i18n.t("kategorije", lang)}</h2>
 {_tablica([i18n.t("kod", lang), "hr", "en", "uk", i18n.t("redoslijed", lang),
@@ -763,6 +773,20 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
 <label>{i18n.t("opis", lang)} hr <input name="description_hr"></label>
 <label>{i18n.t("opis", lang)} en <input name="description_en"></label>
 <label>{i18n.t("redoslijed", lang)} <input name="sort_order" type="number" value="0"></label>
+<label>{i18n.t("aktivan", lang)} <input name="is_active" type="checkbox" value="1" checked></label>
+<button type="submit">{i18n.t("spremi", lang)}</button></form>
+<h2>{i18n.t("tehnologije_sifrarnik", lang)}</h2>
+{_tablica([i18n.t("kod", lang), i18n.t("naziv", lang),
+           i18n.t("teh_kategorija", lang) + " hr",
+           i18n.t("teh_kategorija", lang) + " en", "web",
+           i18n.t("aktivan", lang), i18n.t("karta_domena_broj", lang)],
+          redovi_teh)}
+<form method="post" action="/upravljanje/tehnologija">
+<label>{i18n.t("kod", lang)} <input name="kod" required></label>
+<label>{i18n.t("naziv", lang)} <input name="name" required></label>
+<label>{i18n.t("teh_kategorija", lang)} hr <input name="category_hr"></label>
+<label>{i18n.t("teh_kategorija", lang)} en <input name="category_en"></label>
+<label>web <input name="website"></label>
 <label>{i18n.t("aktivan", lang)} <input name="is_active" type="checkbox" value="1" checked></label>
 <button type="submit">{i18n.t("spremi", lang)}</button></form>
 <h2>{i18n.t("strucnjaci", lang)}</h2>
@@ -869,6 +893,14 @@ def obradi_akciju(akcija, podaci, actor):
                 v("description_hr") or None,
                 v("description_en") or None,
                 sort_order=int(v("sort_order", "0") or 0),
+                is_active=v("is_active") == "1", actor=actor)
+            return "/sifrarnici"
+        if akcija == "tehnologija":
+            api.upsert_technology(
+                conn, v("kod"), v("name"),
+                category_hr=v("category_hr") or None,
+                category_en=v("category_en") or None,
+                website=v("website") or None,
                 is_active=v("is_active") == "1", actor=actor)
             return "/sifrarnici"
         if akcija == "strucnjak":
