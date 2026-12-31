@@ -28,3 +28,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0067 Geolokacija IP-a: IP2Location LITE DB11 primarni izvor, DB-IP pričuva
 - 0068 Karta poslužitelja: „Vidi sve“ otvara modal (modal prije skripti, lijeno traženje)
 - 0068 Javni dio: novi UI/UX, metodologija iz odabranog pobiranja
+- 0069 GPU mjerenje: NVML pričuva bez restarta stroja

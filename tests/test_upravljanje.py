@@ -6,7 +6,7 @@ sys.path.insert(0, KORIJEN)
 sys.path.insert(0, os.path.join(KORIJEN, "scripts"))
 
 from api.upravljanje import STATUSI_POSLA, STATUSI_VALA, _rezultat, _stranica
-from mjerenje_servera import parse_nvidia_smi
+from mjerenje_servera import gpu, parse_nvidia_smi
 
 
 def test_statusi_za_upravljanje_iz_sucelja():
@@ -41,6 +41,43 @@ def test_parse_nvidia_smi_dvije_gpu():
     assert gpu[0]["vram_used_mib"] == 40123
     assert gpu[1]["temp_c"] == 42
     assert parse_nvidia_smi("") == []
+
+
+def test_gpu_greska_nikad_prazna_i_nvml_pricuva(monkeypatch, tmp_path):
+    # ADR 0069: nvidia-smi pada zbog neusklađenog NVML-a, poruka na
+    # stdout; pričuvna biblioteka preko LD_LIBRARY_PATH spašava mjerenje.
+    import subprocess as sp
+
+    import mjerenje_servera
+
+    pozivi = []
+
+    def lazni_run(naredba, **kwargs):
+        okolina = kwargs.get("env") or {}
+        pozivi.append(okolina.get("LD_LIBRARY_PATH"))
+        if okolina.get("LD_LIBRARY_PATH"):
+            return sp.CompletedProcess(
+                naredba, 0,
+                stdout="0, NVIDIA L40, 15, 46068, 42115, 49, 110.80\n"
+                       "1, NVIDIA L40, 14, 46068, 44565, 40, 116.83\n",
+                stderr="")
+        return sp.CompletedProcess(
+            naredba, 18,
+            stdout="Failed to initialize NVML: "
+                   "Driver/library version mismatch\n",
+            stderr="")
+
+    monkeypatch.setattr(mjerenje_servera.subprocess, "run", lazni_run)
+    monkeypatch.setenv("PRAPROD_NVML_DIR", str(tmp_path))
+    rezultat = gpu()
+    assert [g["name"] for g in rezultat] == ["NVIDIA L40", "NVIDIA L40"]
+    assert pozivi[0] is None
+    assert pozivi[1].startswith(str(tmp_path))
+
+    # Bez pričuve greška nosi poruku sa stdout, nikad praznu.
+    monkeypatch.setenv("PRAPROD_NVML_DIR", str(tmp_path / "nema"))
+    rezultat = gpu()
+    assert "Driver/library version mismatch" in rezultat["greska"]
 
 
 def test_api_pokriva_upravljanje():

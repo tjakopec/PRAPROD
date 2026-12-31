@@ -122,17 +122,50 @@ def parse_nvidia_smi(tekst):
     return gpu
 
 
+def _nvidia_smi(okolina=None):
+    return subprocess.run(
+        ["nvidia-smi",
+         "--query-gpu=index,name,utilization.gpu,memory.total,"
+         "memory.used,temperature.gpu,power.draw",
+         "--format=csv,noheader,nounits"],
+        capture_output=True, text=True, timeout=15, env=okolina)
+
+
+def _nvml_pricuvni_direktoriji():
+    """Direktoriji s NVML bibliotekom usklađenom s učitanim kernel
+    modulom (ADR 0069). Nakon ažuriranja drivera bez restarta stroja
+    instalirane korisničke biblioteke mogu biti novije od modula i
+    nvidia-smi tada pada („Driver/library version mismatch“); pričuva
+    izvan sustava (ops/preuzmi-nvml.sh) to premošćuje do restarta."""
+    import glob
+    zadani = os.environ.get("PRAPROD_NVML_DIR")
+    if zadani:
+        return [zadani]
+    return sorted(glob.glob("/opt/praprod/nvml-*"), reverse=True)
+
+
 def gpu():
     try:
-        izlaz = subprocess.run(
-            ["nvidia-smi",
-             "--query-gpu=index,name,utilization.gpu,memory.total,"
-             "memory.used,temperature.gpu,power.draw",
-             "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=15)
-        if izlaz.returncode != 0:
-            return {"greska": izlaz.stderr.strip()[:300]}
-        return parse_nvidia_smi(izlaz.stdout)
+        izlaz = _nvidia_smi()
+        if izlaz.returncode == 0:
+            return parse_nvidia_smi(izlaz.stdout)
+        # Poruka o neusklađenosti NVML-a ide na stdout, ne stderr.
+        greska = (izlaz.stdout + " " + izlaz.stderr).strip()
+        for direktorij in _nvml_pricuvni_direktoriji():
+            if not os.path.isdir(direktorij):
+                continue
+            okolina = dict(os.environ)
+            okolina["LD_LIBRARY_PATH"] = direktorij + (
+                ":" + okolina["LD_LIBRARY_PATH"]
+                if okolina.get("LD_LIBRARY_PATH") else "")
+            pricuvni = _nvidia_smi(okolina)
+            if pricuvni.returncode == 0:
+                return parse_nvidia_smi(pricuvni.stdout)
+            greska = (pricuvni.stdout + " " + pricuvni.stderr).strip() \
+                or greska
+        return {"greska": (greska or
+                            f"nvidia-smi izlazni kod {izlaz.returncode}"
+                            )[:300]}
     except Exception as e:
         return {"greska": str(e)[:300]}
 
