@@ -248,6 +248,62 @@ class _Preusmjeravanje(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _detektirano_kodiranje(tip, tijelo):
+    """Kodiranje odgovora: charset iz Content-Type zaglavlja, BOM,
+    meta oznaka u HTML-u, pa provjera je li tekst valjan UTF-8.
+    Bez toga detected_encoding ostaje prazan za poslužitelje koji
+    charset ne šalju u zaglavlju (npr. samo text/html)."""
+    m = re.search(r"charset=[\"']?([\w-]+)", tip or "", re.I)
+    if m:
+        return m.group(1)
+    if tijelo.startswith(b"\xef\xbb\xbf"):
+        return "UTF-8"
+    if tijelo.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "UTF-16"
+    m = re.search(rb"charset\s*=\s*[\"']?([\w-]+)", tijelo[:4096], re.I)
+    if m:
+        return m.group(1).decode("ascii", "ignore") or None
+    if tijelo and (not tip or tip.lower().startswith(("text/", "application/xhtml"))):
+        try:
+            tijelo.decode("utf-8")
+            return "UTF-8"
+        except UnicodeDecodeError:
+            return None
+    return None
+
+
+def _popuni_http(rez, odgovor, status, razlog, pocetak, lanac):
+    """Ista telemetrija za uspješan odgovor i HTTP grešku (403/503):
+    status_reason, response_time_ms, detected_encoding i
+    content_length_bytes ne smiju ostati prazni kad odgovor postoji."""
+    try:
+        tijelo = odgovor.read(2_000_000)
+    except Exception:
+        tijelo = b""
+    zaglavlja = dict(odgovor.headers.items()) if odgovor.headers else {}
+    kolacici = [{"name": v.split("=", 1)[0].strip(),
+                 "value": v.split("=", 1)[1].split(";")[0]
+                 if "=" in v else ""}
+                for k, v in (odgovor.headers.items() if odgovor.headers else [])
+                if k.lower() == "set-cookie"]
+    tip = zaglavlja.get("Content-Type", "")
+    duljina = zaglavlja.get("Content-Length", "")
+    rez.update({
+        "realurl": odgovor.geturl(), "status_code": status,
+        "status_reason": razlog,
+        "response_time_ms": round((time.monotonic() - pocetak) * 1000, 2),
+        "detected_encoding": _detektirano_kodiranje(tip, tijelo),
+        "content_length_bytes": int(duljina) if duljina.isdigit()
+        else len(tijelo),
+        "redirect_chain": lanac,
+        "server_header": zaglavlja.get("Server"),
+        "content_type_header": tip or None,
+        "response_headers_jsonb": json.dumps(zaglavlja, ensure_ascii=False),
+        "cookies_jsonb": json.dumps(kolacici, ensure_ascii=False),
+        "remarks": f"Status Code: {status}"})
+    return rez
+
+
 def http_podaci(host, user_agent="PRAPROD", provjeri_certifikat=True):
     rez = {"realurl": None, "status_code": None, "status_reason": None,
            "response_time_ms": None, "detected_encoding": None,
@@ -264,40 +320,11 @@ def http_podaci(host, user_agent="PRAPROD", provjeri_certifikat=True):
     pocetak = time.monotonic()
     try:
         with otvarac.open(zahtjev, timeout=15) as odgovor:
-            tijelo = odgovor.read(2_000_000)
-            zaglavlja = dict(odgovor.headers.items())
-            kolacici = [{"name": v.split("=", 1)[0].strip(),
-                         "value": v.split("=", 1)[1].split(";")[0]
-                         if "=" in v else ""}
-                        for k, v in odgovor.headers.items()
-                        if k.lower() == "set-cookie"]
-            tip = zaglavlja.get("Content-Type", "")
-            kodiranje = None
-            m = re.search(r"charset=([\w-]+)", tip, re.I)
-            if m:
-                kodiranje = m.group(1)
-            rez.update({
-                "realurl": odgovor.geturl(), "status_code": odgovor.status,
-                "status_reason": odgovor.reason,
-                "response_time_ms": round((time.monotonic() - pocetak) * 1000, 2),
-                "detected_encoding": kodiranje,
-                "content_length_bytes": len(tijelo),
-                "redirect_chain": rukovatelj.lanac,
-                "server_header": zaglavlja.get("Server"),
-                "content_type_header": tip or None,
-                "response_headers_jsonb": json.dumps(zaglavlja, ensure_ascii=False),
-                "cookies_jsonb": json.dumps(kolacici, ensure_ascii=False),
-                "remarks": f"Status Code: {odgovor.status}"})
+            _popuni_http(rez, odgovor, odgovor.status, odgovor.reason,
+                         pocetak, rukovatelj.lanac)
     except urllib.error.HTTPError as greska:
-        zaglavlja = dict(greska.headers.items()) if greska.headers else {}
-        rez.update({"realurl": greska.geturl(), "status_code": greska.code,
-                    "status_reason": greska.reason,
-                    "response_time_ms": round((time.monotonic() - pocetak) * 1000, 2),
-                    "redirect_chain": rukovatelj.lanac,
-                    "server_header": zaglavlja.get("Server"),
-                    "content_type_header": zaglavlja.get("Content-Type"),
-                    "response_headers_jsonb": json.dumps(zaglavlja, ensure_ascii=False),
-                    "remarks": f"Status Code: {greska.code}"})
+        _popuni_http(rez, greska, greska.code, greska.reason,
+                     pocetak, rukovatelj.lanac)
     except Exception as greska:
         rez["remarks"] = f"Greška: {str(greska)[:200]}"
         razlog = getattr(greska, "reason", greska)
@@ -345,9 +372,13 @@ def mete(conn, limit=0):
              WHERE cd.status IN ('done','failed','blocked_robots','skipped')
                AND (cd.domain_stats_checked_at IS NULL
                     OR cd.domain_stats_checked_at < cd.enddate
-                    OR (cd.status_code IS NULL
-                        AND cd.domain_stats_checked_at
-                            < CURRENT_TIMESTAMP - interval '24 hours'))
+                    OR (cd.domain_stats_checked_at
+                        < CURRENT_TIMESTAMP - interval '24 hours'
+                        AND (cd.status_code IS NULL
+                             OR cd.status_reason IS NULL
+                             OR cd.response_time_ms IS NULL
+                             OR cd.detected_encoding IS NULL
+                             OR cd.content_length_bytes IS NULL)))
              ORDER BY cd.id"""
     if limit:
         sql += f" LIMIT {int(limit)}"
