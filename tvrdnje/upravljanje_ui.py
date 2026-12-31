@@ -24,6 +24,7 @@ except ImportError:
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from api import upravljanje as api  # noqa: E402
+from api import praprod_domena as api_nagrada  # noqa: E402
 
 OLLAMA = os.environ.get("PRAPROD_OLLAMA_URL", "http://localhost:11434")
 
@@ -957,6 +958,138 @@ def ekran_operateri(par, lang, pobiranje_id=None):
 <button type="submit">{i18n.t("spremi", lang)}</button></form>"""
 
 
+def _nagrada_detalj(kod, red, lang):
+    """Sirovi izmjereni rezultat uz ocjenu kriterija."""
+    if kod == "tls_postkvantna":
+        grupe = red.get("pq_groups") or []
+        if isinstance(grupe, str):
+            grupe = [g.strip() for g in grupe.split(",") if g.strip()]
+        return " · ".join(str(x) for x in (
+            ", ".join(grupe) or "—", red.get("pq_tls_version") or "",
+            red.get("pq_cipher") or "") if x)
+    if kod == "dostupnost_brzina":
+        vrijeme = red.get("response_time_ms")
+        return (f"{red.get('status_code') or ''} · "
+                f"{float(vrijeme):.0f} ms" if vrijeme is not None
+                else str(red.get("status_code") or ""))
+    if kod == "lighthouse_performanse":
+        return str(red.get("lh_performance") or "")
+    if kod == "pristupacnost":
+        return str(red.get("lh_accessibility") or "")
+    if kod == "najbolje_prakse_seo":
+        return (f"{red.get('lh_best_practices') or ''} / "
+                f"{red.get('lh_seo') or ''}")
+    if kod == "w3c":
+        greske = (red.get("w3c_html_errors") or 0) + \
+            (red.get("w3c_css_errors") or 0)
+        upozorenja = (red.get("w3c_html_warnings") or 0) + \
+            (red.get("w3c_css_warnings") or 0)
+        return (f"{greske} {i18n.t('w3c_greske', lang)} · "
+                f"{upozorenja} {i18n.t('w3c_upozorenja', lang)}")
+    if kod == "lokacija":
+        return " · ".join(str(x) for x in (
+            red.get("city_name") or "", red.get("country_name") or
+            red.get("country_code") or "") if x)
+    if kod == "tehnologije":
+        return (f"{red.get('tehnologija_broj') or 0} · "
+                f"{red.get('tehnologija_kategorija') or 0} kat.")
+    return ""
+
+
+def ekran_praprod_domena(par, lang, pobiranje_id=None, voditelj=False):
+    """Program PRAPROD domena (ADR 0094): top 10 odabranog pobiranja
+    po tehničkim kriterijima; težine uređuje voditelj, poredak vide
+    svi prijavljeni operateri. Samo sustav, ne javno."""
+    with _spoji() as conn:
+        kriteriji = api_nagrada.kriteriji(conn)
+        kandidati = api_nagrada.kandidati(conn, pobiranje_id) \
+            if pobiranje_id else []
+    aktivni = [k for k in kriteriji if k["is_active"]]
+    top, izostavljeno, ukupno = api_nagrada.poredak(
+        kandidati, kriteriji, granica=10)
+    # Broj ocijenjenih (potpunih) kandidata, ne samo prikazanih 10.
+    u_poretku = ukupno - izostavljeno
+    zaglavlja = [i18n.t("praprod_domena_mjesto", lang),
+                 i18n.t("domena", lang),
+                 i18n.t("praprod_domena_ukupno", lang)] + [
+        (k["name_hr"] if lang == "hr" else k["name_en"] or k["name_hr"])
+        + f' ({k["weight"]:g})' for k in aktivni]
+    redovi = []
+    for mjesto, red in enumerate(top, 1):
+        celije = "".join(
+            f'<td class="broj">{red["ocjene"][k["code"]]:.1f}'
+            f'<br><span class="meta">'
+            f'{e(_nagrada_detalj(k["code"], red, lang))}</span></td>'
+            for k in aktivni)
+        redovi.append(
+            f'<tr><td class="broj">{mjesto}</td>'
+            f'<td><a href="/podaci/domena/{red["crawling_domain_id"]}">'
+            f'{e(red["host"])}</a></td>'
+            f'<td class="broj"><strong>{red["ukupno"]:.2f}</strong></td>'
+            f'{celije}</tr>')
+    tablica = _tablica(zaglavlja, redovi) if redovi else \
+        f'<p>{i18n.t("praprod_domena_nema", lang)}</p>'
+    sazetak = i18n.t("praprod_domena_izostavljeno", lang).format(
+        ukupno=ukupno, poredak=u_poretku, izostavljeno=izostavljeno)
+    # Kriteriji i težine: voditelj uređuje, ostali samo vide.
+    redovi_kriterija = []
+    for k in kriteriji:
+        naziv = k["name_hr"] if lang == "hr" else \
+            k["name_en"] or k["name_hr"]
+        opis = (k["description_hr"] if lang == "hr"
+                else k["description_en"]) or ""
+        if voditelj:
+            tezina = (f'<input name="tezina_{k["code"]}" type="number" '
+                      f'step="0.5" min="0" max="1000" '
+                      f'value="{k["weight"]:g}">')
+            aktivan = (f'<input name="aktivan_{k["code"]}" '
+                       f'type="checkbox" value="1"'
+                       f'{" checked" if k["is_active"] else ""}>')
+            redoslijed = (f'<input name="redoslijed_{k["code"]}" '
+                          f'type="number" value="{k["sort_order"]}">')
+        else:
+            tezina = f'{k["weight"]:g}'
+            aktivan = "✓" if k["is_active"] else "—"
+            redoslijed = str(k["sort_order"])
+        redovi_kriterija.append(
+            f'<tr><td>{e(naziv)}<br><span class="meta">{e(opis)}</span></td>'
+            f'<td class="broj">{tezina}</td><td>{aktivan}</td>'
+            f'<td class="broj">{redoslijed}</td></tr>')
+    tablica_kriterija = _tablica(
+        [i18n.t("naziv", lang), i18n.t("praprod_domena_tezina", lang),
+         i18n.t("aktivan", lang), i18n.t("redoslijed", lang)],
+        redovi_kriterija)
+    lokacija = next((k for k in kriteriji if k["code"] == "lokacija"),
+                    {})
+    config = lokacija.get("config") or {}
+    if isinstance(config, str):
+        config = json.loads(config or "{}")
+    if voditelj:
+        postavke = f"""<form method="post"
+ action="/upravljanje/praprod-domena-kriteriji">
+{tablica_kriterija}
+<p><label>{i18n.t("praprod_domena_lokacija_bodovi", lang)}
+<input name="lokacija_hrvatska" type="number" min="0" max="100"
+ value="{config.get('hrvatska', 100)}">
+<input name="lokacija_europa" type="number" min="0" max="100"
+ value="{config.get('europa', 60)}">
+<input name="lokacija_svijet" type="number" min="0" max="100"
+ value="{config.get('svijet', 25)}"></label></p>
+<button type="submit">{i18n.t("praprod_domena_spremi", lang)}</button>
+</form>"""
+    else:
+        postavke = (f"{tablica_kriterija}"
+                    f'<p class="meta">'
+                    f'{i18n.t("praprod_domena_samo_voditelj", lang)}</p>')
+    return f"""<h1>{i18n.t("nav_praprod_domena", lang)}</h1>
+<p>{i18n.t("praprod_domena_opis", lang)}</p>
+<p class="meta">{i18n.t("praprod_domena_metodologija", lang)}</p>
+<p>{e(sazetak)}</p>
+{tablica}
+<h2>{i18n.t("praprod_domena_kriteriji", lang)}</h2>
+{postavke}"""
+
+
 EKRANI = {
     "/operateri": ekran_operateri,
     "/domene": ekran_domene,
@@ -1078,6 +1211,24 @@ def obradi_akciju(akcija, podaci, actor):
             api.upsert_expert(conn, v("slug"), v("full_name"), v("area"),
                               actor=actor)
             return "/sifrarnici"
+        if akcija == "praprod-domena-kriteriji":
+            postavke = {}
+            for k in api_nagrada.kriteriji(conn):
+                kod = k["code"]
+                postavke[kod] = {
+                    "weight": v(f"tezina_{kod}", str(k["weight"])),
+                    "is_active": v(f"aktivan_{kod}") == "1",
+                    "sort_order": v(f"redoslijed_{kod}",
+                                    str(k["sort_order"])),
+                }
+            if "lokacija" in postavke:
+                postavke["lokacija"]["config"] = {
+                    "hrvatska": float(v("lokacija_hrvatska", "100")),
+                    "europa": float(v("lokacija_europa", "60")),
+                    "svijet": float(v("lokacija_svijet", "25")),
+                }
+            api_nagrada.spremi_kriterije(conn, postavke, actor=actor)
+            return "/praprod-domena"
         if akcija == "operator":
             api.upsert_operator(
                 conn, v("slug"), v("full_name"), v("role_code"),

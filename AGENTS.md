@@ -79,3 +79,9 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   deduplikacija samo za hashove preuzete stranice (hash indeks), bez
   prolaza kroz cijelu tablicu chunkova u ciklusu; mali red ne čeka
   puni poll. Cilj je kompletna .hr domena (cca 150.000 domena).
+- **PRAPROD domena** (ADR 0094): nagrada za najbolju domenu, top 10
+  domena/poddomena po pobiranju, samo tehnički kriteriji bez
+  sadržaja; težine i bodovi lokacije (Hrvatska > Europa > svijet) u
+  bazi (`award_criterion`), uređuje voditelj; domena bez mjerenja
+  aktivnog kriterija izostavlja se iz poretka. Zasad samo sustav,
+  ne javno.

@@ -1830,6 +1830,8 @@ class Handler(BaseHTTPRequestHandler):
                   ("/statistika", i18n.t("nav_statistika", lang), ""),
                   ("/w3c", i18n.t("nav_w3c", lang), ""),
                   ("/postkvantna", i18n.t("nav_postkvantna", lang), ""),
+                  ("/praprod-domena",
+                   i18n.t("nav_praprod_domena", lang), ""),
                   ("/izvoz", i18n.t("nav_izvoz", lang), "")]
         if uloge.smije(slug, "rag") and not je_admin(slug):
             stavke += [("/rag", i18n.t("nav_rag", lang), "")]
@@ -2084,6 +2086,16 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
             self._w3c_stranica(slug, sve, odg, par)
         elif url.path == "/postkvantna":
             self._postkvantna_stranica(slug, sve, odg, par)
+        elif url.path == "/praprod-domena":
+            lang = self._jezik()
+            try:
+                sadrzaj = upravljanje_ui.ekran_praprod_domena(
+                    par, lang, self._pid, voditelj=je_admin(slug))
+            except Exception as ex:
+                sadrzaj = f'<p class="greska">{e(ex)}</p>'
+            self._posalji(self._okvir(
+                slug, i18n.t("nav_praprod_domena", lang), sadrzaj,
+                "/praprod-domena", sve, odg))
         elif url.path == "/izvoz":
             # stručnjak izvozi samo svoje odgovore, admin sve
             c = baza()

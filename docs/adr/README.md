@@ -53,3 +53,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0091 Slabe točke postkvantne spremnosti kao hide/show podpaneli s popisom domena po kriteriju, hr/en
 - 0092 Snimke/Lighthouse: red poslova page_job, završna greška nakon 3 pokušaja, istinita ploča, skala 150k domena
 - 0093 Embedding: red poslova embedding_job, deduplikacija po stranici hash indeksom, skala 150k domena
+- 0094 PRAPROD domena: nagrada za najbolju domenu, top 10 po pobiranju, težine kriterija u bazi, lokacija HR > Europa > svijet, nepotpune domene izostavljene, bez sadržaja

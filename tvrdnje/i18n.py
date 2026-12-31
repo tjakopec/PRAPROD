@@ -111,6 +111,51 @@ PRIJEVODI = {
     "nav_w3c": {"hr": "W3C valjanost", "en": "W3C validity"},
     "nav_postkvantna": {"hr": "Postkvantna spremnost",
                         "en": "Post-quantum readiness"},
+    "nav_praprod_domena": {"hr": "PRAPROD domena",
+                           "en": "PRAPROD domain"},
+    "praprod_domena_opis": {
+        "hr": "Nagrada za najbolju domenu: prvih 10 domena/poddomena "
+              "odabranog pobiranja po tehničkim karakteristikama koje "
+              "sustav prikuplja. Sadržaj se ne ocjenjuje.",
+        "en": "Best domain award: the top 10 domains/subdomains of "
+              "the selected crawling by the technical characteristics "
+              "the system collects. Content is not assessed."},
+    "praprod_domena_metodologija": {
+        "hr": "Svaki kriterij vrijedi 0–100 bodova, ukupna ocjena je "
+              "ponderirani prosjek prema težinama. Domena kojoj "
+              "nedostaje mjerenje bilo kojeg aktivnog kriterija "
+              "izostavlja se iz poretka. Lokacija iza cloud sustava "
+              "je nepoznata, pa se i takva domena izostavlja dok je "
+              "kriterij lokacije aktivan.",
+        "en": "Each criterion is worth 0–100 points and the total is "
+              "the weighted average by criterion weights. A domain "
+              "missing a measurement for any active criterion is "
+              "omitted from the ranking. Location behind a cloud "
+              "system is unknown, so such a domain is also omitted "
+              "while the location criterion is active."},
+    "praprod_domena_izostavljeno": {
+        "hr": "Kandidata: {ukupno} · u poretku: {poredak} · "
+              "izostavljeno zbog nepotpunih mjerenja: {izostavljeno}",
+        "en": "Candidates: {ukupno} · ranked: {poredak} · "
+              "omitted due to incomplete measurements: {izostavljeno}"},
+    "praprod_domena_nema": {
+        "hr": "Nijedna domena ovog pobiranja nema sva mjerenja "
+              "aktivnih kriterija, pa poretka još nema.",
+        "en": "No domain in this crawling has measurements for all "
+              "active criteria yet, so there is no ranking."},
+    "praprod_domena_kriteriji": {
+        "hr": "Kriteriji i težine", "en": "Criteria and weights"},
+    "praprod_domena_tezina": {"hr": "Težina", "en": "Weight"},
+    "praprod_domena_ukupno": {"hr": "Ukupno", "en": "Total"},
+    "praprod_domena_mjesto": {"hr": "Mjesto", "en": "Rank"},
+    "praprod_domena_lokacija_bodovi": {
+        "hr": "Bodovi lokacije: Hrvatska / Europa / ostatak svijeta",
+        "en": "Location points: Croatia / Europe / rest of the world"},
+    "praprod_domena_spremi": {
+        "hr": "Spremi težine", "en": "Save weights"},
+    "praprod_domena_samo_voditelj": {
+        "hr": "Težine i kriterije mijenja voditelj projekta.",
+        "en": "Weights and criteria are changed by the project lead."},
     "pq_naslov": {"hr": "Spremnost servera domena za postkvantnu kriptografiju",
                   "en": "Domain server readiness for post-quantum cryptography"},
     "pq_spremne": {"hr": "postkvantno spremne domene",
