@@ -99,3 +99,38 @@ def test_ploca_i_detalji_stranice_w3c():
     assert "c.w3c_scope='sve' OR p.level=1" in ploca
     podaci = _sadrzaj("api", "podaci.py")
     assert "w3c_greske_detalji" in podaci and "page_w3c_error" in podaci
+
+
+def test_cisti_tekst_uklanja_nul():
+    modul = _modul()
+    assert modul.cisti_tekst("a\x00b\x00") == "a\ufffdb\ufffd"
+    assert modul.cisti_tekst(None) is None
+    assert modul.cisti_tekst("čćž") == "čćž"
+    skripta = _sadrzaj("scripts", "w3c_validacija.py")
+    assert "executemany" in skripta and "conn.commit()" in skripta
+    assert "--limit 25" in _sadrzaj("ops/systemd", "praprod-w3c.service")
+
+
+def test_trajni_worker_ne_pada_na_gresku():
+    modul = _modul()
+    pozivi = []
+
+    def obradi():
+        pozivi.append(1)
+        if len(pozivi) == 1:
+            raise RuntimeError("NUL")
+        return 2
+
+    ukupno = modul.run_trajan(limit=25, poll_s=7, max_ciklusa=2,
+                              spavaj=lambda s: None, obradi=obradi)
+    assert ukupno == 2 and len(pozivi) == 2
+
+
+def test_w3c_tempo_procjena():
+    sys.path.insert(0, os.path.join(KORIJEN, "tvrdnje"))
+    import poslovi_ploca as ploca
+    # 1 gotova u satu ne smije dati 10 h za 10 poslova (ADR 0041).
+    assert ploca.w3c_tempo(1, 0) == ploca.W3C_TEMPO_SAT_MIN
+    assert ploca.procjena_sati(10, ploca.w3c_tempo(1, 0)) < 0.1
+    assert ploca.w3c_tempo(30, 30) == 180
+    assert ploca.w3c_tempo(500, 10) == 500

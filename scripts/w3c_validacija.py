@@ -49,6 +49,17 @@ def pokreni_vnu(datoteke, css=False):
     return podaci.get("version", ""), po_putanji
 
 
+def cisti_tekst(vrijednost):
+    """Tekst za PostgreSQL: NUL bajt (U+0000) ne smije u text polje.
+
+    vnu isječak (extract) binarne/junk stranice sadrži NUL pa je upis
+    padao, cijeli batch se poništavao i worker se rušio u krug
+    (ADR 0041). NUL se zamjenjuje znakom zamjene, ostalo ostaje."""
+    if vrijednost is None:
+        return None
+    return str(vrijednost).replace("\x00", "\ufffd")
+
+
 def _tip(poruka):
     if poruka.get("type") == "error":
         return "error"
@@ -111,69 +122,77 @@ def obradi_stranice(conn, stranice, obradivo=None):
     _, css_poruke = pokreni_vnu(css_datoteke, css=True)
 
     ukupno_gresaka = obradjeno = 0
-    with conn.cursor() as cur:
-        for page_id, html_putanja, crawling_id in stranice:
-            if obradivo is not None and not obradivo(crawling_id):
-                print(f"preskačem stranicu {page_id}: pobiranje "
-                      "pauzirano, u nacrtu ili je W3C isključen",
-                      flush=True)
-                continue
-            poruke = [("html", m, None)
-                      for m in html_poruke.get(html_putanja, [])]
-            css_popis = css_po_stranici.get(page_id, [])
-            for resource_url, local_path in css_popis:
-                poruke += [("css", m, resource_url)
-                           for m in css_poruke.get(local_path, [])]
-            broj = {(k, t): 0 for k in ("html", "css")
-                    for t in ("error", "warning", "info")}
-            for vrsta, poruka, _ in poruke:
-                broj[(vrsta, _tip(poruka))] += 1
-            cur.execute(
-                "INSERT INTO page_w3c_result (page_id, tool, tool_version, "
-                "html_valid, html_errors, html_warnings, css_valid, "
-                "css_errors, css_warnings, css_files, checked_at) VALUES "
-                "(%s,'vnu',%s,%s,%s,%s,%s,%s,%s,%s,CURRENT_TIMESTAMP) "
-                "ON CONFLICT (page_id, tool, tool_version) DO UPDATE SET "
-                "html_valid=EXCLUDED.html_valid, html_errors=EXCLUDED.html_errors, "
-                "html_warnings=EXCLUDED.html_warnings, css_valid=EXCLUDED.css_valid, "
-                "css_errors=EXCLUDED.css_errors, css_warnings=EXCLUDED.css_warnings, "
-                "css_files=EXCLUDED.css_files, checked_at=CURRENT_TIMESTAMP "
-                "RETURNING id",
-                (page_id, verzija,
-                 broj[("html", "error")] == 0, broj[("html", "error")],
-                 broj[("html", "warning")],
-                 (broj[("css", "error")] == 0) if css_popis else None,
-                 broj[("css", "error")], broj[("css", "warning")],
-                 len(css_popis)))
-            result_id = cur.fetchone()[0]
-            cur.execute("DELETE FROM page_w3c_error "
-                        "WHERE page_w3c_result_id = %s", (result_id,))
-            for vrsta, poruka, resource_url in poruke:
+    for page_id, html_putanja, crawling_id in stranice:
+        try:
+            with conn.cursor() as cur:
+                if obradivo is not None and not obradivo(crawling_id):
+                    print(f"preskačem stranicu {page_id}: pobiranje "
+                          "pauzirano, u nacrtu ili je W3C isključen",
+                          flush=True)
+                    continue
+                poruke = [("html", m, None)
+                          for m in html_poruke.get(html_putanja, [])]
+                css_popis = css_po_stranici.get(page_id, [])
+                for resource_url, local_path in css_popis:
+                    poruke += [("css", m, resource_url)
+                               for m in css_poruke.get(local_path, [])]
+                broj = {(k, t): 0 for k in ("html", "css")
+                        for t in ("error", "warning", "info")}
+                for vrsta, poruka, _ in poruke:
+                    broj[(vrsta, _tip(poruka))] += 1
                 cur.execute(
+                    "INSERT INTO page_w3c_result (page_id, tool, tool_version, "
+                    "html_valid, html_errors, html_warnings, css_valid, "
+                    "css_errors, css_warnings, css_files, checked_at) VALUES "
+                    "(%s,'vnu',%s,%s,%s,%s,%s,%s,%s,%s,CURRENT_TIMESTAMP) "
+                    "ON CONFLICT (page_id, tool, tool_version) DO UPDATE SET "
+                    "html_valid=EXCLUDED.html_valid, html_errors=EXCLUDED.html_errors, "
+                    "html_warnings=EXCLUDED.html_warnings, css_valid=EXCLUDED.css_valid, "
+                    "css_errors=EXCLUDED.css_errors, css_warnings=EXCLUDED.css_warnings, "
+                    "css_files=EXCLUDED.css_files, checked_at=CURRENT_TIMESTAMP "
+                    "RETURNING id",
+                    (page_id, cisti_tekst(verzija),
+                     broj[("html", "error")] == 0, broj[("html", "error")],
+                     broj[("html", "warning")],
+                     (broj[("css", "error")] == 0) if css_popis else None,
+                     broj[("css", "error")], broj[("css", "warning")],
+                     len(css_popis)))
+                result_id = cur.fetchone()[0]
+                cur.execute("DELETE FROM page_w3c_error "
+                            "WHERE page_w3c_result_id = %s", (result_id,))
+                cur.executemany(
                     "INSERT INTO page_w3c_error (page_w3c_result_id, page_id, "
                     "kind, type, subtype, message, line_no, column_no, "
                     "extract, resource_url) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (result_id, page_id, vrsta, _tip(poruka),
-                     poruka.get("subType"), poruka.get("message", ""),
-                     poruka.get("lastLine"), poruka.get("lastColumn"),
-                     (poruka.get("extract") or "")[:500], resource_url))
-                ukupno_gresaka += 1
-            cur.execute(
-                "INSERT INTO page_technical_metrics (page_id, w3c_html_valid, "
-                "w3c_html_errors, w3c_css_errors) VALUES (%s,%s,%s,%s) "
-                "ON CONFLICT (page_id) DO UPDATE SET "
-                "w3c_html_valid=EXCLUDED.w3c_html_valid, "
-                "w3c_html_errors=EXCLUDED.w3c_html_errors, "
-                "w3c_css_errors=EXCLUDED.w3c_css_errors",
-                (page_id, broj[("html", "error")] == 0,
-                 broj[("html", "error")], broj[("css", "error")]))
-            obradjeno += 1
-    conn.commit()
+                    [(result_id, page_id, vrsta, _tip(poruka),
+                      cisti_tekst(poruka.get("subType")),
+                      cisti_tekst(poruka.get("message", "")),
+                      poruka.get("lastLine"), poruka.get("lastColumn"),
+                      cisti_tekst((poruka.get("extract") or "")[:500]),
+                      cisti_tekst(resource_url))
+                     for vrsta, poruka, resource_url in poruke])
+                ukupno_gresaka += len(poruke)
+                cur.execute(
+                    "INSERT INTO page_technical_metrics (page_id, w3c_html_valid, "
+                    "w3c_html_errors, w3c_css_errors) VALUES (%s,%s,%s,%s) "
+                    "ON CONFLICT (page_id) DO UPDATE SET "
+                    "w3c_html_valid=EXCLUDED.w3c_html_valid, "
+                    "w3c_html_errors=EXCLUDED.w3c_html_errors, "
+                    "w3c_css_errors=EXCLUDED.w3c_css_errors",
+                    (page_id, broj[("html", "error")] == 0,
+                     broj[("html", "error")], broj[("css", "error")]))
+                obradjeno += 1
+            # Commit po stranici: jedna loša stranica ne poništava batch.
+            conn.commit()
+        except Exception as greska:
+            conn.rollback()
+            print(f"W3C stranica {page_id} preskočena: {greska}",
+                  flush=True)
     return {"stranice": obradjeno, "css_datoteke": len(css_datoteke),
             "poruke_ukupno": ukupno_gresaka, "vnu": verzija}
 
 
-def main_iz_pobiranja(limit=5):
+def main_iz_pobiranja(limit=25):
     import psycopg
     url = os.environ.get("DATABASE_URL")
     if not url:
@@ -189,14 +208,19 @@ def main_iz_pobiranja(limit=5):
     return rez["stranice"]
 
 
-def run_trajan(limit=5, poll_s=30, max_ciklusa=None,
+def run_trajan(limit=25, poll_s=30, max_ciklusa=None,
                spavaj=time.sleep, obradi=None):
     """Trajni worker (ADR 0034): pun batch odmah nastavlja, inače spava."""
     obradi = obradi or (lambda: main_iz_pobiranja(limit))
     ukupno = ciklusi = 0
     while max_ciklusa is None or ciklusi < max_ciklusa:
         ciklusi += 1
-        obradjeno = obradi() or 0
+        try:
+            obradjeno = obradi() or 0
+        except Exception as greska:
+            # Worker ne pada: greška ciklusa ne smije u restart krug.
+            print(f"W3C ciklus pao: {greska}", flush=True)
+            obradjeno = 0
         ukupno += obradjeno
         if limit and obradjeno >= limit:
             continue
@@ -220,10 +244,10 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     if args.trajni:
-        run_trajan(limit=args.limit or 5, poll_s=args.poll_seconds)
+        run_trajan(limit=args.limit or 25, poll_s=args.poll_seconds)
         return 0
     if args.iz_pobiranja:
-        main_iz_pobiranja(args.limit or 5)
+        main_iz_pobiranja(args.limit or 25)
         return 0
 
     url = os.environ.get("DATABASE_URL")

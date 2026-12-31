@@ -18,6 +18,18 @@ except ImportError:
 # koristi se dok embedded_at (migracija 008) ne skupi sat mjerenja.
 EMBEDDING_TEMPO_SAT = 126000
 
+# Izmjereno 2026-12-31 na ffosaiju: lokalni vnu provjeri 10 naslovnica
+# (HTML+CSS) za ~8 s; s upisom detalja konzervativno 120 stranica/sat
+# (30 s/stranici). Minimum dok mjerenje zadnjeg sata ne skupi uzorak,
+# inače 1 gotova stranica u satu daje procjenu 10 h za 10 poslova.
+W3C_TEMPO_SAT_MIN = 120
+
+
+def w3c_tempo(sat, deset_minuta):
+    """Tempo W3C-a: satno mjerenje, ekstrapolacija zadnjih 10 min i
+    izmjereni minimum (ADR 0041)."""
+    return max(sat, deset_minuta * 6, W3C_TEMPO_SAT_MIN)
+
 
 def e(x):
     return html.escape(str(x if x is not None else ""))
@@ -189,14 +201,23 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                            "AND NOT EXISTS (SELECT 1 FROM page_w3c_result r "
                            "WHERE r.page_id=p.id)", (u)),
         "radi": 0,
-        "tempo_sat": _broj(cur, "SELECT count(*) FROM page_w3c_result r "
-                                "JOIN page p ON p.id=r.page_id "
-                                "JOIN crawling_domain cd "
-                                "ON cd.id=p.crawling_domain_id "
-                                "JOIN crawling c ON c.id=cd.crawling_id "
-                                "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
-                                "WHERE r.checked_at > now() - interval '1 hour'",
-                           (u))})
+        "tempo_sat": w3c_tempo(
+            _broj(cur, "SELECT count(*) FROM page_w3c_result r "
+                       "JOIN page p ON p.id=r.page_id "
+                       "JOIN crawling_domain cd "
+                       "ON cd.id=p.crawling_domain_id "
+                       "JOIN crawling c ON c.id=cd.crawling_id "
+                       "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                       "WHERE r.checked_at > now() - interval '1 hour'",
+                  (u)),
+            _broj(cur, "SELECT count(*) FROM page_w3c_result r "
+                       "JOIN page p ON p.id=r.page_id "
+                       "JOIN crawling_domain cd "
+                       "ON cd.id=p.crawling_domain_id "
+                       "JOIN crawling c ON c.id=cd.crawling_id "
+                       "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                       "WHERE r.checked_at > now() - interval '10 minutes'",
+                  (u)))})
     for v in vrste:
         if not v["ceka"]:
             v["tempo_sat"] = 0
