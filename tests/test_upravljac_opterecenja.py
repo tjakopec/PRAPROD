@@ -33,6 +33,7 @@ def test_snimke_lighthouse_w3c_pragovi():
 def test_ocr_kvota():
     assert uo.ocr_kvota(0, 10) == 800
     assert uo.ocr_kvota(100, 10) == 2000
+    assert uo.ocr_kvota(5000, 10) == 2600
     assert uo.ocr_kvota(100, 75) == 1600
     assert uo.ocr_kvota(100, 90) == 800
 

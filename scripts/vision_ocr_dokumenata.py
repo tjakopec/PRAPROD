@@ -40,6 +40,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -60,6 +61,14 @@ SLIKE = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff",
 # Prolazne greške smiju se ponoviti nakon 24 h; "ok" (i kratak tekst) i
 # "bez-teksta" završeni su rezultati i ne vrte se u krug (ADR 0042).
 PONOVI_STATUSI = ("ne-moze-renderirati", "nema-datoteke", "greska")
+# Vision je spori red (ADR 0086): kratak timeout, malo paralelnih
+# poziva globalno (file lock slotovi, svi procesi), kapica stranica
+# po dokumentu i osigurač nakon uzastopnih grešaka (npr. CUDA OOM).
+VISION_TIMEOUT = int(os.environ.get("OCR_VISION_TIMEOUT", "180"))
+VISION_PARALELNO = int(os.environ.get("OCR_VISION_PARALELNO", "3"))
+VISION_MAKS_STRANICA = int(os.environ.get("OCR_VISION_MAKS_STRANICA", "30"))
+_vision_brojac = {"gresaka": 0, "pauza_do": 0.0}
+_vision_brava = threading.Lock()
 
 
 def ekstenzija(url, local_path=""):
@@ -68,18 +77,6 @@ def ekstenzija(url, local_path=""):
         if len(dio) == 2 and 1 < len(dio[1]) <= 5:
             return dio[1].lower()
     return ""
-
-
-def odaberi_tekst(kandidati):
-    """kandidati: [(alat, tekst)] redom prioriteta; vraća prvi s tekstom."""
-    for alat, tekst in kandidati:
-        if tekst and len(tekst.strip()) >= MIN_ZNAKOVA:
-            return alat, tekst.strip()
-    # ništa nije prošlo prag: vrati najdulji ako ikakav postoji
-    kandidati = [(a, t.strip()) for a, t in kandidati if t and t.strip()]
-    if kandidati:
-        return max(kandidati, key=lambda x: len(x[1]))
-    return None, ""
 
 
 def ollama_ocr(model, png):
@@ -95,7 +92,7 @@ def ollama_ocr(model, png):
     req = urllib.request.Request(
         OLLAMA + "/api/generate", data=body,
         headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=900) as r:
+    with urllib.request.urlopen(req, timeout=VISION_TIMEOUT) as r:
         return (json.load(r).get("response") or "").strip()
 
 
@@ -105,33 +102,118 @@ def tesseract_ocr(png):
     try:
         p = subprocess.run(
             ["tesseract", "stdin", "stdout", "-l", "hrv+eng"],
-            input=png, capture_output=True, timeout=300)
+            input=png, capture_output=True, timeout=120)
         return p.stdout.decode("utf-8", "replace").strip()
     except Exception:
         return ""
 
 
-def ocr_stranice(png, bez_vision=False):
-    """Vraća (alat, tekst) za jednu stranicu/sliku.
+def stranica_prazna(png):
+    """Gotovo bijela stranica: vision model na njoj nema što čitati."""
+    try:
+        from PIL import Image, ImageStat
+        slika = Image.open(io.BytesIO(png)).convert("L")
+        slika.thumbnail((200, 200))
+        return ImageStat.Stat(slika).mean[0] > 252
+    except Exception:
+        return False
 
-    Mjereno na ffosaiju 2026-12-30: Tesseract hrv+eng ~0,8 s/stranica
-    s dobrom dijakritikom, deepseek-ocr ~157 s/stranica pod opterećenjem.
-    Zato klasični OCR prvi, vision modeli kad on ne nađe znakove.
+
+class _VisionSlot:
+    """Globalna kapica paralelnih vision poziva preko file lockova.
+
+    Semaphore u procesu ne vrijedi: radi 8 OCR procesa, pa bi svaki
+    smio 3 poziva i GPU bi opet pao na OOM-u (ADR 0086). Slotovi su
+    datoteke u data direktoriju; flock drži samo jedan proces.
     """
-    kandidati = [("ocr:tesseract-hrv-eng", tesseract_ocr(png))]
-    alat, tekst = odaberi_tekst(kandidati)
-    if alat and len(tekst) >= MIN_ZNAKOVA:
-        return alat, tekst
-    for model in ([] if bez_vision else MODELI):
+
+    def __enter__(self):
+        self._datoteka = None
         try:
-            kandidati.append((f"vision:{model}", ollama_ocr(model, png)))
-        except Exception as e:
-            kandidati.append((f"vision:{model}", ""))
-            print(f"  {model} greška: {e}", flush=True)
-        alat, tekst = odaberi_tekst(kandidati)
-        if alat and len(tekst) >= MIN_ZNAKOVA:
-            return alat, tekst
-    return odaberi_tekst(kandidati)
+            import fcntl
+            osnova = os.environ.get(
+                "OCR_VISION_SLOT_DIR",
+                os.path.join(os.environ.get("PRAPROD_DATA_DIR",
+                                            "/opt/praprod/podaci"),
+                             "vision-slotovi"))
+            os.makedirs(osnova, exist_ok=True)
+            rok = time.time() + 300
+            while time.time() < rok:
+                for i in range(max(1, VISION_PARALELNO)):
+                    datoteka = open(os.path.join(osnova, f"slot-{i}.lock"),
+                                    "w")
+                    try:
+                        fcntl.flock(datoteka, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        self._datoteka = datoteka
+                        return True
+                    except OSError:
+                        datoteka.close()
+                time.sleep(2)
+            return False
+        except Exception:
+            return True  # bez slotova radije radi nego stani
+
+    def __exit__(self, *args):
+        if self._datoteka is not None:
+            self._datoteka.close()
+        return False
+
+
+def vision_poziv(model, png):
+    """Vision poziv uz osigurač: 3 uzastopne greške = pauza 10 min."""
+    with _vision_brava:
+        if time.time() < _vision_brojac["pauza_do"]:
+            return ""
+    try:
+        with _VisionSlot() as slot:
+            if not slot:
+                print("  vision slot zauzet, preskačem", flush=True)
+                return ""
+            tekst = ollama_ocr(model, png)
+    except Exception as e:
+        with _vision_brava:
+            _vision_brojac["gresaka"] += 1
+            if _vision_brojac["gresaka"] >= 3:
+                _vision_brojac["pauza_do"] = time.time() + 600
+                _vision_brojac["gresaka"] = 0
+                print("  vision osigurač: pauza 10 min", flush=True)
+        print(f"  {model} greška: {e}", flush=True)
+        return ""
+    with _vision_brava:
+        _vision_brojac["gresaka"] = 0
+    return tekst
+
+
+def ocr_sve_stranice(stranice, bez_vision=False):
+    """Tesseract za cijeli dokument prvo; vision samo ako teksta nema.
+
+    Prije je prazna/naslovna stranica velikog dokumenta slala nit u
+    vision na 15+ minuta iako su ostale stranice imale tekst
+    (ADR 0086). Sada vision ide samo kad ukupan Tesseract tekst ne
+    prolazi prag, samo na neprazne stranice i najviše
+    VISION_MAKS_STRANICA po dokumentu.
+    """
+    tekstovi = [tesseract_ocr(png) for png in stranice]
+    alati = ["ocr:tesseract-hrv-eng"] * len(stranice)
+    ukupno = sum(len(t.strip()) for t in tekstovi)
+    if not bez_vision and ukupno < MIN_ZNAKOVA:
+        poziva = 0
+        for i, png in enumerate(stranice):
+            if poziva >= VISION_MAKS_STRANICA:
+                break
+            if len(tekstovi[i].strip()) >= MIN_ZNAKOVA:
+                continue
+            if stranica_prazna(png):
+                continue
+            poziva += 1
+            for model in MODELI:
+                tekst = vision_poziv(model, png)
+                if len(tekst.strip()) >= MIN_ZNAKOVA:
+                    tekstovi[i] = tekst.strip()
+                    alati[i] = f"vision:{model}"
+                    break
+    parovi = [(t, a) for t, a in zip(tekstovi, alati) if t and t.strip()]
+    return [t for t, _ in parovi], [a for _, a in parovi]
 
 
 def renderiraj(sadrzaj, ext):
@@ -228,9 +310,13 @@ def trajno_nedostupno(greska):
     if isinstance(greska, urllib.error.HTTPError):
         return greska.code in (404, 410)
     tekst = str(greska).lower()
-    return ("name or service not known" in tekst
-            or "nodename nor servname" in tekst
-            or "name resolution" in tekst)
+    # Mrtav host (npr. arhiva.fthm.hr, 174 dokumenta) neće oživjeti
+    # ponavljanjem za 24 h unutar istog pobiranja (ADR 0086).
+    return any(oznaka in tekst for oznaka in (
+        "name or service not known", "nodename nor servname",
+        "name resolution", "no route to host", "host is unreachable",
+        "network is unreachable", "connection refused",
+        "[errno 111]", "[errno 113]", "[errno 101]"))
 
 
 def svg_tekst(sadrzaj):
@@ -256,19 +342,23 @@ def preuzmi(url):
         urllib.parse.quote(url, safe=":/?&=%#"),
         headers={"User-Agent": "PRAPROD/1.0 (vision-ocr)"})
     zadnja = None
-    for _ in range(3):
+    # 60 s i najviše 2 pokušaja: mrtav host je prije držao nit
+    # 3 x 300 s (ADR 0086). Trajne greške se ne ponavljaju.
+    for _ in range(2):
         try:
-            with urllib.request.urlopen(req, timeout=300) as r:
+            with urllib.request.urlopen(req, timeout=60) as r:
                 return r.read()
         except Exception as e:  # npr. IncompleteRead na velikom PDF-u
             zadnja = e
+            if trajno_nedostupno(e):
+                raise
             if "CERTIFICATE_VERIFY_FAILED" in str(e):
                 # Kao statistika domene (ADR 0058): dokument postoji,
                 # certifikat poslužitelja je neispravan; sadržaj se
                 # samo čita, pa pričuvni dohvat bez provjere.
                 import ssl
                 ctx = ssl._create_unverified_context()
-                with urllib.request.urlopen(req, timeout=300,
+                with urllib.request.urlopen(req, timeout=60,
                                             context=ctx) as r:
                     return r.read()
     raise zadnja
@@ -297,7 +387,7 @@ def kandidati(conn, limit=0, url_like=None, slike=False,
     # dokumente i slike (ADR 0048): nema gotovog teksta duljeg od
     # praga i pokušaj nije završen/recentan.
     sql = (f"SELECT pr.id, pr.resource_url, pr.local_path, pr.mime_type, "
-           f"pr.is_document "
+           f"pr.is_document, pr.content_hash_sha256, pr.status_code "
            f"FROM page_resource pr "
            "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
            "JOIN crawling c ON c.id = cd.crawling_id AND c.job_ocr AND c.status NOT IN ('paused','draft') "
@@ -318,13 +408,53 @@ def kandidati(conn, limit=0, url_like=None, slike=False,
     sql += "ORDER BY cd.crawling_id, pr.is_document DESC, pr.id"
     if limit:
         # Preuzimanje posla advisory lockom (ADR 0063): vise OCR
-        # procesa ne radi isti resurs.
-        sql = (f"SELECT * FROM ({sql} LIMIT {int(limit) * 4}) k "
-               "WHERE pg_try_advisory_lock(7104000000000 + k.id) "
+        # procesa ne radi isti resurs. Lock je po hashu sadržaja kad
+        # postoji (ADR 0086): isti dokument na više resursa OCR-a se
+        # jednom, ostali u sljedećem batchu kopiraju gotov tekst.
+        # Ključ locka vraća se kao zadnji stupac za otključavanje.
+        sql = (f"SELECT k.*, CASE WHEN k.content_hash_sha256 IS NOT NULL "
+               f"THEN 7105000000000 + hashtext(k.content_hash_sha256) "
+               f"ELSE 7104000000000 + k.id END AS kljuc_locka "
+               f"FROM ({sql} LIMIT {int(limit) * 6}) k "
+               "WHERE pg_try_advisory_lock(CASE WHEN "
+               "k.content_hash_sha256 IS NOT NULL THEN "
+               "7105000000000 + hashtext(k.content_hash_sha256) "
+               "ELSE 7104000000000 + k.id END) "
                f"LIMIT {int(limit)}")
     with conn.cursor() as cur:
         cur.execute(sql, parametri)
         return cur.fetchall()
+
+
+
+def hash_resursa(red):
+    """SHA-256 sadržaja resursa: stupac ili ime datoteke (hash.ext)."""
+    if len(red) > 5 and red[5]:
+        return red[5]
+    if len(red) > 2 and red[2]:
+        ime = os.path.splitext(os.path.basename(red[2]))[0]
+        if len(ime) == 64 and all(c in "0123456789abcdef" for c in ime):
+            return ime
+    return None
+
+
+def postojeci_tekst(conn, otisak, pr_id):
+    """Gotov tekst istog sadržaja na drugom resursu (deduplikacija).
+
+    Trećina reda dokumenata već ima tekst za isti content_hash na
+    drugom resursu (mjereno 2026-12-31, ADR 0086); kopiranje je
+    trenutno umjesto ponovnog OCR-a.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT dt.extracted_text, dt.tool, dt.page_count "
+            "FROM page_resource pr JOIN document_text dt "
+            "ON dt.page_resource_id = pr.id AND dt.status = 'done' "
+            "AND coalesce(dt.char_count, 0) > %s "
+            "WHERE pr.content_hash_sha256 = %s AND pr.id <> %s "
+            "ORDER BY dt.char_count DESC LIMIT 1",
+            (MIN_ZNAKOVA, otisak, pr_id))
+        return cur.fetchone()
 
 
 def oznaci_pokusaj(conn, pr_id, status, greska=None):
@@ -438,6 +568,12 @@ def obradi_jedan(red, data_dir, preuzmi_nedostajuce, bez_vision=False):
         with open(local_path, "rb") as f:
             sadrzaj = f.read()
     elif preuzmi_nedostajuce:
+        status_code = red[6] if len(red) > 6 else None
+        if status_code in (404, 410):
+            # Crawler je već zabilježio da dokumenta nema; ne
+            # preuzimati ponovno (ADR 0086).
+            return (pr_id, url, None, "", 0, "nedostupno",
+                    local_path, f"HTTP {status_code} (crawler)")
         try:
             sadrzaj = preuzmi(url)
         except Exception as e:
@@ -465,12 +601,7 @@ def obradi_jedan(red, data_dir, preuzmi_nedostajuce, bez_vision=False):
         status = ("bez-teksta" if (razlog or "").startswith(
             "nepodržana ekstenzija") else "ne-moze-renderirati")
         return (pr_id, url, None, "", 0, status, local_path, razlog)
-    tekstovi, alati = [], []
-    for png in stranice:
-        alat, tekst = ocr_stranice(png, bez_vision)
-        if tekst:
-            tekstovi.append(tekst)
-            alati.append(alat)
+    tekstovi, alati = ocr_sve_stranice(stranice, bez_vision)
     if not tekstovi:
         return pr_id, url, None, "", len(stranice), "bez-teksta", local_path
     # alat dokumenta: najčešći alat među stranicama
@@ -495,96 +626,198 @@ def obradi_batch(args):
         finally:
             with conn.cursor() as cur:
                 for red in redovi:
-                    cur.execute(
-                        "SELECT pg_advisory_unlock(7104000000000 + %s)",
-                        (red[0],))
+                    kljuc = red[7] if len(red) > 7 and red[7] else \
+                        7104000000000 + red[0]
+                    cur.execute("SELECT pg_advisory_unlock(%s)",
+                                (kljuc,))
 
 
 def _obradi_redove(conn, redovi, args, data_dir, statistika):
     statistika["kandidata"] = len(redovi)
     print(f"kandidata: {len(redovi)}", flush=True)
-    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        poslovi = {}
-        for red in redovi:
-            je_dokument = bool(red[4]) if len(red) > 4 else True
-            # Trajni worker: dokumenti puni lanac, slike samo
-            # Tesseract da prazne slike ne troše GPU (ADR 0042).
-            bez_vision = args.bez_vision or (
-                getattr(args, "trajni", False) and not je_dokument)
-            posao = pool.submit(obradi_jedan, red, data_dir,
-                                args.preuzmi_nedostajuce, bez_vision)
-            poslovi[posao] = red
-        # Upisuj čim posao završi: jedan veliki dokument ne smije
-        # držati gotove rezultate i tempo ploče na nuli.
-        for posao in as_completed(poslovi):
-            red = poslovi[posao]
-            pr_id, url = red[0], red[1]
-            je_dokument = bool(red[4]) if len(red) > 4 else True
+
+    def zapisi_ok(red, tekst, alat, stranica, oznaka="ok"):
+        pr_id, url = red[0], red[1]
+        je_dokument = bool(red[4]) if len(red) > 4 else True
+        dt_id, broj = upisi(conn, pr_id, tekst, alat, stranica)
+        oznaci_pokusaj(conn, pr_id, "ok")
+        statistika["ocr"] += 1
+        statistika["chunkova"] += broj
+        if args.tvrdnje and je_dokument:
             try:
-                rezultat = posao.result()
-                (pr_id, url, tekst, alat, stranica, status,
-                 local_path) = rezultat[:7]
-                razlog = rezultat[7] if len(rezultat) > 7 else None
+                if tvrdnja_za_dokument(conn, pr_id, url, dt_id):
+                    statistika["tvrdnji"] += 1
             except Exception as e:
-                statistika["greska"] += 1
-                print(f"{pr_id} greska {e} {url[:100]}", flush=True)
+                conn.rollback()
+                print(f"{pr_id} tvrdnja-greska {e}", flush=True)
+        print(f"{pr_id} {oznaka} {alat} stranica={stranica} "
+              f"znakova={len(tekst)} chunkova={broj} {url[:80]}",
+              flush=True)
+
+    def zapisi_rezultat(red, rezultat):
+        """Upis jednog rezultata; vraća (status, tekst, alat, stranica, razlog)."""
+        pr_id, url = red[0], red[1]
+        (pr_id, url, tekst, alat, stranica, status,
+         local_path) = rezultat[:7]
+        razlog = rezultat[7] if len(rezultat) > 7 else None
+        try:
+            if local_path:
+                # Veličina i hash su metapodaci (ADR 0043);
+                # ponovno preuzeta datoteka više nije obrisana.
+                velicina = (os.path.getsize(local_path)
+                            if os.path.isfile(local_path) else None)
+                otisak = os.path.splitext(
+                    os.path.basename(local_path))[0]
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "UPDATE page_resource SET local_path = %s, "
+                        "file_size_bytes = coalesce(%s, "
+                        "file_size_bytes), content_length_bytes = "
+                        "coalesce(%s, content_length_bytes), "
+                        "content_hash_sha256 = coalesce(%s, "
+                        "content_hash_sha256), "
+                        "file_deleted_at = NULL WHERE id = %s",
+                        (local_path, velicina, velicina,
+                         otisak if len(otisak) == 64 else None,
+                         pr_id))
+                conn.commit()
+            if status != "ok":
+                statistika[status.replace("-", "_")] = \
+                    statistika.get(status.replace("-", "_"), 0) + 1
+                oznaci_pokusaj(conn, pr_id, status, razlog)
+                print(f"{pr_id} {status} {razlog or ''} "
+                      f"{url[:100]}", flush=True)
+                return status, "", alat, stranica, razlog
+            zapisi_ok(red, tekst, alat, stranica)
+            return status, tekst, alat, stranica, razlog
+        except Exception as e:
+            conn.rollback()
+            statistika["greska"] += 1
+            print(f"{pr_id} greska-upisa {e} {url[:100]}", flush=True)
+            try:
+                oznaci_pokusaj(conn, pr_id, "greska", e)
+            except Exception:
+                conn.rollback()
+            return "greska", "", alat, stranica, str(e)
+
+    def pokreni(red):
+        je_dokument = bool(red[4]) if len(red) > 4 else True
+        # Trajni worker: dokumenti puni lanac, slike samo
+        # Tesseract da prazne slike ne troše GPU (ADR 0042).
+        bez_vision = args.bez_vision or (
+            getattr(args, "trajni", False) and not je_dokument)
+        return obradi_jedan(red, data_dir, args.preuzmi_nedostajuce,
+                            bez_vision)
+
+    def obradi_paralelno(lista):
+        """Obrada liste u poolu; vraća {pr_id: (status, tekst, ...)}."""
+        rezultati = {}
+        if not lista:
+            return rezultati
+        with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+            poslovi = {pool.submit(pokreni, red): red for red in lista}
+            # Upisuj čim posao završi: jedan veliki dokument ne smije
+            # držati gotove rezultate i tempo ploče na nuli.
+            for posao in as_completed(poslovi):
+                red = poslovi[posao]
+                pr_id, url = red[0], red[1]
                 try:
-                    oznaci_pokusaj(conn, pr_id, "greska", e)
-                except Exception:
-                    conn.rollback()
+                    rezultat = posao.result()
+                except Exception as e:
+                    status = ("nedostupno" if trajno_nedostupno(e)
+                              else "greska")
+                    statistika[status] = statistika.get(status, 0) + 1
+                    print(f"{pr_id} {status} {e} {url[:100]}",
+                          flush=True)
+                    try:
+                        oznaci_pokusaj(conn, pr_id, status, e)
+                    except Exception:
+                        conn.rollback()
+                    rezultati[pr_id] = (status, "", "", 0, str(e))
+                    continue
+                rezultati[pr_id] = zapisi_rezultat(red, rezultat)
+        return rezultati
+
+    # 1. Deduplikacija po hashu: gotov tekst istog sadržaja kopira se
+    #    trenutno, bez OCR-a (ADR 0086).
+    preostali = []
+    for red in redovi:
+        otisak = hash_resursa(red)
+        kopija = postojeci_tekst(conn, otisak, red[0]) if otisak else None
+        if kopija:
+            tekst, alat, stranica = kopija
+            try:
+                zapisi_ok(red, tekst, alat or "ekstrakcija:dedup-hash",
+                          stranica or 1, oznaka="dedup-hash")
+                statistika["dedup"] = statistika.get("dedup", 0) + 1
+                continue
+            except Exception as e:
+                conn.rollback()
+                print(f"{red[0]} dedup-greska {e}", flush=True)
+        preostali.append(red)
+
+    # 2. Grupiranje: isti hash/URL obrađuje se jednom, sljedbenici
+    #    kopiraju rezultat; preuzimanja s istog hosta najviše 2
+    #    paralelno, ostali čekaju ishod (circuit breaker za mrtav
+    #    host: 174 dokumenta istog hosta ne pokušava se svaki).
+    vodje, sljedbenici = [], {}
+    vidjeni_hash, vidjeni_url, host_broj, host_vodja = {}, {}, {}, {}
+    for red in preostali:
+        otisak, url = hash_resursa(red), red[1]
+        if otisak and otisak in vidjeni_hash:
+            sljedbenici.setdefault(vidjeni_hash[otisak], []).append(
+                (red, "kopija"))
+            continue
+        if url in vidjeni_url:
+            sljedbenici.setdefault(vidjeni_url[url], []).append(
+                (red, "kopija"))
+            continue
+        treba_preuzeti = not (len(red) > 2 and red[2]
+                              and os.path.exists(red[2]))
+        host = urllib.parse.urlparse(url).netloc.lower()
+        if (treba_preuzeti and args.preuzmi_nedostajuce
+                and host_broj.get(host, 0) >= 2):
+            sljedbenici.setdefault(host_vodja[host], []).append(
+                (red, "host"))
+            continue
+        vodje.append(red)
+        if otisak:
+            vidjeni_hash[otisak] = red[0]
+        vidjeni_url[url] = red[0]
+        if treba_preuzeti:
+            host_broj[host] = host_broj.get(host, 0) + 1
+            host_vodja.setdefault(host, red[0])
+
+    rezultati = obradi_paralelno(vodje)
+
+    # 3. Sljedbenici: kopije preuzimaju rezultat vođe; host
+    #    sljedbenici mrtvog hosta označavaju se nedostupno bez
+    #    pokušaja, ostali se obrađuju u drugom prolazu.
+    drugi_prolaz = []
+    for vodja_id, lista in sljedbenici.items():
+        status, tekst, alat, stranica, razlog = rezultati.get(
+            vodja_id, ("greska", "", "", 0, "vođa bez rezultata"))
+        for red, vrsta in lista:
+            if vrsta == "host" and status != "nedostupno":
+                drugi_prolaz.append(red)
                 continue
             try:
-                if local_path:
-                    # Veličina i hash su metapodaci (ADR 0043);
-                    # ponovno preuzeta datoteka više nije obrisana.
-                    velicina = (os.path.getsize(local_path)
-                                if os.path.isfile(local_path) else None)
-                    otisak = os.path.splitext(
-                        os.path.basename(local_path))[0]
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            "UPDATE page_resource SET local_path = %s, "
-                            "file_size_bytes = coalesce(%s, "
-                            "file_size_bytes), content_length_bytes = "
-                            "coalesce(%s, content_length_bytes), "
-                            "content_hash_sha256 = coalesce(%s, "
-                            "content_hash_sha256), "
-                            "file_deleted_at = NULL WHERE id = %s",
-                            (local_path, velicina, velicina,
-                             otisak if len(otisak) == 64 else None,
-                             pr_id))
-                    conn.commit()
-                if status != "ok":
+                if status == "ok":
+                    zapisi_ok(red, tekst, alat, stranica,
+                              oznaka="dedup-batch")
+                    statistika["dedup"] = statistika.get("dedup", 0) + 1
+                else:
                     statistika[status.replace("-", "_")] = \
                         statistika.get(status.replace("-", "_"), 0) + 1
-                    oznaci_pokusaj(conn, pr_id, status, razlog)
-                    print(f"{pr_id} {status} {razlog or ''} "
-                          f"{url[:100]}", flush=True)
-                    continue
-                dt_id, broj = upisi(conn, pr_id, tekst, alat, stranica)
-                oznaci_pokusaj(conn, pr_id, "ok")
+                    oznaci_pokusaj(conn, red[0], status, razlog)
+                    print(f"{red[0]} {status} (sljedbenik) "
+                          f"{red[1][:100]}", flush=True)
             except Exception as e:
                 conn.rollback()
                 statistika["greska"] += 1
-                print(f"{pr_id} greska-upisa {e} {url[:100]}",
-                      flush=True)
-                try:
-                    oznaci_pokusaj(conn, pr_id, "greska", e)
-                except Exception:
-                    conn.rollback()
-                continue
-            statistika["ocr"] += 1
-            statistika["chunkova"] += broj
-            if args.tvrdnje and je_dokument:
-                try:
-                    if tvrdnja_za_dokument(conn, pr_id, url, dt_id):
-                        statistika["tvrdnji"] += 1
-                except Exception as e:
-                    conn.rollback()
-                    print(f"{pr_id} tvrdnja-greska {e}", flush=True)
-            print(f"{pr_id} ok {alat} stranica={stranica} "
-                  f"znakova={len(tekst)} chunkova={broj} {url[:80]}",
-                  flush=True)
+                print(f"{red[0]} greska-sljedbenik {e}", flush=True)
+    obradi_paralelno(drugi_prolaz)
+
     print(json.dumps(statistika, ensure_ascii=False), flush=True)
     return statistika["kandidata"]
 

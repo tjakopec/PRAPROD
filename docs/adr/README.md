@@ -45,3 +45,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0083 Panel pobiranja: vrste poslova u skrivenom hide/show panelu, statistika jedan ispod drugoga pune širine
 - 0084 Paneli statistike hide/show zatvoreni, opis desno od naslova, napredak desno od karte poslužitelja
 - 0085 Statistika pobiranja u jednom hide/show panelu "Statistika", inicijalno zatvorenom
+- 0086 OCR optimizacija: deduplikacija po hashu, mrtvi hostovi završno nedostupno, vision spori red

@@ -115,7 +115,10 @@ def ocr_kvota(ceka, cpu):
     if not ceka:
         return 800
     if cpu < 70:
-        return 2000
+        # Velik red: OCR smije do pune batch kvote (2600 %); niti
+        # često čekaju mrežu/vision pa CPU izgleda slobodan i kvota
+        # je padala usred posla (ADR 0086).
+        return 2600 if ceka > 2000 else 2000
     if cpu < 85:
         return 1600
     return 800
