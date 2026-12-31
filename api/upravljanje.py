@@ -1213,7 +1213,8 @@ def list_experts(conn, search="", page=1, per_page=50):
     if search:
         uvjeti.append("(slug ILIKE %s OR full_name ILIKE %s OR area ILIKE %s)")
         parametri += [f"%{search}%"] * 3
-    sql = ("SELECT id, slug, full_name, area, is_admin, is_active FROM expert "
+    sql = ("SELECT id, slug, full_name, area, is_admin, is_active, "
+           "role_code, title, email, ldap_uid FROM expert "
            f"WHERE {' AND '.join(uvjeti)} ORDER BY full_name")
     return _popis(conn, sql, parametri, page, per_page)
 
@@ -1231,6 +1232,134 @@ def upsert_expert(conn, slug, full_name, area=None, is_admin=False,
         _log(cur, actor, "upsert", "expert", expert_id, {"slug": slug})
     conn.commit()
     return {"id": expert_id, "slug": slug}
+
+
+# ------------------------------------------------------- operateri i uloge
+# Program „Operateri“ (ADR 0080): voditelj ima sve ovlasti i upravlja
+# ostalim operaterima (stručnjaci, asistenti, administrativno osoblje).
+OVLASTI = ("sve", "pregled", "tvrdnje", "rag", "izvoz", "izvjestaji",
+           "priprema_pobiranja", "upravljanje_pobiranjima", "sifrarnici",
+           "posluzitelj", "operateri")
+
+
+def list_operator_roles(conn, search="", page=1, per_page=50):
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(code ILIKE %s OR name_hr ILIKE %s "
+                      "OR name_en ILIKE %s)")
+        parametri += [f"%{search}%"] * 3
+    sql = ("SELECT id, code, name_hr, name_en, description_hr, "
+           "description_en, permissions, sort_order, is_active, "
+           "(SELECT count(*) FROM expert e "
+           " WHERE e.role_code = operator_role.code) AS operatera "
+           "FROM operator_role "
+           f"WHERE {' AND '.join(uvjeti)} ORDER BY sort_order, code")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def upsert_operator_role(conn, code, name_hr, name_en=None,
+                         description_hr=None, description_en=None,
+                         permissions=None, sort_order=0, is_active=True,
+                         actor="sustav"):
+    code = (code or "").strip().lower()
+    if not code or not (name_hr or "").strip():
+        raise ValueError("uloga treba kod i naziv")
+    ovlasti = [o for o in (permissions or []) if o in OVLASTI]
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO operator_role (code, name_hr, name_en, "
+            "description_hr, description_en, permissions, sort_order, "
+            "is_active) VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s,%s) "
+            "ON CONFLICT (code) DO UPDATE SET name_hr = EXCLUDED.name_hr, "
+            "name_en = EXCLUDED.name_en, "
+            "description_hr = EXCLUDED.description_hr, "
+            "description_en = EXCLUDED.description_en, "
+            "permissions = EXCLUDED.permissions, "
+            "sort_order = EXCLUDED.sort_order, "
+            "is_active = EXCLUDED.is_active RETURNING id",
+            (code, name_hr.strip(), name_en, description_hr,
+             description_en, json.dumps(ovlasti), sort_order, is_active))
+        role_id = cur.fetchone()[0]
+        _log(cur, actor, "upsert", "operator_role", role_id,
+             {"code": code, "permissions": ovlasti})
+    conn.commit()
+    return {"id": role_id, "code": code}
+
+
+def list_operators(conn, search="", role_code="", page=1, per_page=10):
+    """Operateri s ulogom i brojem dodijeljenih tvrdnji (program
+    Operateri); pretraživanje, filtar uloge, straničenje."""
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(e.slug ILIKE %s OR e.full_name ILIKE %s "
+                      "OR e.area ILIKE %s OR e.email ILIKE %s "
+                      "OR e.ldap_uid ILIKE %s)")
+        parametri += [f"%{search}%"] * 5
+    if role_code:
+        uvjeti.append("e.role_code = %s")
+        parametri.append(role_code)
+    sql = ("SELECT e.id, e.slug, e.full_name, e.area, e.title, e.email, "
+           "e.ldap_uid, e.role_code, e.is_admin, e.is_active, "
+           "r.name_hr AS role_name_hr, r.name_en AS role_name_en, "
+           "r.permissions AS role_permissions, "
+           "(SELECT count(*) FROM claim c WHERE c.expert_id = e.id) "
+           "AS tvrdnji "
+           "FROM expert e LEFT JOIN operator_role r "
+           "ON r.code = e.role_code "
+           f"WHERE {' AND '.join(uvjeti)} "
+           "ORDER BY r.sort_order NULLS LAST, e.full_name")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def upsert_operator(conn, slug, full_name, role_code, area=None,
+                    title=None, email=None, ldap_uid=None, is_active=True,
+                    actor="sustav"):
+    """Dodaj/uredi operatera. Zaštite: voditelj ne može sam sebe
+    degradirati ni deaktivirati i sustav ne smije ostati bez aktivnog
+    voditelja."""
+    slug = (slug or "").strip().lower()
+    if not slug or not (full_name or "").strip() or not role_code:
+        raise ValueError("operater treba slug, ime i ulogu")
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM operator_role WHERE code = %s "
+                    "AND is_active", (role_code,))
+        if not cur.fetchone():
+            raise ValueError(f"nepoznata ili neaktivna uloga: {role_code}")
+        cur.execute("SELECT role_code, is_active FROM expert "
+                    "WHERE slug = %s", (slug,))
+        postojeci = cur.fetchone()
+        if actor == slug and postojeci and (
+                role_code != postojeci[0] or not is_active):
+            raise ValueError("vlastitu ulogu i aktivnost ne možete "
+                             "mijenjati sami sebi")
+        if postojeci and postojeci[0] == "voditelj" and postojeci[1] \
+                and (role_code != "voditelj" or not is_active):
+            cur.execute("SELECT count(*) FROM expert WHERE "
+                        "role_code = 'voditelj' AND is_active "
+                        "AND slug <> %s", (slug,))
+            if cur.fetchone()[0] == 0:
+                raise ValueError("sustav ne smije ostati bez aktivnog "
+                                 "voditelja projekta")
+        cur.execute(
+            "INSERT INTO expert (slug, full_name, area, title, email, "
+            "ldap_uid, role_code, is_admin, is_active) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (slug) DO UPDATE SET "
+            "full_name = EXCLUDED.full_name, area = EXCLUDED.area, "
+            "title = EXCLUDED.title, email = EXCLUDED.email, "
+            "ldap_uid = EXCLUDED.ldap_uid, "
+            "role_code = EXCLUDED.role_code, "
+            "is_admin = EXCLUDED.is_admin, "
+            "is_active = EXCLUDED.is_active RETURNING id",
+            (slug, full_name.strip(), area or None, title or None,
+             email or None, ldap_uid or None, role_code,
+             role_code == "voditelj", is_active))
+        operator_id = cur.fetchone()[0]
+        _log(cur, actor, "upsert", "expert", operator_id,
+             {"slug": slug, "role_code": role_code,
+              "is_active": is_active})
+    conn.commit()
+    return {"id": operator_id, "slug": slug, "role_code": role_code}
 
 
 # ---------------------------------------------------------------- poslužitelj

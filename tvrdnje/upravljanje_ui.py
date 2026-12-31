@@ -799,7 +799,91 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
 <button type="submit">{i18n.t("spremi", lang)}</button></form>"""
 
 
+def ekran_operateri(par, lang, pobiranje_id=None):
+    """Program Operateri (ADR 0080): uloge s ovlastima i operateri;
+    samo voditelj projekta (provjera u app.py)."""
+    with _spoji() as conn:
+        uloge = api.list_operator_roles(conn, per_page=100)["items"]
+        operateri = api.list_operators(
+            conn, search=par.get("q", ""),
+            role_code=par.get("uloga", ""),
+            page=int(par.get("page", 1) or 1), per_page=10)
+    def ovlasti_tekst(ovlasti):
+        if isinstance(ovlasti, str):
+            ovlasti = json.loads(ovlasti or "[]")
+        return ", ".join(i18n.t(f"ovlast_{o}", lang)
+                         for o in (ovlasti or []))
+    redovi_uloga = [
+        f'<tr><td>{e(u["code"])}</td>'
+        f'<td>{e(u["name_hr"] if lang == "hr" else u["name_en"] or u["name_hr"])}</td>'
+        f'<td>{e((u["description_hr"] if lang == "hr" else u["description_en"]) or "")}</td>'
+        f'<td>{e(ovlasti_tekst(u["permissions"]))}</td>'
+        f'<td>{u["operatera"]}</td>'
+        f'<td>{"✓" if u["is_active"] else "—"}</td></tr>'
+        for u in uloge]
+    redovi_op = [
+        f'<tr><td>{e(o["slug"])}</td><td>{e(o["full_name"])}</td>'
+        f'<td>{e(o["title"] or "")}</td><td>{e(o["area"] or "")}</td>'
+        f'<td>{e((o["role_name_hr"] if lang == "hr" else o["role_name_en"]) or o["role_code"] or "")}</td>'
+        f'<td>{e(o["email"] or "")}</td><td>{e(o["ldap_uid"] or "")}</td>'
+        f'<td>{o["tvrdnji"]}</td>'
+        f'<td>{"✓" if o["is_active"] else "—"}</td></tr>'
+        for o in operateri["items"]]
+    opcije_uloga = "".join(
+        f'<option value="{e(u["code"])}"'
+        f'{" selected" if par.get("uloga") == u["code"] else ""}>'
+        f'{e(u["name_hr"] if lang == "hr" else u["name_en"] or u["name_hr"])}</option>'
+        for u in uloge if u["is_active"])
+    kvacice_ovlasti = "".join(
+        f'<label><input type="checkbox" name="ovlast_{o}" value="1"> '
+        f'{i18n.t(f"ovlast_{o}", lang)}</label>'
+        for o in api.OVLASTI)
+    return f"""<h1>{i18n.t("nav_operateri", lang)}</h1>
+<p>{i18n.t("operateri_opis", lang)}</p>
+<h2>{i18n.t("uloge_operatera", lang)}</h2>
+{_tablica([i18n.t("kod", lang), i18n.t("naziv", lang),
+           i18n.t("opis", lang), i18n.t("ovlasti", lang),
+           i18n.t("operatera_broj", lang), i18n.t("aktivan", lang)],
+          redovi_uloga)}
+<form method="post" action="/upravljanje/uloga-operatera">
+<h3>{i18n.t("nova_uloga", lang)}</h3>
+<label>{i18n.t("kod", lang)} <input name="kod" required></label>
+<label>hr <input name="name_hr" required></label>
+<label>en <input name="name_en"></label>
+<label>{i18n.t("opis", lang)} hr <input name="description_hr"></label>
+<label>{i18n.t("opis", lang)} en <input name="description_en"></label>
+<fieldset><legend>{i18n.t("ovlasti", lang)}</legend>{kvacice_ovlasti}</fieldset>
+<label>{i18n.t("redoslijed", lang)} <input name="sort_order" type="number" value="0"></label>
+<label>{i18n.t("aktivan", lang)} <input name="is_active" type="checkbox" value="1" checked></label>
+<button type="submit">{i18n.t("spremi", lang)}</button></form>
+<h2>{i18n.t("nav_operateri", lang)}</h2>
+<form method="get" action="/operateri" role="search">
+<label>{i18n.t("pretraga", lang)} <input name="q" value="{e(par.get("q", ""))}"></label>
+<label>{i18n.t("uloga", lang)} <select name="uloga">
+<option value="">{i18n.t("sve_uloge", lang)}</option>{opcije_uloga}</select></label>
+<button type="submit">{i18n.t("trazi", lang)}</button></form>
+{_tablica(["slug", i18n.t("naziv", lang), i18n.t("titula", lang),
+           i18n.t("podrucje", lang), i18n.t("uloga", lang),
+           i18n.t("e_posta", lang), i18n.t("ldap_korisnik", lang),
+           i18n.t("tvrdnji_broj", lang), i18n.t("aktivan", lang)],
+          redovi_op)}
+{_stranicenje(par, operateri, "/operateri", lang)}
+<form method="post" action="/upravljanje/operator">
+<h3>{i18n.t("novi_operator", lang)}</h3>
+<label>slug <input name="slug" required></label>
+<label>{i18n.t("naziv", lang)} <input name="full_name" required></label>
+<label>{i18n.t("titula", lang)} <input name="title"></label>
+<label>{i18n.t("podrucje", lang)} <input name="area"></label>
+<label>{i18n.t("e_posta", lang)} <input name="email" type="email"></label>
+<label>{i18n.t("ldap_korisnik", lang)} <input name="ldap_uid"></label>
+<label>{i18n.t("uloga", lang)} <select name="role_code" required>
+{opcije_uloga}</select></label>
+<label>{i18n.t("aktivan", lang)} <input name="is_active" type="checkbox" value="1" checked></label>
+<button type="submit">{i18n.t("spremi", lang)}</button></form>"""
+
+
 EKRANI = {
+    "/operateri": ekran_operateri,
     "/domene": ekran_domene,
     "/red": ekran_red,
     "/stranice": ekran_stranice,
@@ -907,4 +991,31 @@ def obradi_akciju(akcija, podaci, actor):
             api.upsert_expert(conn, v("slug"), v("full_name"), v("area"),
                               actor=actor)
             return "/sifrarnici"
+        if akcija == "operator":
+            api.upsert_operator(
+                conn, v("slug"), v("full_name"), v("role_code"),
+                area=v("area") or None, title=v("title") or None,
+                email=v("email") or None, ldap_uid=v("ldap_uid") or None,
+                is_active=v("is_active") == "1", actor=actor)
+            try:
+                import uloge
+            except ImportError:
+                from tvrdnje import uloge
+            uloge.osvjezi()
+            return "/operateri"
+        if akcija == "uloga-operatera":
+            api.upsert_operator_role(
+                conn, v("kod"), v("name_hr"), v("name_en") or None,
+                v("description_hr") or None,
+                v("description_en") or None,
+                permissions=[o for o in api.OVLASTI
+                             if v(f"ovlast_{o}") == "1"],
+                sort_order=int(v("sort_order", "0") or 0),
+                is_active=v("is_active") == "1", actor=actor)
+            try:
+                import uloge
+            except ImportError:
+                from tvrdnje import uloge
+            uloge.osvjezi()
+            return "/operateri"
     raise ValueError(f"nepoznata akcija: {akcija}")

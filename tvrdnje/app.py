@@ -45,10 +45,11 @@ try:
     import upravljanje_ui
     import poslovi_ploca
     import podaci_ui
+    import uloge
 except ImportError:  # pokretanje iz korijena repozitorija (testovi)
     from tvrdnje import (saml_prijava, ldap_prijava, branding, i18n,
                          upravljanje_ui,
-                         poslovi_ploca, podaci_ui)
+                         poslovi_ploca, podaci_ui, uloge)
 
 # Stil sucelja je vanjska datoteka (ADR 0025); hash u poveznici znaci
 # da promjena sadrzaja automatski daje novi URL, pa cache smije biti dug.
@@ -82,13 +83,18 @@ STRUCNJACI = {
     "volner": ("Hrvoje Volner", "Povijest", False),
     "dukic": ("Gordana Dukić", "Statistika", False),
     "jakopec": ("Tomislav Jakopec", "Pilot", True),
+    "begovic": ("Nikolina Begović", "Asistentica", False),
+    "erzic": ("Bruno Eržić", "Administrativna podrška", False),
 }
 
 def ime_strucnjaka(slug):
-    return STRUCNJACI.get(slug, (slug, "", False))[0]
+    if slug in STRUCNJACI:
+        return STRUCNJACI[slug][0]
+    return uloge.operatori().get(slug, {}).get("full_name") or slug
 
 def je_admin(slug):
-    return STRUCNJACI.get(slug, ("", "", False))[2]
+    """Voditelj projekta (uloga voditelj, ADR 0080) ima sve ovlasti."""
+    return uloge.je_voditelj(slug)
 
 def kodovi():
     """{slug: kod} iz okruženja; TVRDNJE_KOD je admin (jakopec) kod."""
@@ -125,7 +131,9 @@ def slug_iz_kolacica(vrijednost):
     if not vrijednost or "." not in vrijednost:
         return ""
     slug, potpis = vrijednost.rsplit(".", 1)
-    if slug not in STRUCNJACI:
+    if slug not in STRUCNJACI and not uloge.je_aktivan(slug):
+        return ""
+    if not uloge.je_aktivan(slug):
         return ""
     ocekivani = hmac.new(_tajna(), slug.encode(),
                          hashlib.sha256).hexdigest()[:32]
@@ -1804,13 +1812,16 @@ class Handler(BaseHTTPRequestHandler):
                   ("/w3c", i18n.t("nav_w3c", lang), ""),
                   ("/postkvantna", i18n.t("nav_postkvantna", lang), ""),
                   ("/izvoz", i18n.t("nav_izvoz", lang), "")]
+        if uloge.smije(slug, "rag") and not je_admin(slug):
+            stavke += [("/rag", i18n.t("nav_rag", lang), "")]
         if je_admin(slug):
             stavke += [(u, i18n.t(k, lang), "") for u, k in (
                 ("/domene", "nav_domene"),
                 ("/red", "nav_red"), ("/stranice", "nav_stranice"),
                 ("/dokumenti", "nav_dokumenti"), ("/rag", "nav_rag"),
                 ("/posluzitelj", "nav_posluzitelj"),
-                ("/sifrarnici", "nav_sifrarnici"))]
+                ("/sifrarnici", "nav_sifrarnici"),
+                ("/operateri", "nav_operateri"))]
         pid = getattr(self, "_pid", None)
         opcije_pob = "".join(
             f'<option value="{p["id"]}"{" selected" if p["id"] == pid else ""}>'
@@ -1837,7 +1848,7 @@ aria-label="{i18n.t("pretraga_oznaka", lang)}"></form>
 <div class="napredak-omot"><strong>{st['obradeno']}/{st['ukupno']} {i18n.t('obradeno', lang)} ({postotak} %)</strong>
 <div class="napredak" role="progressbar" aria-valuenow="{postotak}" aria-valuemin="0" aria-valuemax="100">
 <div style="width:{postotak}%"></div></div></div>
-<span class="korisnik">{e(ime_strucnjaka(slug))} · {e(STRUCNJACI.get(slug, ("", "", False))[1])}{" · admin" if je_admin(slug) else ""}</span>{i18n.prekidac(lang)}<a class="odjava" href="/odjava">{i18n.t("odjava", lang)}</a></header>
+<span class="korisnik">{e(ime_strucnjaka(slug))} · {e(STRUCNJACI.get(slug, ("", "", False))[1])}{" · " + e(uloge.ZADANE_ULOGE.get(uloge.uloga_operatera(slug), ("", "", ()))[0 if lang == "hr" else 1]) if uloge.uloga_operatera(slug) else ""}</span>{i18n.prekidac(lang)}<a class="odjava" href="/odjava">{i18n.t("odjava", lang)}</a></header>
 <div class="sadrzaj">{sadrzaj}</div><footer class="sadrzaj">{branding.eu_footer(lang)}</footer></main></div></body></html>"""
 
     def _prijava_stranica(self, greska=""):
@@ -2039,7 +2050,8 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
             self._nove_domene_izvoz(par, url.path.endswith(".csv"))
         elif url.path in upravljanje_ui.EKRANI:
             lang = self._jezik()
-            if not je_admin(slug):
+            if not (je_admin(slug) or (url.path == "/rag"
+                                       and uloge.smije(slug, "rag"))):
                 self._posalji(self._okvir(
                     slug, i18n.t("upravljanje", lang),
                     f"<h1>{i18n.t('upravljanje', lang)}</h1>"
@@ -3077,7 +3089,14 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
             if ldap_pokusaj_dopusten(kljuc):
                 korisnik = ldap_prijava.autenticiraj(
                     ime, podaci.get("lozinka", [""])[0])
-                slug = ldap_prijava.slug_iz_ldap(korisnik, STRUCNJACI)
+                svi = dict(STRUCNJACI)
+                for _slug, _op in uloge.operatori().items():
+                    if _op["is_active"]:
+                        svi.setdefault(_slug, (_op["full_name"],
+                                               _op["area"], False))
+                slug = ldap_prijava.slug_iz_ldap(korisnik, svi)
+                if slug and not uloge.je_aktivan(slug):
+                    slug = ""
             if not slug:
                 ldap_zabiljezi_neuspjeh(kljuc)
                 self._posalji(self._prijava_stranica(
@@ -3101,7 +3120,12 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
             return
         if self.path.startswith("/upravljanje/"):
             slug = self._slug()
-            if not slug or not je_admin(slug):
+            akcija = self.path[len("/upravljanje/"):]
+            priprema = akcija in ("val-novi", "val-uredi", "val-uvoz",
+                                  "val-vrste")
+            if not slug or not (je_admin(slug) or (
+                    priprema and uloge.smije(slug,
+                                             "priprema_pobiranja"))):
                 self._posalji("Samo voditelj projekta.", 403)
                 return
             try:

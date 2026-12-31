@@ -50,6 +50,8 @@ PUNA_IMENA = {
     "ines hocenski": "hocenski",
     "ines horvat": "horvat",
     "hrvoje volner": "volner",
+    "nikolina begovic": "begovic",
+    "bruno erzic": "erzic",
 }
 
 _UID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")

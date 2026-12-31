@@ -41,7 +41,10 @@ def test_bez_idp_certifikata_nema_prijave(monkeypatch):
     assert atributi == {} and greska
 
 def test_svi_strucnjaci_imaju_puno_ime_i_podrucje():
+    # operateri sustava (ADR 0080): voditelj, stručnjaci, asistentica
+    # i administrativna podrška
     assert set(app.STRUCNJACI) == {"jakopec", "hasenay", "velagic", "dukic",
-                                    "selthofer", "hocenski", "horvat", "volner"}
+                                    "selthofer", "hocenski", "horvat", "volner",
+                                    "begovic", "erzic"}
     for ime, podrucje, _ in app.STRUCNJACI.values():
         assert " " in ime and podrucje

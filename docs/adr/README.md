@@ -39,3 +39,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0077 LDAP prijava: ldap.ffos.hr nema LDAPS ni StartTLS, pričuva običan LDAP 389
 - 0078 Tehnologije: šifrarnik, vezna tablica s dokazom, otisci webappanalyzer, samo naslovnica
 - 0079 Panel „Nedostupne lokacije“ na pregledu pobiranja prije popisa Domena (zatvoren)
+- 0080 Uloge operatera (voditelj/stručnjak/asistent/administrativno) i program Operateri
