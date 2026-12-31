@@ -20,10 +20,29 @@ PRIJEVODI = {
     "prijava_opis": {
         "hr": "Potvrda tvrdnji o .hr domeni za stručnjake projekta. Svaki "
               "stručnjak ima svoj paket tvrdnji po području. Prijavite se "
-              "AAI@EduHr identitetom ili kodom koji ste dobili od voditelja projekta.",
+              "korisničkim imenom i lozinkom ustanove (ffos.hr) ili kodom "
+              "koji ste dobili od voditelja projekta.",
         "en": "Confirming claims about the .hr domain for project experts. "
               "Each expert has their own claim package by area. Log in with "
-              "your AAI@EduHr identity or the code from the project lead."},
+              "your institutional username and password (ffos.hr) or the "
+              "code from the project lead."},
+    "prijava_ldap": {"hr": "Prijava korisničkim imenom ustanove (ffos.hr)",
+                     "en": "Log in with your institutional account (ffos.hr)"},
+    "korisnicko_ime": {"hr": "Korisničko ime ili e-pošta (ffos.hr)",
+                       "en": "Username or e-mail (ffos.hr)"},
+    "lozinka": {"hr": "Lozinka", "en": "Password"},
+    "ldap_greska": {
+        "hr": "Prijava nije uspjela. Provjerite korisničko ime i lozinku "
+              "ustanove; pristup imaju samo suradnici projekta.",
+        "en": "Log-in failed. Check your institutional username and "
+              "password; access is limited to project collaborators."},
+    "ldap_pomoc": {
+        "hr": "Korisničko ime i lozinka isti su kao za ostale sustave "
+              "ustanove. Lozinka se provjerava na poslužitelju ustanove "
+              "i ovdje se ne sprema.",
+        "en": "Your username and password are the same as for other "
+              "institutional systems. The password is checked on the "
+              "institutional server and is not stored here."},
     "prijava_aai": {"hr": "Prijava preko AAI@EduHr",
                     "en": "Log in via AAI@EduHr"},
     "ili_kodom": {"hr": "ili kodom za pristup:", "en": "or with an access code:"},

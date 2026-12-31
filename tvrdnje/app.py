@@ -26,24 +26,28 @@ Stari zajednički
 kod (env TVRDNJE_KOD) i dalje vrijedi kao admin kod. Kolačić prijave
 potpisan je HMAC-om izvedenim iz kodova, pa se identitet ne može
 krivotvoriti uređivanjem kolačića.
-AAI@EduHr SAML SP prijava je u tvrdnje/saml_prijava.py (metadata na
-/saml/metadata, ACS na /saml/acs, gumb na /prijava/aai); prijava kodom
-ostaje rezerva dok SP nije registriran u Registru resursa AAI@EduHr.
+Prijava suradnika je LDAP preko ldap.ffos.hr (tvrdnje/ldap_prijava.py,
+ADR 0071): svi suradnici su s institucije ffos.hr, čiji LDAP ide na
+AAI@EduHr, pa registracija SAML resursa ne treba. SAML kod
+(tvrdnje/saml_prijava.py) ostaje u repozitoriju neaktivan, bez gumba.
+Prijava kodom ostaje rezerva.
 Odgovori: SQLite (strucnjak = slug).
 """
-import csv, hashlib, hmac, html, io, json, math, os, re, sqlite3, urllib.parse
+import csv, hashlib, hmac, html, io, json, math, os, re, sqlite3, time, urllib.parse
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
 try:
     import saml_prijava
+    import ldap_prijava
     import branding
     import i18n
     import upravljanje_ui
     import poslovi_ploca
     import podaci_ui
 except ImportError:  # pokretanje iz korijena repozitorija (testovi)
-    from tvrdnje import (saml_prijava, branding, i18n, upravljanje_ui,
+    from tvrdnje import (saml_prijava, ldap_prijava, branding, i18n,
+                         upravljanje_ui,
                          poslovi_ploca, podaci_ui)
 
 # Stil sucelja je vanjska datoteka (ADR 0025); hash u poveznici znaci
@@ -126,6 +130,22 @@ def slug_iz_kolacica(vrijednost):
     ocekivani = hmac.new(_tajna(), slug.encode(),
                          hashlib.sha256).hexdigest()[:32]
     return slug if hmac.compare_digest(potpis, ocekivani) else ""
+
+# ograničenje neuspjelih LDAP prijava po (IP, korisničko ime)
+_LDAP_POKUSAJI = {}
+LDAP_MAX_POKUSAJA = 10
+LDAP_PROZOR_S = 600
+
+def ldap_pokusaj_dopusten(kljuc, sada=None):
+    sada = time.time() if sada is None else sada
+    pokusaji = [t for t in _LDAP_POKUSAJI.get(kljuc, [])
+                if sada - t < LDAP_PROZOR_S]
+    _LDAP_POKUSAJI[kljuc] = pokusaji
+    return len(pokusaji) < LDAP_MAX_POKUSAJA
+
+def ldap_zabiljezi_neuspjeh(kljuc, sada=None):
+    sada = time.time() if sada is None else sada
+    _LDAP_POKUSAJI.setdefault(kljuc, []).append(sada)
 
 def pobiranja_sva():
     """Sva pobiranja za globalni odabir (ADR 0032), najnovija prva."""
@@ -1799,14 +1819,18 @@ aria-label="{i18n.t("pretraga_oznaka", lang)}"></form>
 <title>{i18n.t('prijava_naslov', lang)}</title>{CSS_LINK}</head><body>
 <div class="prijava"><div class="logo">{branding.LOGO_HTML}</div>
 <p>{i18n.t('prijava_opis', lang)}</p>{i18n.prekidac(lang)}
-<p><a href="/prijava/aai" style="display:block;text-align:center;background:#3c3f41;
-color:#fff;font-size:1.3rem;font-weight:800;padding:1rem;border-radius:14px;
-text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
-<p class="meta" style="text-align:center">{i18n.t("ili_kodom", lang)}</p>
 {f'<p class="greska">{e(greska)}</p>' if greska else ''}
+<form method="post" action="/prijava/ldap">
+<label>{i18n.t('korisnicko_ime', lang)}<input name="korisnicko_ime"
+ type="text" required autocomplete="username" autofocus></label>
+<label>{i18n.t('lozinka', lang)}<input name="lozinka" type="password"
+ required autocomplete="current-password"></label>
+<button>{i18n.t('prijava_ldap', lang)}</button></form>
+<p class="meta">{i18n.t('ldap_pomoc', lang)}</p>
+<p class="meta" style="text-align:center">{i18n.t("ili_kodom", lang)}</p>
 <form method="post" action="/prijava">
 <label>{i18n.t('vas_kod', lang)}<input name="kod" type="password" required
- autocomplete="current-password" autofocus></label>
+ autocomplete="current-password"></label>
 <button>{i18n.t('prijava_gumb', lang)}</button></form>
 <p style="text-align:center"><a href="/javno">{i18n.t("javni_pregled", lang)}</a></p>
 <p class="meta">{i18n.t('kod_pomoc', lang)}</p>{branding.eu_footer(lang)}</div></body></html>"""
@@ -2999,6 +3023,25 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
                     "Vaš AAI@EduHr identitet nije na popisu stručnjaka "
                     "projekta. Javite se voditelju projekta."), 403)
                 return
+            self._posalji("", 303, {"Location": "/",
+                                    "Set-Cookie": f"strucnjak={potpisani_kolacic(slug)}; "
+                                                  "Path=/; HttpOnly; SameSite=Lax"})
+            return
+        if self.path == "/prijava/ldap":
+            lang = self._jezik()
+            ime = podaci.get("korisnicko_ime", [""])[0].strip()
+            kljuc = (self.client_address[0], ime.lower())
+            slug = ""
+            if ldap_pokusaj_dopusten(kljuc):
+                korisnik = ldap_prijava.autenticiraj(
+                    ime, podaci.get("lozinka", [""])[0])
+                slug = ldap_prijava.slug_iz_ldap(korisnik, STRUCNJACI)
+            if not slug:
+                ldap_zabiljezi_neuspjeh(kljuc)
+                self._posalji(self._prijava_stranica(
+                    i18n.t("ldap_greska", lang)), 403)
+                return
+            _LDAP_POKUSAJI.pop(kljuc, None)
             self._posalji("", 303, {"Location": "/",
                                     "Set-Cookie": f"strucnjak={potpisani_kolacic(slug)}; "
                                                   "Path=/; HttpOnly; SameSite=Lax"})
