@@ -41,7 +41,7 @@ VRSTE = {
     "snimke": {"baza": 1, "max": 6},
     "lighthouse": {"baza": 1, "max": 6},
     "w3c": {"baza": 1, "max": 4},
-    "ocr": {"baza": 1, "max": 12},
+    "ocr": {"baza": 1, "max": 8},
 }
 
 
@@ -80,9 +80,9 @@ def _zeljeno_po_redu(vrsta, ceka):
         return 1
     if vrsta == "ocr":
         if ceka > 5000:
-            return 12
-        if ceka > 2000:
             return 8
+        if ceka > 2000:
+            return 6
         if ceka > 500:
             return 4
         if ceka > 100:
@@ -184,7 +184,7 @@ class Upravljac:
             trenutne = max(VRSTE[vrsta]["baza"], self.aktivne(vrsta))
             zeljeno = zeljene_instance(vrsta, redovi.get(vrsta, 0), cpu,
                                        trenutne)
-            if zeljeno < trenutne:
+            if zeljeno < trenutne and cpu <= CPU_GASI:
                 self.manje_zaredom[vrsta] += 1
                 if self.manje_zaredom[vrsta] < CIKLUSA_ZA_GASENJE:
                     zeljeno = trenutne
@@ -192,7 +192,9 @@ class Upravljac:
                 self.manje_zaredom[vrsta] = 0
             if zeljeno != trenutne:
                 akcije += self.primijeni(vrsta, zeljeno, trenutne)
-        kvota = ocr_kvota(redovi.get("ocr", 0), cpu)
+        ukupna_kvota = ocr_kvota(redovi.get("ocr", 0), cpu)
+        instance = max(1, self.aktivne("ocr"))
+        kvota = max(200, ukupna_kvota // instance)
         if kvota != self.ocr_kvota_sada:
             for naziv in jedinice("ocr", VRSTE["ocr"]["max"]):
                 self._systemctl("set-property", "--runtime", naziv,

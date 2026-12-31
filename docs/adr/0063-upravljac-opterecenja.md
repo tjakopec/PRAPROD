@@ -21,7 +21,7 @@ Datum: 2026-12-31. Odluka vlasnika: stroj sam, kad ima poslova, radi
   dubini reda (posao se uzima s `FOR UPDATE SKIP LOCKED`); razmak
   2 s/host ne mijenja se — paralelno se radi više hostova, tuđi
   poslužitelji se ne opterećuju više.
-- OCR/vision: do 12 procesa (GIL: jedan proces ~1 jezgra za ekstrakciju), po procesu 16 niti/batch 32, preuzimanje advisory lockom, `CPUQuota` dinamički
+- OCR/vision: do 8 procesa (GIL: jedan proces ~1 jezgra za ekstrakciju), po procesu 8 niti/batch 32, OMP_THREAD_LIMIT=1, preuzimanje advisory lockom, `CPUQuota` dinamički
   800/1600/2000 % prema redu i CPU-u (`set-property --runtime`, bez
   restarta workera).
 - Snimke/Lighthouse/W3C: dodatne template instance `@2..@N`
