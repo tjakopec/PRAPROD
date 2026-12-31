@@ -346,6 +346,23 @@ def provjeri_brisanje(status, naziv, potvrda):
         raise ValueError("potvrda ne odgovara nazivu pobiranja")
 
 
+def provjeri_brisanje_pobiranja(conn, wave_id, potvrda):
+    """Brza provjera prije asinkronog brisanja (ADR 0035); vraca naziv.
+
+    Pogreska (aktivno pobiranje, kriva potvrda) javlja se odmah u
+    zahtjevu, a samo brisanje velikog pobiranja traje minutama i radi
+    u pozadini, da zahtjev ne padne na proxy timeoutu (504)."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT name, status FROM crawling WHERE id = %s",
+                    (wave_id,))
+        red = cur.fetchone()
+    if not red:
+        raise ValueError("pobiranje ne postoji")
+    naziv, status = red
+    provjeri_brisanje(status, naziv, potvrda)
+    return naziv
+
+
 def delete_wave(conn, wave_id, potvrda, actor="sustav"):
     """Briše pobiranje i sve njegove podatke u bazi i na disku (ADR 0018).
 

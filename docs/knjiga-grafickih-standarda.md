@@ -73,6 +73,10 @@ i na crvenoj za velike/gumbe. Fokus vidljiv: obris 3 px crvena.
   Oznake uvijek na jeziku sučelja (`status_oznaka`).
 - **Grafovi**: crvena i sive nijanse; EU plava samo za EU podatke;
   svaki graf ima tablični ekvivalent (pristupačnost).
+- **Spinner**: za duge radnje (npr. brisanje pobiranja, ADR 0035)
+  kružni indikator, svijetlosivi prsten s crvenim lukom `#cc2229`,
+  vrtnja 1 s, uz tekst što se događa; gumb radnje onemogućen dok
+  traje. `prefers-reduced-motion` usporava vrtnju.
 
 ## 5. EU vidljivost (obavezno)
 

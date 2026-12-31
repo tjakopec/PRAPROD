@@ -1497,6 +1497,9 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                 sadrzaj = podaci_ui.ekran_pobiranja(par, lang)
             elif dijelovi == ["podaci", "novo"]:
                 sadrzaj = podaci_ui.ekran_novo_pobiranje(lang)
+            elif len(dijelovi) == 3 and dijelovi[1] == "brisanje":
+                sadrzaj = upravljanje_ui.ekran_brisanje(
+                    lang, int(dijelovi[2]))
             elif len(dijelovi) == 3 and dijelovi[1] == "pobiranje":
                 sadrzaj = podaci_ui.ekran_domene(par, lang, int(dijelovi[2]))
             elif (len(dijelovi) == 4 and dijelovi[1] == "pobiranje"

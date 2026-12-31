@@ -19,6 +19,13 @@ button[type=submit]{background:#cc2229;border-color:#cc2229;color:#fff}
 button[type=submit]:hover{filter:brightness(1.1);color:#fff}
 .gumb-opasni{background:#fff;border-color:#cc2229;color:#cc2229}
 .gumb-opasni:hover{background:#cc2229;color:#fff;filter:none}
+.spinner{display:inline-block;width:1.6rem;height:1.6rem;vertical-align:-.35rem;
+border:.28rem solid #e8e9ea;border-top-color:#cc2229;border-radius:50%;
+animation:vrti 1s linear infinite}
+.spinner-veliki{width:3.2rem;height:3.2rem;border-width:.45rem;vertical-align:middle}
+@keyframes vrti{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spinner{animation-duration:3s}}
+button:disabled{opacity:.55;cursor:wait}
 .obrazac{display:flex;flex-direction:column;gap:1.1rem}
 .obrazac-raspored{display:grid;grid-template-columns:minmax(300px,430px) 1fr;
 gap:1.8rem;align-items:start}

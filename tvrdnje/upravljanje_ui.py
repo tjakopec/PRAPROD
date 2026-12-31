@@ -11,6 +11,8 @@ import html
 import json
 import os
 import re
+import threading
+import time
 import urllib.parse
 import urllib.request
 
@@ -33,6 +35,83 @@ def e(x):
 def _spoji():
     import psycopg
     return psycopg.connect(os.environ["DATABASE_URL"])
+
+
+# Asinkrono brisanje pobiranja (ADR 0035): brisanje velikog pobiranja
+# traje minutama, pa POST samo provjeri i pokrene pozadinsku dretvu, a
+# korisnik prati stanje na zaslonu sa spinnerom. Prije je zahtjev visio
+# do proxy timeouta (60 s) i završavao 504, iako je brisanje radilo dalje.
+_BRISANJA = {}
+_BRISANJA_BRAVA = threading.Lock()
+
+
+def stanje_brisanja(wave_id):
+    with _BRISANJA_BRAVA:
+        stanje = _BRISANJA.get(int(wave_id))
+        return dict(stanje) if stanje else None
+
+
+def _brisi_u_pozadini(wave_id, potvrda, actor, spoj, brisi):
+    try:
+        with spoj() as conn:
+            rezultat = brisi(conn, wave_id, potvrda, actor=actor)
+        novo = {"stanje": "gotovo", "rezultat": rezultat}
+    except Exception as ex:  # greška se prikazuje na zaslonu stanja
+        novo = {"stanje": "greska", "greska": str(ex)}
+    with _BRISANJA_BRAVA:
+        if wave_id in _BRISANJA:
+            _BRISANJA[wave_id].update(novo, kraj=time.time())
+
+
+def pokreni_brisanje(wave_id, potvrda, actor, spoj=None, brisi=None):
+    """Provjeri odmah (kriva potvrda = greška u zahtjevu), briši u pozadini.
+
+    Drugo pokretanje za isto pobiranje dok brisanje radi ne pokreće novo.
+    """
+    wave_id = int(wave_id)
+    spoj = spoj or _spoji
+    brisi = brisi or api.delete_wave
+    with spoj() as conn:
+        naziv = api.provjeri_brisanje_pobiranja(conn, wave_id, potvrda)
+    with _BRISANJA_BRAVA:
+        postojece = _BRISANJA.get(wave_id)
+        if postojece and postojece["stanje"] == "radi":
+            return dict(postojece)
+        _BRISANJA[wave_id] = {"stanje": "radi", "naziv": naziv,
+                              "pocetak": time.time()}
+    threading.Thread(target=_brisi_u_pozadini,
+                     args=(wave_id, potvrda, actor, spoj, brisi),
+                     daemon=True, name=f"brisanje-pobiranja-{wave_id}").start()
+    return stanje_brisanja(wave_id)
+
+
+def ekran_brisanje(lang, wave_id):
+    """Zaslon stanja brisanja: spinner dok radi, sažetak kad završi."""
+    stanje = stanje_brisanja(wave_id)
+    natrag = (f'<p><a href="/podaci">'
+              f'{i18n.t("natrag_pobiranja", lang)}</a></p>')
+    if not stanje:
+        return f'<p>{i18n.t("brisanje_nema", lang)}</p>{natrag}'
+    naslov = f'<h1>{e(stanje.get("naziv", ""))}</h1>'
+    if stanje["stanje"] == "radi":
+        sekundi = int(time.time() - stanje["pocetak"])
+        return (f'{naslov}<p role="status">'
+                f'<span class="spinner spinner-veliki" aria-hidden="true">'
+                f'</span> {i18n.t("brisanje_u_tijeku", lang)} '
+                f'({sekundi} s)</p>'
+                f'<p class="meta">{i18n.t("brisanje_traje", lang)}</p>'
+                f'<script>setTimeout(function(){{location.reload();}},'
+                f'3000);</script>')
+    if stanje["stanje"] == "greska":
+        return (f'{naslov}<p class="greska">'
+                f'{i18n.t("brisanje_greska", lang)} '
+                f'{e(stanje.get("greska", ""))}</p>{natrag}')
+    rez = stanje.get("rezultat") or {}
+    sazetak = " · ".join(f"{k}: {rez[k]}" for k in
+                         ("poslovi", "stranice", "resursi", "dokumenti",
+                          "chunkovi", "tvrdnje", "datoteke") if k in rez)
+    return (f'{naslov}<p>{i18n.t("brisanje_gotovo", lang)}</p>'
+            f'<p class="meta">{e(sazetak)}</p>{natrag}')
 
 
 def _stranicenje(par, rezultat, putanja, lang):
@@ -442,8 +521,10 @@ def obradi_akciju(akcija, podaci, actor):
                 povratak = "/podaci"
             return povratak
         if akcija == "val-brisi":
-            api.delete_wave(conn, int(v("id")), v("potvrda"), actor=actor)
-            return "/podaci"
+            # asinkrono (ADR 0035): zaslon stanja sa spinnerom umjesto
+            # dugog zahtjeva koji proxy prekida s 504
+            pokreni_brisanje(int(v("id")), v("potvrda"), actor)
+            return f"/podaci/brisanje/{int(v('id'))}"
         if akcija == "val-uvoz":
             parovi = domene_iz_obrasca()
             kategorija = v("kategorija", "nepoznata")
