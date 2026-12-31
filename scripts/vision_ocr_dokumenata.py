@@ -134,27 +134,34 @@ def ocr_stranice(png, bez_vision=False):
 
 
 def renderiraj(sadrzaj, ext):
-    """Vraća listu PNG bajtova, jednu po stranici; [] ako ne može."""
+    """Vraća (lista PNG bajtova po stranici, razlog greške ili None).
+
+    Razlog se bilježi u ocr_error: prije je ne-moze-renderirati u bazi
+    bio bez razloga pa se uzrok nije mogao vidjeti (ADR 0076).
+    """
     if ext in SLIKE:
         try:
             from PIL import Image
             img = Image.open(io.BytesIO(sadrzaj)).convert("RGB")
             buf = io.BytesIO()
             img.save(buf, "PNG")
-            return [_smanji(buf.getvalue())]
-        except Exception:
-            return []
+            return [_smanji(buf.getvalue())], None
+        except Exception as e:
+            return [], f"slika {ext}: {e}"
     if ext in UREDSKI:
-        sadrzaj = _u_pdf(sadrzaj, ext)
+        sadrzaj, greska = _u_pdf(sadrzaj, ext)
         if not sadrzaj:
-            return []
+            return [], greska
         ext = "pdf"
     if ext == "pdf":
-        import pymupdf
-        doc = pymupdf.open(stream=sadrzaj, filetype="pdf")
-        return [_smanji(stranica.get_pixmap(dpi=150).tobytes("png"))
-                for stranica in doc]
-    return []
+        try:
+            import pymupdf
+            doc = pymupdf.open(stream=sadrzaj, filetype="pdf")
+            return ([_smanji(stranica.get_pixmap(dpi=150).tobytes("png"))
+                     for stranica in doc], None)
+        except Exception as e:
+            return [], f"pdf: {e}"
+    return [], f"nepodržana ekstenzija: {ext or '(bez)'}"
 
 
 def _smanji(png, maks=1600):
@@ -173,25 +180,74 @@ def _smanji(png, maks=1600):
 
 
 def _u_pdf(sadrzaj, ext):
+    """Uredski dokument u PDF; vraća (bajtovi ili None, razlog greške).
+
+    Svaka konverzija dobiva vlastiti LibreOffice profil
+    (-env:UserInstallation): s istim profilom paralelne konverzije
+    (8 OCR procesa x 8 niti) padaju na zaključavanju profila, pa je
+    većina .doc/.xls završavala kao ne-moze-renderirati iako se
+    pojedinačno konvertiraju bez problema (ADR 0076, mjereno
+    2026-12-31: 4 od 8 paralelnih konverzija palo).
+    """
     soffice = shutil.which("libreoffice") or shutil.which("soffice")
     if not soffice:
-        return None
+        return None, "libreoffice nije instaliran"
     with tempfile.TemporaryDirectory() as tmp:
         ulaz = os.path.join(tmp, f"dokument.{ext}")
         with open(ulaz, "wb") as f:
             f.write(sadrzaj)
+        profil = "file://" + os.path.join(tmp, "profil")
         try:
-            subprocess.run(
-                [soffice, "--headless", "--convert-to", "pdf",
+            p = subprocess.run(
+                [soffice, f"-env:UserInstallation={profil}",
+                 "--headless", "--convert-to", "pdf",
                  "--outdir", tmp, ulaz],
                 capture_output=True, timeout=600)
             pdf = os.path.join(tmp, "dokument.pdf")
             if os.path.exists(pdf):
                 with open(pdf, "rb") as f:
-                    return f.read()
-        except Exception:
-            pass
-    return None
+                    return f.read(), None
+            razlog = (p.stderr or p.stdout or b"").decode(
+                "utf-8", "replace").strip().splitlines()
+            return None, (f"libreoffice {ext} kod {p.returncode}: "
+                          + (razlog[-1] if razlog else "bez PDF-a"))
+        except Exception as e:
+            return None, f"libreoffice {ext}: {e}"
+
+
+def trajno_nedostupno(greska):
+    """Je li greška preuzimanja trajna (dokumenta više nema)?
+
+    404/410 i nepostojeći host neće se popraviti ponavljanjem za
+    24 h; takav resurs dobiva završni status "nedostupno" i ne
+    broji se kao greška na ploči (ADR 0076). Timeout, 5xx, 429 i
+    SSL ostaju prolazne greške s ponavljanjem.
+    """
+    import urllib.error
+    if isinstance(greska, urllib.error.HTTPError):
+        return greska.code in (404, 410)
+    tekst = str(greska).lower()
+    return ("name or service not known" in tekst
+            or "nodename nor servname" in tekst
+            or "name resolution" in tekst)
+
+
+def svg_tekst(sadrzaj):
+    """Tekst iz SVG-a (vektorska slika): <text> elementi, bez OCR-a."""
+    import html as html_mod
+    import re
+    try:
+        izvor = sadrzaj.decode("utf-8", "replace")
+    except Exception:
+        return ""
+    dijelovi = []
+    for blok in re.findall(r"<text[^>]*>(.*?)</text>", izvor,
+                           flags=re.S | re.I):
+        cist = " ".join(html_mod.unescape(
+            re.sub(r"<[^>]+>", " ", blok)).split())
+        if cist:
+            dijelovi.append(cist)
+    return " ".join(dijelovi).strip()
 
 
 def preuzmi(url):
@@ -372,17 +428,31 @@ def obradi_jedan(red, data_dir, preuzmi_nedostajuce, bez_vision=False):
         with open(local_path, "rb") as f:
             sadrzaj = f.read()
     elif preuzmi_nedostajuce:
-        sadrzaj = preuzmi(url)
+        try:
+            sadrzaj = preuzmi(url)
+        except Exception as e:
+            if trajno_nedostupno(e):
+                return (pr_id, url, None, "", 0, "nedostupno",
+                        local_path, str(e))
+            raise
         local_path = spremi_datoteku(sadrzaj, ext, data_dir)
     else:
         return pr_id, url, None, "", 0, "nema-datoteke", local_path
+    # SVG je vektorski tekst, ne slika za OCR (ADR 0076).
+    if ext == "svg" or (_mime or "").startswith("image/svg"):
+        tekst = svg_tekst(sadrzaj)
+        if len(tekst) > MIN_ZNAKOVA:
+            return (pr_id, url, tekst, "ekstrakcija:svg-tekst", 1,
+                    "ok", local_path)
+        return pr_id, url, None, "", 1, "bez-teksta", local_path
     # prvo klasična ekstrakcija (npr. dokument tek preuzet, a ima tekst)
     tekst, alat, _verzija, broj, status, _greska = izvuci_tekst(sadrzaj, ext)
     if status == "done" and tekst and len(tekst.strip()) > MIN_ZNAKOVA:
         return pr_id, url, tekst, alat, broj or 1, "ok", local_path
-    stranice = renderiraj(sadrzaj, ext)
+    stranice, razlog = renderiraj(sadrzaj, ext)
     if not stranice:
-        return pr_id, url, None, "", 0, "ne-moze-renderirati", local_path
+        return (pr_id, url, None, "", 0, "ne-moze-renderirati",
+                local_path, razlog)
     tekstovi, alati = [], []
     for png in stranice:
         alat, tekst = ocr_stranice(png, bez_vision)
@@ -439,8 +509,10 @@ def _obradi_redove(conn, redovi, args, data_dir, statistika):
             pr_id, url = red[0], red[1]
             je_dokument = bool(red[4]) if len(red) > 4 else True
             try:
+                rezultat = posao.result()
                 (pr_id, url, tekst, alat, stranica, status,
-                 local_path) = posao.result()
+                 local_path) = rezultat[:7]
+                razlog = rezultat[7] if len(rezultat) > 7 else None
             except Exception as e:
                 statistika["greska"] += 1
                 print(f"{pr_id} greska {e} {url[:100]}", flush=True)
@@ -473,8 +545,9 @@ def _obradi_redove(conn, redovi, args, data_dir, statistika):
                 if status != "ok":
                     statistika[status.replace("-", "_")] = \
                         statistika.get(status.replace("-", "_"), 0) + 1
-                    oznaci_pokusaj(conn, pr_id, status)
-                    print(f"{pr_id} {status} {url[:100]}", flush=True)
+                    oznaci_pokusaj(conn, pr_id, status, razlog)
+                    print(f"{pr_id} {status} {razlog or ''} "
+                          f"{url[:100]}", flush=True)
                     continue
                 dt_id, broj = upisi(conn, pr_id, tekst, alat, stranica)
                 oznaci_pokusaj(conn, pr_id, "ok")

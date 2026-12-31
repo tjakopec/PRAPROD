@@ -116,3 +116,33 @@ def test_systemd_trajni_ocr_worker():
         korijen, "migracije/015_ocr_pokusaj.sql")).read()
     assert "ocr_checked_at" in migracija
     assert "ocr_status" in migracija
+
+
+def test_libreoffice_vlastiti_profil_po_konverziji():
+    izvor = open(PUT).read()
+    assert "-env:UserInstallation=" in izvor
+
+
+def test_trajno_nedostupno_404_dns():
+    import urllib.error
+    assert vision.trajno_nedostupno(
+        urllib.error.HTTPError("u", 404, "Not Found", None, None))
+    assert vision.trajno_nedostupno(
+        urllib.error.HTTPError("u", 410, "Gone", None, None))
+    assert not vision.trajno_nedostupno(
+        urllib.error.HTTPError("u", 503, "Unavailable", None, None))
+    assert vision.trajno_nedostupno(Exception(
+        "<urlopen error [Errno -2] Name or service not known>"))
+    assert not vision.trajno_nedostupno(Exception("timed out"))
+
+
+def test_svg_tekst_bez_ocr():
+    svg = (b'<svg><text x="1">Sveuciliste</text>'
+           b'<text>u <tspan>Osijeku</tspan></text></svg>')
+    assert vision.svg_tekst(svg) == "Sveuciliste u Osijeku"
+    assert vision.svg_tekst(b"<svg><rect/></svg>") == ""
+
+
+def test_renderiraj_vraca_razlog():
+    stranice, razlog = vision.renderiraj(b"nista", "xyz")
+    assert stranice == [] and "xyz" in razlog

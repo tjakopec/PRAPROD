@@ -44,7 +44,7 @@ WHERE c.status = 'done'
                           WHERE dt.page_resource_id = pr.id
                             AND dt.status = 'done'
                             AND coalesce(dt.char_count, 0) > 20)
-          AND coalesce(pr.ocr_status, '') NOT IN ('ok', 'bez-teksta')))
+          AND coalesce(pr.ocr_status, '') NOT IN ('ok', 'bez-teksta', 'nedostupno')))
   AND (NOT c.job_technologies OR NOT EXISTS (
         SELECT 1 FROM crawling_domain cd
         WHERE cd.crawling_id = c.id AND cd.status = 'done'

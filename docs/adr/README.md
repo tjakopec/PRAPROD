@@ -35,3 +35,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0073 Nadzor i samostalni oporavak kad sustav zapne (heartbeat napretka, vraćanje u red, restart palih servisa)
 - 0074 Ikona oka za prikaz lozinke na LDAP prijavi
 - 0075 Nadzorna ploča prikazuje sva aktivna pobiranja zajedno (izuzetak od globalnog odabira)
+- 0076 OCR greške: LibreOffice profil po konverziji, trajno nedostupno, SVG tekst
