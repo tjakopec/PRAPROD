@@ -156,6 +156,13 @@ PRIJEVODI = {
     "tvrdnja_nema": {"hr": "Nema takve tvrdnje", "en": "No such claim"},
     "tvrdnja_nema_opis": {"hr": "Tvrdnja ne postoji u odabranom pobiranju ili pripada drugom stručnjaku.",
                           "en": "The claim does not exist in the selected crawling or belongs to another expert."},
+    "pilot_ocjena_napomena": {
+        "hr": "Pilot ocjena (admin): ovu tvrdnju ocjenjuje {ime}. Vaša pilot "
+              "ocjena bilježi se zasebno i ne mijenja ocjenu stručnjaka.",
+        "en": "Pilot rating (admin): this claim is rated by {ime}. Your pilot "
+              "rating is recorded separately and does not change the expert's rating."},
+    "vasa_pilot_ocjena": {"hr": "Vaša pilot ocjena", "en": "Your pilot rating"},
+    "ocjena_strucnjaka": {"hr": "Ocjena stručnjaka", "en": "Expert rating"},
     "nema_rezultata": {"hr": "Nema rezultata.", "en": "No results."},
     "stranica_od": {"hr": "Stranica", "en": "Page"},
     "ukupno_redova": {"hr": "ukupno", "en": "total"},

@@ -19,7 +19,10 @@ Tvrdnje po stručnjaku: svaki stručnjak ima svoj paket i svoj kod za
 prijavu (env TVRDNJE_KODOVI="slug:kod,slug:kod"; kodovi žive samo u
 /etc/praprod na poslužitelju, ne u repozitoriju). Kod određuje tko je
 prijavljen — stručnjak vidi i ocjenjuje samo svoje tvrdnje, admin
-(vlasnik, Jakopec) vidi sve i statistiku po stručnjaku. Stari zajednički
+(vlasnik, Jakopec) vidi sve pakete i statistiku po stručnjaku te kao
+pilot može ocijeniti svaku tvrdnju; pilot ocjena bilježi se pod adminom
+i ne mijenja ocjenu ni status dodijeljenog stručnjaka (ADR 0046).
+Stari zajednički
 kod (env TVRDNJE_KOD) i dalje vrijedi kao admin kod. Kolačić prijave
 potpisan je HMAC-om izvedenim iz kodova, pa se identitet ne može
 krivotvoriti uređivanjem kolačića.
@@ -214,6 +217,12 @@ def moje_tvrdnje(sve, slug):
     if je_admin(slug):
         return list(sve)
     return [t for t in sve if t.get("strucnjak") == slug]
+
+def smije_ocjenjivati(slug, tvrdnja):
+    """Vlasnik paketa ocjenjuje svoje; admin (pilot) smije ocijeniti svaku
+    tvrdnju, ali se ocjena bilježi pod adminom, ne pod stručnjakom."""
+    return bool(slug) and (tvrdnja.get("strucnjak") == slug
+                           or je_admin(slug))
 
 def baza():
     c = sqlite3.connect(BAZA)
@@ -1747,7 +1756,9 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                 ("Ukupno tvrdnji", st["ukupno"]), ("Obrađeno", st["obradeno"]),
                 ("Točno", st["tocno"]), ("Netočno", st["netocno"]),
                 ("Ispravci", st["ispravak"]), ("Preostalo", st["neobradeno"])])
-        sljedeca = next((t for t in sve if status(t, odg) == "neobradeno"), None)
+        pilot_odg = odgovori(slug) if je_admin(slug) else {}
+        sljedeca = next((t for t in sve if status(t, odg) == "neobradeno"
+                         and t["id"] not in pilot_odg), None)
         nastavi = (f'<p><a class="odjava" style="font-size:1.2rem;padding:1rem 2rem" '
                    f'href="/tvrdnja/{sljedeca["id"]}">Nastavite s tvrdnjom '
                    f'{sljedeca["id"]} →</a></p>' if sljedeca else
@@ -1812,12 +1823,15 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                         par.get("strucnjak", "") if je_admin(slug) else "")
         kontekst = upit({k: par.get(k, "") for k in
                          ("q", "status", "podrucje", "kategorija", "strucnjak")})
+        pilot_odg = odgovori(slug) if je_admin(slug) else {}
+        lang = self._jezik()
         redovi = "".join(
             f'<tr><td><strong>{t["id"]}</strong></td>'
             f'<td><a href="/tvrdnja/{t["id"]}{kontekst}">{e(t.get("tvrdnja",""))}</a><br>'
             f'<span class="meta">{e(t.get("domena",""))} · {e(t.get("podrucje",""))}'
             f'{" · " + e(t["kategorija"]) if t.get("kategorija") else ""}'
-            f'{" · " + e(ime_strucnjaka(t.get("strucnjak",""))) if je_admin(slug) else ""}</span></td>'
+            f'{" · " + e(ime_strucnjaka(t.get("strucnjak",""))) if je_admin(slug) else ""}'
+            f'{" · " + e(i18n.t("vasa_pilot_ocjena", lang)) + ": " + ODLUKE[pilot_odg[t["id"]]["odluka"]] if t["id"] in pilot_odg and t.get("strucnjak") != slug else ""}</span></td>'
             f'<td><span class="status-oznaka s-{status(t, odg)}">'
             f'{ODLUKE.get(status(t, odg), "Neobrađeno")}</span></td></tr>' for t in rez)
         sadrzaj = (f"<h1>Popis tvrdnji</h1>{self._filtri_obrazac(sve, par, slug)}"
@@ -1853,6 +1867,9 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
         prethodna = rez[i - 1] if i > 0 else None
         sljedeca = rez[i + 1] if i + 1 < len(rez) else None
         moj = odg.get(tid, {})
+        pilot = je_admin(slug) and t.get("strucnjak") != slug
+        vlastiti = odgovori(slug).get(tid, {}) if pilot else moj
+        lang = self._jezik()
         popis = "".join(
             f'<li><a class="{"trenutna" if x["id"] == tid else ""}" '
             f'href="/tvrdnja/{x["id"]}{kontekst}">'
@@ -1865,12 +1882,14 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
 <span>Tvrdnja {i + 1} od {len(rez)}</span>
 <a class="{'' if sljedeca else 'onemoguceno'}"
  href="{f'/tvrdnja/{sljedeca["id"]}{kontekst}' if sljedeca else '#'}">Sljedeća →</a></div>"""
-        if t.get("strucnjak") == slug:
-            obrazac = f"""<form method="post" action="/odgovor">
+        if smije_ocjenjivati(slug, t):
+            napomena = (f'<div class="dokaz">{e(i18n.t("pilot_ocjena_napomena", lang).format(ime=ime_strucnjaka(t.get("strucnjak", ""))))}</div>'
+                        if pilot else "")
+            obrazac = napomena + f"""<form method="post" action="/odgovor">
 <input type="hidden" name="id" value="{tid}">
 <input type="hidden" name="kontekst" value="{e(kontekst)}">
 <label for="ispravak"><strong>Ispravak</strong> (ako tvrdnja nije točna, napišite kako glasi točno)</label>
-<textarea id="ispravak" name="ispravak">{e(moj.get('ispravak',''))}</textarea>
+<textarea id="ispravak" name="ispravak">{e(vlastiti.get('ispravak',''))}</textarea>
 <div class="gumbi">
 <button class="tocno" name="odluka" value="tocno" accesskey="1">✓ Točno<small>tipka 1</small></button>
 <button class="netocno" name="odluka" value="netocno" accesskey="2">✗ Netočno<small>tipka 2</small></button>
@@ -1890,7 +1909,7 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
 {f'<span class="oznaka">{e(t["kategorija"])}</span>' if t.get('kategorija') else ''}
 <span class="oznaka">{e(t.get('domena',''))}</span>
 {f'<span class="oznaka">Stručnjak: {e(ime_strucnjaka(t.get("strucnjak","")))}</span>' if je_admin(slug) else ''}
-{f'<span class="status-oznaka s-{moj["odluka"]}">{"Ocjena" if je_admin(slug) and t.get("strucnjak") != slug else "Vaša ocjena"}: {ODLUKE[moj["odluka"]]}</span>' if moj else ''}
+{f'<span class="status-oznaka s-{moj["odluka"]}">{i18n.t("ocjena_strucnjaka", lang) if pilot else "Vaša ocjena"}: {ODLUKE[moj["odluka"]]}</span>' if moj else ''}{f'<span class="status-oznaka s-{vlastiti["odluka"]}">{i18n.t("vasa_pilot_ocjena", lang)}: {ODLUKE[vlastiti["odluka"]]}</span>' if pilot and vlastiti else ''}
 <p class="tvrdnja-tekst">{e(t.get('tvrdnja',''))}</p>
 <div class="dokaz"><strong>Dokaz</strong> (izvor: {e(t.get('domena',''))}
 {f" · {e(t['izvor_podatak'])}" if t.get('izvor_podatak') else ''}): {e(t.get('dokaz',''))}<br>
@@ -2555,14 +2574,16 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
             if odluka not in ODLUKE:
                 self._posalji("Nepoznata odluka", 400)
                 return
-            # ocjenjuje se samo vlastiti paket (admin tuđe samo pregledava)
+            # vlastiti paket ocjenjuje stručnjak; admin (pilot) smije svaku,
+            # ocjena se bilježi pod adminom (ADR 0046)
             tvrdnja = next((t for t in tvrdnje() if t["id"] == tid), None)
             if tvrdnja is None:
                 self._posalji("Nema tvrdnje", 404)
                 return
-            if tvrdnja.get("strucnjak") != slug:
+            if not smije_ocjenjivati(slug, tvrdnja):
                 self._posalji("Ova tvrdnja pripada drugom stručnjaku.", 403)
                 return
+            pilot = je_admin(slug) and tvrdnja.get("strucnjak") != slug
             ispravak = podaci.get("ispravak", [""])[0].strip()
             # primarno claim_answer u PostgreSQL-u (korak 7)
             try:
@@ -2578,10 +2599,12 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
                         "correction_text = EXCLUDED.correction_text, "
                         "updated_at = CURRENT_TIMESTAMP",
                         (odluka, ispravak, tid, tid, slug))
-                    conn.execute(
-                        "UPDATE claim SET status = 'answered' "
-                        "WHERE legacy_id = %s OR (legacy_id IS NULL "
-                        "AND id = %s)", (tid, tid))
+                    if not pilot:
+                        # pilot ocjena ne zatvara tvrdnju stručnjaku
+                        conn.execute(
+                            "UPDATE claim SET status = 'answered' "
+                            "WHERE legacy_id = %s OR (legacy_id IS NULL "
+                            "AND id = %s)", (tid, tid))
             except Exception:
                 pass
             c = baza()
@@ -2598,9 +2621,14 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
             rez = filtriraj(sve, odg, par.get("q", ""), par.get("status", ""),
                             par.get("podrucje", ""), par.get("kategorija", ""),
                             par.get("strucnjak", "") if je_admin(slug) else "")
+            # adminu se ne nudi tvrdnja koju je kao pilot već ocijenio,
+            # iako je stručnjak još nije obradio
+            pilot_odg = odgovori(slug) if je_admin(slug) else {}
             sljedeca = next((t for t in rez if t["id"] > tid
-                             and status(t, odg) == "neobradeno"), None) or \
-                next((t for t in sve if status(t, odg) == "neobradeno"), None)
+                             and status(t, odg) == "neobradeno"
+                             and t["id"] not in pilot_odg), None) or \
+                next((t for t in sve if status(t, odg) == "neobradeno"
+                      and t["id"] not in pilot_odg), None)
             cilj = f"/tvrdnja/{sljedeca['id']}{kontekst}" if sljedeca else "/"
             self._posalji("", 303, {"Location": cilj})
             return
