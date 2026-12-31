@@ -721,20 +721,33 @@ def import_domains_parovi(conn, wave_id, parovi, source="uvoz",
                     "INSERT INTO domain_history (domain_id, date_obtained) "
                     "VALUES (%s, CURRENT_DATE) RETURNING id", (domain_id,))
                 dh_id = cur.fetchone()[0]
+            # Normalizacija bez www + poznati aliasi (ADR 0065).
             cur.execute(
                 "SELECT id FROM crawling_domain WHERE crawling_id = %s "
-                "AND domain_history_id = %s AND is_subdomain = FALSE",
-                (wave_id, dh_id))
+                "AND alias_of_id IS NULL AND (normalized_host = %s OR "
+                "(domain_history_id = %s AND is_subdomain = FALSE)) "
+                "UNION SELECT crawling_domain_id "
+                "FROM crawling_domain_alias WHERE crawling_id = %s "
+                "AND alias_domain = %s LIMIT 1",
+                (wave_id, domena, dh_id, wave_id, domena))
             if cur.fetchone():
                 preskoceno += 1
                 continue
             cur.execute(
                 "INSERT INTO crawling_domain (domain_history_id, crawling_id, "
-                "realurl, domain_type, tld, status, source, category_id) VALUES "
-                "(%s,%s,%s,'free_hr','hr','queued',%s,"
-                "(SELECT id FROM domain_category WHERE code = %s))",
-                (dh_id, wave_id, f"https://www.{domena}/", source, category))
-            uvezeno += 1
+                "realurl, normalized_host, domain_type, tld, status, source, "
+                "category_id) VALUES "
+                "(%s,%s,%s,%s,'free_hr','hr','queued',%s,"
+                "(SELECT id FROM domain_category WHERE code = %s)) "
+                "ON CONFLICT (crawling_id, normalized_host) "
+                "WHERE alias_of_id IS NULL AND normalized_host IS NOT NULL "
+                "DO NOTHING RETURNING id",
+                (dh_id, wave_id, f"https://www.{domena}/", domena,
+                 source, category))
+            if cur.fetchone():
+                uvezeno += 1
+            else:
+                preskoceno += 1
         _log(cur, actor, "import_domains", "crawling", wave_id,
              {"uvezeno": uvezeno, "preskoceno": preskoceno})
     conn.commit()

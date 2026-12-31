@@ -101,9 +101,10 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         # Domene i poddomene odvojeno (ADR 0055): domene su samo
         # početne domene pobiranja, poddomene ukupno pronađene
         # poddomene bez domena (jedna domena + 25 poddomena = 1 i 25).
-        "count(DISTINCT cd.id) FILTER (WHERE NOT cd.is_subdomain) "
-        "AS domene, "
-        "count(DISTINCT cd.id) FILTER (WHERE cd.is_subdomain) AS poddomene, "
+        "count(DISTINCT cd.id) FILTER (WHERE NOT cd.is_subdomain "
+        "AND cd.alias_of_id IS NULL) AS domene, "
+        "count(DISTINCT cd.id) FILTER (WHERE cd.is_subdomain "
+        "AND cd.alias_of_id IS NULL) AS poddomene, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.status='done') AS gotove, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.status='queued') AS u_redu, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.status='running') AS u_tijeku, "

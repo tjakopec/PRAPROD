@@ -78,22 +78,37 @@ def stavi_u_red(conn, domena, naziv_vala, razine, kategorija="nepoznata",
                 (naziv_vala, opis, razine, USER_AGENT))
             crawling_id = cur.fetchone()[0]
         realurl = normalize_url(url or f"https://www.{domena}/")
+        # Normalizirani host bez www i poznati aliasi (ADR 0065):
+        # ista domena ne ulazi dvaput u isto pobiranje.
         cur.execute(
-            "SELECT id, status FROM crawling_domain WHERE crawling_id = %s "
-            "AND domain_history_id = %s AND is_subdomain = FALSE "
-            "ORDER BY id LIMIT 1", (crawling_id, domain_history_id))
+            "SELECT cd.id, cd.status FROM crawling_domain cd "
+            "WHERE cd.crawling_id = %s AND cd.alias_of_id IS NULL AND "
+            "(cd.normalized_host = %s OR (cd.domain_history_id = %s "
+            "AND cd.is_subdomain = FALSE)) "
+            "UNION SELECT a.crawling_domain_id, 'alias' "
+            "FROM crawling_domain_alias a WHERE a.crawling_id = %s "
+            "AND a.alias_domain = %s ORDER BY 1 LIMIT 1",
+            (crawling_id, domena, domain_history_id, crawling_id, domena))
         red = cur.fetchone()
         if red:
             conn.commit()
             return crawling_id, red[0], False
         cur.execute(
             "INSERT INTO crawling_domain (domain_history_id, crawling_id, "
-            "realurl, domain_type, tld, status, source, priority, category_id) "
-            "VALUES (%s,%s,%s,'free_hr','hr','queued',%s,%s,"
-            "(SELECT id FROM domain_category WHERE code = %s)) RETURNING id",
-            (domain_history_id, crawling_id, realurl, izvor, prioritet,
-             kategorija))
-        cd_id = cur.fetchone()[0]
+            "realurl, normalized_host, domain_type, tld, status, source, "
+            "priority, category_id) "
+            "VALUES (%s,%s,%s,%s,'free_hr','hr','queued',%s,%s,"
+            "(SELECT id FROM domain_category WHERE code = %s)) "
+            "ON CONFLICT (crawling_id, normalized_host) "
+            "WHERE alias_of_id IS NULL AND normalized_host IS NOT NULL "
+            "DO NOTHING RETURNING id",
+            (domain_history_id, crawling_id, realurl, domena, izvor,
+             prioritet, kategorija))
+        red = cur.fetchone()
+        if not red:
+            conn.commit()
+            return crawling_id, None, False
+        cd_id = red[0]
     conn.commit()
     return crawling_id, cd_id, True
 
@@ -120,6 +135,7 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6,
                 parametri += (crawling_id,)
             if bez_poddomena:
                 uvjet += " AND COALESCE(cd.source, '') <> 'poddomena'"
+            uvjet += " AND cd.alias_of_id IS NULL"
         cur.execute(
             "UPDATE crawling_domain cd SET status = 'running', locked_by = %s, "
             "locked_at = CURRENT_TIMESTAMP, attempts = attempts + 1, "
@@ -199,7 +215,7 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
                 "JOIN crawling c ON c.id = cd.crawling_id WHERE cd.id = %s",
                 (crawling_domain_id,))
             status_posla, status_vala = cur.fetchone()
-            if status_posla in ("paused", "cancelled") or status_vala == "paused":
+            if status_posla in ("paused", "cancelled", "skipped") or status_vala == "paused":
                 statistika["zaustavljeno"] = (
                     status_posla if status_posla in ("paused", "cancelled")
                     else "val_pauziran")

@@ -13,6 +13,18 @@ dvaput (konačni URL + hash sadržaja, vidi page_processor).
 from urllib.parse import urlparse
 
 
+def normalizirani_host(url_ili_host):
+    """Normalizirani host za deduplikaciju poslova (ADR 0065): mala
+    slova, bez sheme/putanje/porta i bez www — netko ima www, netko
+    nema, a radi se o istoj domeni (www.ffos.hr == ffos.hr)."""
+    host = (url_ili_host or "").strip().lower()
+    if "://" in host:
+        host = urlparse(host).netloc
+    host = host.split("/")[0].split("?")[0].split("#")[0]
+    host = host.split("@")[-1]
+    return cisti_host(host)
+
+
 def cisti_host(host):
     host = (host or "").lower().strip().strip(".")
     host = host.split(":")[0]

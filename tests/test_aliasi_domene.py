@@ -91,3 +91,31 @@ def test_prikaz_aliasa_hr_en():
     i18n = _kod("tvrdnje/i18n.py")
     assert '"stat_aliasi": {"hr": "Aliasi domene"' in i18n
     assert '"en": "Domain aliases"' in i18n
+
+
+def test_normalizirani_host_www_ili_bez():
+    from utils.aliasi import normalizirani_host
+    # Netko ima www, netko nema — ista domena (ADR 0065).
+    assert normalizirani_host("https://www.ffos.hr/") == "ffos.hr"
+    assert normalizirani_host("https://ffos.hr/") == "ffos.hr"
+    assert normalizirani_host("www.ffos.unios.hr") == "ffos.unios.hr"
+    assert normalizirani_host("ffos.unios.hr") == "ffos.unios.hr"
+    assert normalizirani_host("https://naklada.ffos.hr:443/x") == \
+        "naklada.ffos.hr"
+
+
+def test_spajanje_alias_poslova_integracija():
+    kod = _kod("crawler/core/page_processor.py")
+    assert "_spoji_alias_poslove" in kod
+    assert "alias_of_id" in kod
+    assert "normalized_host" in kod
+    motor = _kod("crawler/core/engine.py")
+    assert "cd.alias_of_id IS NULL" in motor
+    assert "normalized_host" in motor
+    api = _kod("api/upravljanje.py")
+    assert "normalized_host" in api
+    assert "crawling_domain_alias" in api
+    migracija = _kod("migracije/019_alias_spajanje_poslova.sql")
+    assert "uq_crawling_domain_normalized_host" in migracija
+    assert "alias_of_id" in migracija
+    assert "'^www\\.'" in migracija

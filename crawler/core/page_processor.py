@@ -16,7 +16,8 @@ from utils.dohvat import dohvati, sha256, spremi_content_addressed
 from utils.html_tools import parse_html
 from utils.http_tools import parse_http_date
 from utils.aliasi import (aliasi_iz_pocetne, cisti_host,
-                          je_kandidat_za_provjeru, potvrdjen_alias)
+                          je_kandidat_za_provjeru, normalizirani_host,
+                          potvrdjen_alias)
 from utils.url_tools import (is_actual_subdomain, is_internal_link,
                              je_datoteka, normalize_url)
 
@@ -39,26 +40,73 @@ def postavke_poddomene(ctx):
 def _stvori_poddomenu(cur, ctx, host, statistika):
     """Otkrivena poddomena (i poddomena aliasa) ulazi u red istog
     pobiranja s naslijeđenim postavkama (ADR 0039/0040)."""
+    host = normalizirani_host(host)
     seed = f"https://{host}"
+    # Normalizacija bez www (ADR 0065): posao za isti host (s www ili
+    # bez) ili za poznati alias ne stvara se dvaput u istom pobiranju.
     cur.execute(
         "SELECT id FROM crawling_domain WHERE crawling_id = %s "
-        "AND realurl IN (%s, %s, %s, %s)",
-        (ctx["crawling_id"], seed, seed + "/",
-         f"http://{host}", f"http://{host}/"))
+        "AND normalized_host = %s AND alias_of_id IS NULL "
+        "UNION SELECT crawling_domain_id FROM crawling_domain_alias "
+        "WHERE crawling_id = %s AND alias_domain = %s LIMIT 1",
+        (ctx["crawling_id"], host, ctx["crawling_id"], host))
     if cur.fetchone():
         return False
     naslijedjeno = postavke_poddomene(ctx)
     cur.execute(
         "INSERT INTO crawling_domain (domain_history_id, "
-        "crawling_id, realurl, is_subdomain, domain_type, tld, "
-        "status, source, priority, category_id) VALUES "
-        "(%s,%s,%s,TRUE,%s,%s,'queued','poddomena',%s,"
+        "crawling_id, realurl, normalized_host, is_subdomain, "
+        "domain_type, tld, status, source, priority, category_id) "
+        "VALUES (%s,%s,%s,%s,TRUE,%s,%s,'queued','poddomena',%s,"
         "COALESCE(%s::int, (SELECT id FROM domain_category "
-        "WHERE code='nepoznata')))",
-        (ctx["domain_history_id"], ctx["crawling_id"], seed,
+        "WHERE code='nepoznata'))) "
+        "ON CONFLICT (crawling_id, normalized_host) "
+        "WHERE alias_of_id IS NULL AND normalized_host IS NOT NULL "
+        "DO NOTHING RETURNING id",
+        (ctx["domain_history_id"], ctx["crawling_id"], seed, host,
          naslijedjeno["domain_type"], naslijedjeno["tld"],
          naslijedjeno["priority"], naslijedjeno["category_id"]))
+    if not cur.fetchone():
+        return False
     statistika["poddomene_u_red"] += 1
+    return True
+
+
+def _spoji_alias_poslove(cur, ctx, alias):
+    """Spajanje poslova aliasa u istom pobiranju (ADR 0065): ako uz
+    ovaj posao postoji i posao za alias (ili za cilj aliasa), drugi
+    se označava alias_of_id i preskače — ista domena ne pobire se
+    dvaput, bez obzira ima li www ili nema. Čuvar je gotov posao,
+    inače ovaj (tekući), inače najstariji."""
+    cur.execute(
+        "SELECT id, status FROM crawling_domain WHERE crawling_id = %s "
+        "AND alias_of_id IS NULL AND id <> %s AND normalized_host IN "
+        "(%s, %s, %s) ORDER BY CASE status WHEN 'done' THEN 0 "
+        "WHEN 'running' THEN 1 ELSE 2 END, id",
+        (ctx["crawling_id"], ctx["crawling_domain_id"],
+         normalizirani_host(alias), normalizirani_host(ctx["root_domain"]),
+         normalizirani_host(ctx["base_domain"])))
+    drugi = cur.fetchall()
+    if not drugi:
+        return False
+    cur.execute("SELECT status FROM crawling_domain WHERE id = %s",
+                (ctx["crawling_domain_id"],))
+    moj_status = cur.fetchone()[0]
+    # Gotov drugi posao je čuvar; ovaj tekući se spaja u njega.
+    if drugi[0][1] == "done" and moj_status != "done":
+        cuvar, gubitnici = drugi[0][0], [(ctx["crawling_domain_id"], moj_status)]
+        gubitnici += drugi[1:]
+        ctx["alias_spojen"] = True
+    else:
+        cuvar, gubitnici = ctx["crawling_domain_id"], drugi
+    for posao_id, status in gubitnici:
+        cur.execute(
+            "UPDATE crawling_domain SET alias_of_id = %s, "
+            "status = CASE WHEN status = 'done' THEN 'done' "
+            "ELSE 'skipped' END, locked_by = NULL, locked_at = NULL, "
+            "remarks = %s WHERE id = %s",
+            (cuvar, f"Alias of crawling_domain {cuvar} ({alias})",
+             posao_id))
     return True
 
 
@@ -76,6 +124,7 @@ def _zabiljezi_alias(cur, ctx, alias, izvor, canonical_url, statistika):
         (ctx["crawling_id"], ctx["crawling_domain_id"], alias, izvor,
          canonical_url))
     statistika["aliasi"] = statistika.get("aliasi", 0) + 1
+    _spoji_alias_poslove(cur, ctx, alias)
     cur.execute(
         "SELECT DISTINCT el.external_domain FROM external_link el "
         "JOIN page pg ON pg.id = el.page_id "
@@ -167,8 +216,23 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
     # Konačni URL nakon preusmjeravanja određuje host početne stranice vala
     if level == 1:
         ctx["base_domain"] = urlparse(final_url).netloc
-        cur.execute("UPDATE crawling_domain SET realurl = %s WHERE id = %s",
-                    (final_url, cd_id))
+        # Konačni host normaliziran bez www; ako takav posao već
+        # postoji u pobiranju, spajanje rješava _zabiljezi_alias pa
+        # se normalized_host ne prepisuje u duplikat (ADR 0065).
+        cur.execute(
+            "SELECT id FROM crawling_domain WHERE crawling_id = %s "
+            "AND id <> %s AND alias_of_id IS NULL "
+            "AND normalized_host = %s LIMIT 1",
+            (ctx["crawling_id"], cd_id, normalizirani_host(final_url)))
+        if cur.fetchone():
+            cur.execute(
+                "UPDATE crawling_domain SET realurl = %s WHERE id = %s",
+                (final_url, cd_id))
+        else:
+            cur.execute(
+                "UPDATE crawling_domain SET realurl = %s, "
+                "normalized_host = %s WHERE id = %s",
+                (final_url, normalizirani_host(final_url), cd_id))
 
     if "text/html" not in odg.content_type.lower() and odg.status == 200:
         # URL stranice zapravo je datoteka/dokument: spremi kao resurs
@@ -202,6 +266,18 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
                 canonical).items():
             _zabiljezi_alias(cur, ctx, alias, izvor,
                              canonical or final_url, statistika)
+        if ctx.get("alias_spojen"):
+            # Ovaj posao je alias već gotovog posla: ne širi stablo.
+            cur.execute(
+                "UPDATE page SET is_crawled = TRUE, robots_allowed = TRUE, "
+                "status_code = %s, content_type = %s, final_url = %s, "
+                "page_hash_sha256 = %s, remarks = %s, "
+                "timestamp = CURRENT_TIMESTAMP WHERE id = %s",
+                (odg.status, odg.content_type, final_url, otisak,
+                 "Alias duplicate, merged (ADR 0065)", page_id))
+            conn.commit()
+            statistika["stranice"] += 1
+            return
     tekst = anonimiziraj(parsirano.text)
     naslov = anonimiziraj(parsirano.title) or None
     opis = anonimiziraj(parsirano.meta_description) or None

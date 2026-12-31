@@ -281,8 +281,8 @@ def test_domene_i_poddomene_broje_se_odvojeno():
 
     api.list_crawlings(_Conn())
     sql = " ".join(upiti)
-    assert "FILTER (WHERE NOT cd.is_subdomain) AS domene" in sql
-    assert "FILTER (WHERE cd.is_subdomain) AS poddomene" in sql
+    assert "FILTER (WHERE NOT cd.is_subdomain AND cd.alias_of_id IS NULL) AS domene" in sql
+    assert "FILTER (WHERE cd.is_subdomain AND cd.alias_of_id IS NULL) AS poddomene" in sql
 
 
 def test_karta_posluzitelja_siroki_zaslon_hr_en():
