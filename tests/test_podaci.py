@@ -134,3 +134,17 @@ def test_navigacija_ispod_nadzorne():
     assert app.index('"/podaci"') > app.index('nav_nadzorna')
     assert app.index('nav_podaci') < app.index('nav_tvrdnje')
     assert '"/podaci/pobiranje/"' not in app  # rute su u podaci_ui
+
+
+def test_akcije_pobiranja_hr_en():
+    aktivno = {"id": 4, "status": "active"}
+    hr = ui.akcije_pobiranja(aktivno, "hr", "/podaci")
+    assert "Pauziraj" in hr and "Završi" in hr and "Pokreni" not in hr
+    pauzirano = {"id": 4, "status": "paused"}
+    hr = ui.akcije_pobiranja(pauzirano, "hr", "/podaci/pobiranje/4")
+    assert "Nastavi" in hr and "Pauziraj" not in hr
+    assert 'value="/podaci/pobiranje/4"' in hr
+    en = ui.akcije_pobiranja(pauzirano, "en", "/podaci")
+    assert "Resume" in en
+    assert "Novo pobiranje" in ui.obrazac_novo_pobiranje("hr")
+    assert "New crawling" in ui.obrazac_novo_pobiranje("en")

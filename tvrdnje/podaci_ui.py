@@ -16,6 +16,7 @@ except ImportError:
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from api import podaci as api  # noqa: E402
+from api import upravljanje as upravljanje_api  # noqa: E402
 
 STATUSI = ("queued", "running", "paused", "done", "failed",
            "blocked_robots", "skipped", "cancelled")
@@ -124,6 +125,55 @@ def _kartice(lang, stavke):
         f'<div class="naziv">{e(n)}</div></div>' for n, v in stavke) + "</div>"
 
 
+def _gumb_status(pobiranje, status, oznaka, povratak, lang):
+    return (f'<form method="post" action="/upravljanje/val-status" '
+            f'style="display:inline">'
+            f'<input type="hidden" name="id" value="{pobiranje["id"]}">'
+            f'<input type="hidden" name="status" value="{status}">'
+            f'<input type="hidden" name="povratak" value="{e(povratak)}">'
+            f'<button type="submit">{e(oznaka)}</button></form>')
+
+
+def akcije_pobiranja(pobiranje, lang, povratak):
+    """Upravljanje pobiranjem (prije program Valovi, ADR 0017)."""
+    dijelovi = []
+    if pobiranje["status"] == "paused":
+        dijelovi.append(_gumb_status(pobiranje, "active",
+                                     i18n.t("nastavi", lang), povratak, lang))
+    elif pobiranje["status"] != "active":
+        dijelovi.append(_gumb_status(pobiranje, "active",
+                                     i18n.t("pokreni", lang), povratak, lang))
+    if pobiranje["status"] == "active":
+        dijelovi.append(_gumb_status(pobiranje, "paused",
+                                     i18n.t("pauziraj", lang), povratak, lang))
+    if pobiranje["status"] != "done":
+        dijelovi.append(_gumb_status(pobiranje, "done",
+                                     i18n.t("zavrsi", lang), povratak, lang))
+    return " ".join(dijelovi)
+
+
+def obrazac_novo_pobiranje(lang):
+    return f"""<h2>{i18n.t("novo_pobiranje", lang)}</h2>
+<form method="post" action="/upravljanje/val-novi">
+<label>{i18n.t("naziv", lang)} <input name="naziv" required></label>
+<label>{i18n.t("razine", lang)} <input name="razine" type="number" value="1" min="1" max="6"></label>
+<label>{i18n.t("opis", lang)} <input name="opis"></label>
+<button type="submit">{i18n.t("stvori", lang)}</button></form>"""
+
+
+def obrazac_uvoz_domena(pobiranje, kategorije, lang):
+    opcije = "".join(
+        f'<option value="{e(k["code"])}">{e(k["name_hr"])}</option>'
+        for k in kategorije)
+    return f"""<h2>{i18n.t("uvoz_domena", lang)}</h2>
+<form method="post" action="/upravljanje/val-uvoz">
+<input type="hidden" name="id" value="{pobiranje["id"]}">
+<textarea name="domene" rows="3" cols="40"
+ placeholder="{i18n.t("uvoz_domena", lang)}"></textarea>
+<select name="kategorija">{opcije}</select>
+<button type="submit">{i18n.t("uvezi", lang)}</button></form>"""
+
+
 # ------------------------------------------------------------- pobiranja
 def prikazi_pobiranja(par, lang, rez):
     redovi = []
@@ -145,7 +195,8 @@ def prikazi_pobiranja(par, lang, rez):
             f'<td>{broj(c["resursi"], lang)}</td>'
             f'<td>{broj(c["gotove"], lang)} {i18n.t("podaci_gotove", lang)} · '
             f'{broj(c["u_redu"], lang)} {i18n.t("podaci_u_redu", lang)} · '
-            f'{broj(c["pale"], lang)} {i18n.t("podaci_pale", lang)}</td></tr>')
+            f'{broj(c["pale"], lang)} {i18n.t("podaci_pale", lang)}</td>'
+            f'<td>{akcije_pobiranja(c, lang, "/podaci")}</td></tr>')
     return f"""<h1>{i18n.t("nav_podaci", lang)}</h1>
 <p class="meta">{i18n.t("podaci_opis", lang)}</p>
 <h2>{i18n.t("podaci_pobiranja", lang)}</h2>
@@ -160,8 +211,9 @@ def prikazi_pobiranja(par, lang, rez):
            i18n.t("razine", lang), i18n.t("podaci_domene", lang),
            i18n.t("podaci_poddomene", lang), i18n.t("podaci_stranice", lang),
            i18n.t("podaci_dokumenti", lang), i18n.t("podaci_resursi", lang),
-           i18n.t("poslovi", lang)], redovi, lang)}
-{_stranicenje(par, rez, "/podaci", lang)}"""
+           i18n.t("poslovi", lang), i18n.t("akcije", lang)], redovi, lang)}
+{_stranicenje(par, rez, "/podaci", lang)}
+{obrazac_novo_pobiranje(lang)}"""
 
 
 def ekran_pobiranja(par, lang):
@@ -173,7 +225,7 @@ def ekran_pobiranja(par, lang):
 
 
 # ---------------------------------------------------------------- domene
-def prikazi_domene(par, lang, pobiranje, rez):
+def prikazi_domene(par, lang, pobiranje, rez, kategorije=()):
     putanja = f'/podaci/pobiranje/{pobiranje["id"]}'
     redovi = []
     for d in rez["items"]:
@@ -191,6 +243,8 @@ def prikazi_domene(par, lang, pobiranje, rez):
 {_mrvice(lang, ("/podaci", i18n.t("podaci_pobiranja", lang)),
          (None, pobiranje["name"]))}
 <p class="meta">{_status(pobiranje["status"], lang)} · {i18n.t("razine", lang)} {pobiranje["levels_crawling"]} · {datum(pobiranje["startdate"], lang)} – {datum(pobiranje["enddate"], lang) or i18n.t("podaci_u_tijeku", lang)}</p>
+<p>{akcije_pobiranja(pobiranje, lang, putanja)}</p>
+{obrazac_uvoz_domena(pobiranje, kategorije, lang)}
 <h2>{i18n.t("podaci_domene", lang)}</h2>
 {_filtri(putanja, [("q", i18n.t("podaci_pretraga_domene", lang),
                      par.get("q", ""), None),
@@ -213,7 +267,9 @@ def ekran_domene(par, lang, crawling_id):
             conn, crawling_id, search=par.get("q", ""),
             status=par.get("status", ""),
             page=int(par.get("page", 1) or 1))
-    return prikazi_domene(par, lang, pobiranje, rez)
+        kategorije = upravljanje_api.list_categories(
+            conn, per_page=100)["items"]
+    return prikazi_domene(par, lang, pobiranje, rez, kategorije)
 
 
 # ------------------------------------------- domena: stranice i poddomene

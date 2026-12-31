@@ -55,8 +55,13 @@ def stavi_u_red(conn, domena, naziv_vala, razine, kategorija="nepoznata",
         if red:
             crawling_id = red[0]
             cur.execute(
-                "UPDATE crawling SET levels_crawling = %s, is_active = TRUE, "
-                "status = 'active', enddate = NULL WHERE id = %s", (razine, crawling_id))
+                # Pauza vlasnika se ne poništava dodavanjem domene (ADR 0017).
+                "UPDATE crawling SET levels_crawling = %s, "
+                "is_active = status <> 'paused', "
+                "status = CASE WHEN status = 'paused' THEN 'paused' "
+                "ELSE 'active' END, "
+                "enddate = CASE WHEN status = 'paused' THEN enddate "
+                "ELSE NULL END WHERE id = %s", (razine, crawling_id))
         else:
             cur.execute(
                 "INSERT INTO crawling (name, description, startdate, "

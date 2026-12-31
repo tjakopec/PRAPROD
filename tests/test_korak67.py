@@ -11,7 +11,7 @@ def _citaj(*dijelovi):
 
 def test_ekrani_postojeci():
     kod = _citaj("tvrdnje", "upravljanje_ui.py")
-    for ekran in ("/valovi", "/domene", "/red", "/stranice", "/dokumenti",
+    for ekran in ("/domene", "/red", "/stranice", "/dokumenti",
                   "/rag", "/posluzitelj", "/sifrarnici"):
         assert ekran in kod
     for akcija in ("val-novi", "val-status", "val-uvoz", "posao-status",
@@ -43,3 +43,15 @@ def test_migracija_tvrdnji():
 def test_rag_vektor():
     kod = _citaj("api", "upravljanje.py")
     assert "search_chunks_vector" in kod and "<=>" in kod
+
+
+def test_nema_programa_valovi():
+    # ADR 0017: Valovi uklonjeni, upravljanje je na pobiranju u Podacima.
+    assert "/valovi" not in _citaj("tvrdnje", "upravljanje_ui.py")
+    assert "/valovi" not in _citaj("tvrdnje", "app.py")
+    podaci = _citaj("tvrdnje", "podaci_ui.py")
+    for dio in ("akcije_pobiranja", "obrazac_novo_pobiranje",
+                "obrazac_uvoz_domena", "val-status"):
+        assert dio in podaci
+    engine = _citaj("crawler", "core", "engine.py")
+    assert "status = 'paused' THEN 'paused'" in engine

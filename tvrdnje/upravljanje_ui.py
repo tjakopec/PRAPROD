@@ -1,7 +1,7 @@
 """Upravljački ekrani informacijskog sustava (korak 6, ADR 0012).
 
 Poslužiteljski renderirane stranice nad servisnim slojem
-api/upravljanje.py: valovi (CRUD, pokretanje/pauza, uvoz domena),
+api/upravljanje.py: domene,
 domene, red poslova uživo, stablo stranica, dokumenti, RAG pretraga
 (vektorska bge-m3 + tekstualna rezerva), Poslužitelj uživo+povijest,
 šifrarnici (kategorije, stručnjaci). Sve liste: search/filter/pagination.
@@ -10,6 +10,7 @@ Dostupno voditelju (admin); stručnjaci vide svoje tvrdnje.
 import html
 import json
 import os
+import re
 import urllib.parse
 import urllib.request
 
@@ -92,56 +93,6 @@ def _kategorije(conn):
 
 
 # ------------------------------------------------------------------ ekrani
-def ekran_valovi(par, lang):
-    with _spoji() as conn:
-        rez = api.list_waves(conn, search=par.get("q", ""),
-                             status=par.get("status", ""),
-                             page=int(par.get("page", 1) or 1))
-        kategorije = _kategorije(conn)
-    redovi = []
-    for v in rez["items"]:
-        akcije = ""
-        if v["status"] != "active":
-            akcije += _gumb("val-status", {"id": v["id"], "status": "active"},
-                            i18n.t("pokreni", lang))
-        if v["status"] == "active":
-            akcije += _gumb("val-status", {"id": v["id"], "status": "paused"},
-                            i18n.t("pauziraj", lang))
-        if v["status"] != "done":
-            akcije += _gumb("val-status", {"id": v["id"], "status": "done"},
-                            i18n.t("zavrsi", lang))
-        redovi.append(
-            f'<tr><td><strong>{e(v["name"])}</strong><br>'
-            f'<span class="meta">#{v["id"]} · {e(v["description"] or "")}</span></td>'
-            f'<td>{_status(v["status"], lang)}</td><td>{v["levels_crawling"]}</td>'
-            f'<td>{v["poslovi"]} ({v["gotovi"]}✓ {v["u_tijeku"]}▶ {v["u_redu"]}… {v["pali"]}✗)</td>'
-            f'<td>{akcije}'
-            f'<form method="post" action="/upravljanje/val-uvoz">'
-            f'<input type="hidden" name="id" value="{v["id"]}">'
-            f'<textarea name="domene" rows="2" cols="24" '
-            f'placeholder="{i18n.t("uvoz_domena", lang)}"></textarea>'
-            f'<select name="kategorija">'
-            + "".join(f'<option value="{e(k["code"])}">{e(k["name_hr"])}</option>'
-                      for k in kategorije)
-            + f'</select><button type="submit">{i18n.t("uvezi", lang)}</button>'
-            f'</form></td></tr>')
-    sadrzaj = f"""<h1>{i18n.t("nav_valovi", lang)}</h1>
-{_filtri("/valovi", [("q", i18n.t("naziv", lang), par.get("q", ""), None),
-                     ("status", i18n.t("status", lang), par.get("status", ""),
-                      [("", i18n.t("sve", lang))] + [(s, i18n.t(f"status_{s}", lang))
-                       for s in ("draft", "active", "paused", "done")])], lang)}
-{_tablica([i18n.t("naziv", lang), i18n.t("status", lang), i18n.t("razine", lang),
-           i18n.t("poslovi", lang), i18n.t("akcije", lang)], redovi)}
-{_stranicenje(par, rez, "/valovi", lang)}
-<h2>{i18n.t("novi_val", lang)}</h2>
-<form method="post" action="/upravljanje/val-novi">
-<label>{i18n.t("naziv", lang)} <input name="naziv" required></label>
-<label>{i18n.t("razine", lang)} <input name="razine" type="number" value="2" min="1" max="6"></label>
-<label>{i18n.t("opis", lang)} <input name="opis"></label>
-<button type="submit">{i18n.t("stvori", lang)}</button></form>"""
-    return sadrzaj
-
-
 def ekran_domene(par, lang):
     with _spoji() as conn:
         rez = api.list_domains(conn, search=par.get("q", ""),
@@ -377,7 +328,6 @@ def ekran_sifrarnici(par, lang):
 
 
 EKRANI = {
-    "/valovi": ekran_valovi,
     "/domene": ekran_domene,
     "/red": ekran_red,
     "/stranice": ekran_stranice,
@@ -396,17 +346,21 @@ def obradi_akciju(akcija, podaci, actor):
         if akcija == "val-novi":
             api.create_wave(conn, v("naziv"), int(v("razine", "2") or 2),
                             v("opis") or None, actor=actor)
-            return "/valovi"
+            return "/podaci"
         if akcija == "val-status":
             api.set_wave_status(conn, int(v("id")), v("status"), actor=actor)
-            return "/valovi"
+            povratak = v("povratak", "/podaci")
+            if povratak != "/podaci" and not re.fullmatch(
+                    r"/podaci/pobiranje/\d+", povratak):
+                povratak = "/podaci"
+            return povratak
         if akcija == "val-uvoz":
             domene = [d for d in v("domene").replace(",", "\n").splitlines()
                       if d.strip()]
             api.import_domains(conn, int(v("id")), domene,
                                category=v("kategorija", "nepoznata"),
                                source="uvoz", actor=actor)
-            return "/red"
+            return f"/podaci/pobiranje/{int(v('id'))}"
         if akcija == "posao-status":
             api.set_job_status(conn, int(v("id")), v("status"), actor=actor)
             return "/red"

@@ -1226,7 +1226,7 @@ class Handler(BaseHTTPRequestHandler):
                   ("/izvoz", i18n.t("nav_izvoz", lang), "")]
         if je_admin(slug):
             stavke += [(u, i18n.t(k, lang), "") for u, k in (
-                ("/valovi", "nav_valovi"), ("/domene", "nav_domene"),
+                ("/domene", "nav_domene"),
                 ("/red", "nav_red"), ("/stranice", "nav_stranice"),
                 ("/dokumenti", "nav_dokumenti"), ("/rag", "nav_rag"),
                 ("/posluzitelj", "nav_posluzitelj"),
