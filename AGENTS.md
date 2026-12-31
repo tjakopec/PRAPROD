@@ -46,4 +46,6 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   proizvod; velika slova, jasne odluke (točno/netočno/ispravak).
 - **Podaci**: CARNET popis domena nikad u javni repo; javno samo
   agregati; osobni podaci anonimizirani; tvrdnje/odgovori u bazi.
+- **Drugi projekti vlasnika** se u ovom repozitoriju i dokumentaciji
+  ne spominju po imenu; odluke se obrazlažu generički.
 - Završen posao = konkretno što vlasnik treba testirati, s brojkama.

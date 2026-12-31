@@ -246,28 +246,54 @@ def obrazac_uvoz_domena(pobiranje, kategorije, lang):
 
 
 # ------------------------------------------------------------- pobiranja
+def _panel_pobiranja(c, lang):
+    """Jedan panel pobiranja: zaglavlje, statistika, napredak, akcije."""
+    kraj = datum(c["enddate"], lang) or i18n.t("podaci_u_tijeku", lang)
+    ukupno_poslova = (int(c.get("gotove") or 0) + int(c.get("u_redu") or 0)
+                      + int(c.get("u_tijeku") or 0)
+                      + int(c.get("pale") or 0))
+    postotak = (round(100 * int(c.get("gotove") or 0) / ukupno_poslova)
+                if ukupno_poslova else 0)
+    statistika = "".join(
+        f'<div class="stat"><div class="stat-naziv">{e(naziv)}</div>'
+        f'<div class="stat-broj">{broj(vrijednost, lang)}</div></div>'
+        for naziv, vrijednost in (
+            (i18n.t("podaci_domene", lang), c["domene"]),
+            (i18n.t("podaci_poddomene", lang), c["poddomene"]),
+            (i18n.t("podaci_stranice", lang), c["stranice"]),
+            (i18n.t("podaci_dokumenti", lang), c["dokumenti"]),
+            (i18n.t("podaci_resursi", lang), c["resursi"]),
+            (i18n.t("razine", lang), c["levels_crawling"])))
+    vrste = "".join(
+        f'<span class="oznaka">{i18n.t(oznaka, lang)}</span>'
+        for _kljuc, oznaka, stupac in VRSTE if c.get(stupac))
+    vrste_html = f'<p class="vrste">{vrste}</p>' if vrste else ""
+    opis = f' · {e(c["description"])}' if c.get("description") else ""
+    return f"""<section class="panel panel-pobiranje">
+<div class="panel-zaglavlje">
+<h3><a href="/podaci/pobiranje/{c["id"]}">{e(c["name"])}</a></h3>
+<span class="status-oznaka s-pobiranje-{e(c["status"])}">{_status(c["status"], lang)}</span>
+</div>
+<p class="meta">#{c["id"]}{opis}</p>
+<p class="meta">{i18n.t("podaci_pocetak", lang)}: {datum(c["startdate"], lang)} ·
+{i18n.t("podaci_kraj", lang)}: {e(kraj)}</p>
+{vrste_html}
+<div class="panel-statistika">{statistika}</div>
+<div class="napredak" role="progressbar" aria-valuenow="{postotak}"
+ aria-valuemin="0" aria-valuemax="100"><div style="width:{postotak}%"></div></div>
+<p class="meta">{broj(c["gotove"], lang)} {i18n.t("podaci_gotove", lang)} ·
+{broj(c["u_redu"], lang)} {i18n.t("podaci_u_redu", lang)} ·
+{broj(c["pale"], lang)} {i18n.t("podaci_pale", lang)} ({postotak}%)</p>
+<div class="panel-podnozje">{akcije_pobiranja(c, lang, "/podaci")}</div>
+</section>"""
+
+
 def prikazi_pobiranja(par, lang, rez):
-    redovi = []
-    for c in rez["items"]:
-        kraj = (datum(c["enddate"], lang)
-                or i18n.t("podaci_u_tijeku", lang))
-        redovi.append(
-            f'<tr><td><a href="/podaci/pobiranje/{c["id"]}">'
-            f'<strong>{e(c["name"])}</strong></a>'
-            f'<br><span class="meta">#{c["id"]} · '
-            f'{e(c["description"] or "")}</span></td>'
-            f'<td>{_status(c["status"], lang)}</td>'
-            f'<td>{datum(c["startdate"], lang)}</td><td>{e(kraj)}</td>'
-            f'<td>{c["levels_crawling"]}</td>'
-            f'<td>{broj(c["domene"], lang)}</td>'
-            f'<td>{broj(c["poddomene"], lang)}</td>'
-            f'<td>{broj(c["stranice"], lang)}</td>'
-            f'<td>{broj(c["dokumenti"], lang)}</td>'
-            f'<td>{broj(c["resursi"], lang)}</td>'
-            f'<td>{broj(c["gotove"], lang)} {i18n.t("podaci_gotove", lang)} · '
-            f'{broj(c["u_redu"], lang)} {i18n.t("podaci_u_redu", lang)} · '
-            f'{broj(c["pale"], lang)} {i18n.t("podaci_pale", lang)}</td>'
-            f'<td>{akcije_pobiranja(c, lang, "/podaci")}</td></tr>')
+    paneli = "".join(_panel_pobiranja(c, lang) for c in rez["items"])
+    if not paneli:
+        paneli = f'<p>{i18n.t("nema_rezultata", lang)}</p>'
+    else:
+        paneli = f'<div class="paneli-pobiranja">{paneli}</div>'
     return f"""<h1>{i18n.t("nav_podaci", lang)}</h1>
 <p class="meta">{i18n.t("podaci_opis", lang)}</p>
 <h2>{i18n.t("podaci_pobiranja", lang)}</h2>
@@ -277,12 +303,7 @@ def prikazi_pobiranja(par, lang, rez):
                        [("", i18n.t("sve", lang))]
                        + [(s, i18n.t(f"status_{s}", lang))
                           for s in STATUSI_POBIRANJA])], lang)}
-{_tablica([i18n.t("podaci_pobiranje", lang), i18n.t("status", lang),
-           i18n.t("podaci_pocetak", lang), i18n.t("podaci_kraj", lang),
-           i18n.t("razine", lang), i18n.t("podaci_domene", lang),
-           i18n.t("podaci_poddomene", lang), i18n.t("podaci_stranice", lang),
-           i18n.t("podaci_dokumenti", lang), i18n.t("podaci_resursi", lang),
-           i18n.t("poslovi", lang), i18n.t("akcije", lang)], redovi, lang)}
+{paneli}
 {_stranicenje(par, rez, "/podaci", lang)}
 {obrazac_novo_pobiranje(lang)}"""
 

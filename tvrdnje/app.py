@@ -1118,6 +1118,25 @@ h1{font-size:2rem;margin:.2rem 0 1rem}h2{margin-top:0}
 .raspored{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:1.4rem;align-items:start}
 .raspored-stupac{display:grid;grid-template-columns:1fr;gap:1.4rem}
 .panel{background:#fff;border-radius:18px;padding:1.6rem;box-shadow:0 2px 10px rgba(38,40,42,.08)}
+.paneli-pobiranja{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:1.4rem;margin-bottom:1.4rem}
+.panel-pobiranje{display:flex;flex-direction:column;gap:.4rem}
+.panel-zaglavlje{display:flex;justify-content:space-between;align-items:start;gap:1rem}
+.panel-zaglavlje h3{margin:0;font-size:1.35rem}
+.panel-zaglavlje a{color:#26282a;text-decoration:none}
+.panel-zaglavlje a:hover{color:#cc2229;text-decoration:underline}
+.s-pobiranje-active{background:#dcf2e3;color:#145c28}
+.s-pobiranje-paused{background:#fdeeda;color:#8a5205}
+.s-pobiranje-done{background:#e8e9ea;color:#55585a}
+.s-pobiranje-draft{background:#e8edf4;color:#3d4a5c}
+.panel-statistika{display:grid;grid-template-columns:repeat(3,1fr);gap:.8rem;margin:.6rem 0}
+.panel-statistika .stat{background:#f7f7f7;border-radius:12px;padding:.7rem .9rem}
+.panel-statistika .stat-naziv{color:#6b6e70;font-weight:600;font-size:.9rem}
+.panel-statistika .stat-broj{font-size:1.6rem;font-weight:800;text-align:right}
+.panel-pobiranje .napredak{margin-top:.4rem}
+.panel-podnozje{border-top:1px solid #e8e9ea;padding-top:1rem;margin-top:auto;display:flex;gap:.8rem;flex-wrap:wrap;align-items:center}
+.panel-podnozje button{font-size:1rem;font-weight:700;padding:.55rem 1.1rem;border:2px solid #c9cbcc;border-radius:12px;background:#f4f4f5;cursor:pointer}
+.panel-podnozje button:hover{border-color:#cc2229;color:#cc2229}
+.vrste{margin:.2rem 0}
 .oznaka{display:inline-block;background:#fbeaea;color:#cc2229;font-weight:700;border-radius:99px;
 padding:.2rem .8rem;margin-right:.4rem;font-size:.95rem}
 .tvrdnja-tekst{font-size:1.65rem;font-weight:700;line-height:1.35;margin:1rem 0}

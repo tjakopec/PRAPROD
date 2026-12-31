@@ -149,3 +149,32 @@ def test_akcije_pobiranja_hr_en():
     assert "Resume" in en
     assert "Novo pobiranje" in ui.obrazac_novo_pobiranje("hr")
     assert "New crawling" in ui.obrazac_novo_pobiranje("en")
+
+
+def test_pobiranja_paneli_umjesto_tablice():
+    rez = _rez([
+        {"id": 4, "name": "Uzorak 2026", "description": "opis",
+         "status": "active", "levels_crawling": 2,
+         "startdate": "2026-12-30 05:49", "enddate": None,
+         "job_crawl": True, "job_embedding": False,
+         "domene": 2230, "poddomene": 2130, "stranice": 25244,
+         "dokumenti": 23679, "resursi": 1118451,
+         "gotove": 662, "u_redu": 1505, "u_tijeku": 10, "pale": 89},
+        {"id": 3, "name": "Pilot", "description": None,
+         "status": "paused", "levels_crawling": 2,
+         "startdate": "2026-12-29", "enddate": None,
+         "domene": 28, "poddomene": 23, "stranice": 373,
+         "dokumenti": 10, "resursi": 100,
+         "gotove": 25, "u_redu": 1, "u_tijeku": 0, "pale": 2}])
+    hr = ui.prikazi_pobiranja({}, "hr", rez)
+    assert hr.count('class="panel panel-pobiranje"') == 2
+    assert "<table" not in hr.split("Novo pobiranje")[0]
+    assert "s-pobiranje-active" in hr and "s-pobiranje-paused" in hr
+    assert 'class="napredak"' in hr and "29%" in hr
+    assert "Pauziraj" in hr and "Nastavi" in hr
+    paneli = hr.split("Novo pobiranje")[0]
+    assert "Pobiranje domena" in paneli and "Embedding chunkova" not in paneli
+    en = ui.prikazi_pobiranja({}, "en", rez)
+    assert "Domain crawling" in en and "Pause" in en and "Resume" in en
+    prazno = ui.prikazi_pobiranja({}, "hr", _rez([]))
+    assert "panel-pobiranje" not in prazno
