@@ -358,12 +358,25 @@ def obrazac_uvoz_domena(pobiranje, kategorije, lang):
 
 
 # ------------------------------------------------------------- pobiranja
-def _panel_pobiranja(c, lang):
+def _panel_pobiranja(c, lang, sada=None):
     """Jedan panel pobiranja: zaglavlje, statistika, napredak, akcije."""
-    kraj = datum(c["enddate"], lang) or i18n.t("podaci_u_tijeku", lang)
-    ukupno = trajanje(c.get("startdate"), c.get("enddate"))
-    trajanje_html = (f' · {i18n.t("podaci_trajanje", lang)}: {ukupno}'
-                     if ukupno else "")
+    if c.get("enddate"):
+        kraj_html = (f'{i18n.t("podaci_kraj", lang)}: '
+                     f'{e(datum(c["enddate"], lang))}')
+        ukupno = trajanje(c.get("startdate"), c.get("enddate"))
+        if ukupno:
+            kraj_html += f' · {i18n.t("podaci_trajanje", lang)}: {ukupno}'
+    elif c.get("status") == "active":
+        # u tijeku: umjesto "u tijeku" koliko dugo do sada radi
+        # (ADR 0054); vremena u bazi su UTC pa je i "sada" UTC
+        dosada = trajanje(c.get("startdate"),
+                          sada or datetime.datetime.now(datetime.timezone.utc))
+        kraj_html = (f'{i18n.t("podaci_traje", lang)}: {dosada}' if dosada
+                     else f'{i18n.t("podaci_kraj", lang)}: '
+                          f'{i18n.t("podaci_u_tijeku", lang)}')
+    else:
+        kraj_html = (f'{i18n.t("podaci_kraj", lang)}: '
+                     f'{i18n.t("podaci_u_tijeku", lang)}')
     ukupno_poslova = (int(c.get("gotove") or 0) + int(c.get("u_redu") or 0)
                       + int(c.get("u_tijeku") or 0)
                       + int(c.get("pale") or 0))
@@ -393,7 +406,7 @@ def _panel_pobiranja(c, lang):
 </div>
 <p class="meta">#{c["id"]}{opis}</p>
 <p class="meta">{i18n.t("podaci_pocetak", lang)}: {datum(c["startdate"], lang)} ·
-{i18n.t("podaci_kraj", lang)}: {e(kraj)}{trajanje_html}</p>
+{kraj_html}</p>
 {vrste_html}
 <div class="panel-statistika">{statistika}</div>
 <div class="napredak" role="progressbar" aria-valuenow="{postotak}"
@@ -405,8 +418,8 @@ def _panel_pobiranja(c, lang):
 </section>"""
 
 
-def prikazi_pobiranja(par, lang, rez):
-    paneli = "".join(_panel_pobiranja(c, lang) for c in rez["items"])
+def prikazi_pobiranja(par, lang, rez, sada=None):
+    paneli = "".join(_panel_pobiranja(c, lang, sada) for c in rez["items"])
     if not paneli:
         paneli = f'<p>{i18n.t("nema_rezultata", lang)}</p>'
     else:
