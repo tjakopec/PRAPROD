@@ -383,7 +383,7 @@ def procjeni(mjerenje, lang="hr", sada=None):
             dodaj("pq_standard")
         elif "X25519Kyber768Draft00" in grupe:
             dodaj("pq_draft")
-        elif mjereno:
+        elif mjereno and tls:
             dodaj("pq_nema")
         if tls:
             if "1.3" in str(tls):

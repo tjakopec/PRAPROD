@@ -92,6 +92,7 @@ def test_bez_mjerenja_i_greska():
                      "pq_error": "timeout", "pq_groups": []}, "en", SADA)
     assert p["ocjena"] == "nepoznato"
     assert "greska_mjerenja" in _kodovi(p)
+    assert "pq_nema" not in _kodovi(p)  # bez odgovora se ne zna
 
 
 def test_svi_nalazi_hr_en():
