@@ -168,6 +168,12 @@ PRIJEVODI = {
     "poslovi_ocr": {"hr": "OCR/vision dokumenata", "en": "Document OCR/vision"},
     "poslovi_snimke": {"hr": "Snimke naslovnica", "en": "Homepage screenshots"},
     "poslovi_lighthouse": {"hr": "Lighthouse/WCAG", "en": "Lighthouse/WCAG"},
+    "poslovi_samo_aktivno": {"hr": "Prikazano je samo trenutno aktivno pobiranje; pauzirano i gotovo su u sklopivim panelima ispod.", "en": "Only currently active crawling is shown; paused and finished are in the collapsible panels below."},
+    "poslovi_pauzirano": {"hr": "Pauzirano pobiranje", "en": "Paused crawling"},
+    "poslovi_gotovo_panel": {"hr": "Gotovo pobiranje", "en": "Finished crawling"},
+    "red_aktivno": {"hr": "Aktivno", "en": "Active"},
+    "red_pauzirano": {"hr": "Pauzirano", "en": "Paused"},
+    "red_gotovo": {"hr": "Gotovo", "en": "Finished"},
     # podaci u bazi (top-down pregled, ADR 0016)
     "nav_podaci": {"hr": "Podaci u bazi", "en": "Data in the database"},
     "podaci_pobiranja": {"hr": "Pobiranja", "en": "Crawlings"},

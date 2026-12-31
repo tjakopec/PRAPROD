@@ -118,51 +118,87 @@ def ekran_domene(par, lang):
 
 
 def ekran_red(par, lang):
+    """Red poslova: glavno samo aktivno pobiranje (ADR 0027).
+
+    Pauzirano i gotovo pobiranje su u zasebnim sklopivim (hide)
+    panelima; ukupne brojke svih vremena su u panelu Gotovo.
+    """
+    zajednicko = dict(search=par.get("q", ""), status=par.get("status", ""),
+                      wave_id=int(par["val"]) if par.get("val") else None,
+                      category=par.get("kategorija", ""))
     with _spoji() as conn:
         uzivo = api.live_status(conn)
-        rez = api.list_jobs(conn, search=par.get("q", ""),
-                            status=par.get("status", ""),
-                            wave_id=int(par["val"]) if par.get("val") else None,
-                            category=par.get("kategorija", ""),
-                            page=int(par.get("page", 1) or 1))
+        rez = api.list_jobs(conn, page=int(par.get("page", 1) or 1),
+                            wave_status="active", **zajednicko)
+        rez_pauzirano = api.list_jobs(conn, wave_status="paused",
+                                      **zajednicko)
+        rez_gotovo = api.list_jobs(conn, wave_status="done", **zajednicko)
         valovi = api.list_waves(conn, per_page=100)["items"]
         kategorije = _kategorije(conn)
     kartice = "".join(
-        f'<div class="kartica-stat"><div class="veliki">{e(str(v))}</div>'
-        f'<div class="naziv">{e(k)}</div></div>'
-        for k, v in uzivo["ukupno"].items())
+        f'<div class="kartica-stat"><div class="veliki">{n}</div>'
+        f'<div class="naziv">{e(i18n.t("status_" + st, lang))}</div></div>'
+        for st, n in (("queued", uzivo["poslovi_po_statusu"].get("queued", 0)),
+                      ("running",
+                       uzivo["poslovi_po_statusu"].get("running", 0))))
     tijeku = "".join(
         f'<li><strong>{e(r["domainname"])}</strong> · {e(r["locked_by"] or "")} · '
         f'{r["gotove"]}/{r["ukupno"]}</li>' for r in uzivo["u_tijeku"])
-    redovi = []
-    for j in rez["items"]:
-        akcije = ""
-        if j["status"] in ("running", "queued"):
-            akcije += _gumb("posao-status", {"id": j["id"], "status": "paused"},
-                            i18n.t("pauziraj", lang))
-        if j["status"] in ("paused", "failed", "cancelled"):
-            akcije += _gumb("posao-status", {"id": j["id"], "status": "queued"},
-                            i18n.t("nastavi", lang))
-        if j["status"] not in ("done", "cancelled"):
-            akcije += _gumb("posao-status", {"id": j["id"], "status": "cancelled"},
-                            i18n.t("otkazi", lang))
-            akcije += _gumb("posao-status", {"id": j["id"], "status": "skipped"},
-                            i18n.t("preskoci", lang))
-        redovi.append(
-            f'<tr><td><strong>{e(j["domainname"])}</strong><br>'
-            f'<span class="meta">#{j["id"]} · {e(j["val"])} · {e(j["source"] or "")}'
-            f'{"<br>" + e(j["last_error"]) if j["last_error"] else ""}</span></td>'
-            f'<td>{_status(j["status"], lang)}</td>'
-            f'<td>{j["stranice_gotove"]}/{j["stranice"]}</td>'
-            f'<td>{j["resursi"]}</td><td>{j["dokumenti"]}</td>'
-            f'<td><form method="post" action="/upravljanje/posao-prioritet">'
-            f'<input type="hidden" name="id" value="{j["id"]}">'
-            f'<input name="prioritet" type="number" value="{j["priority"]}" size="3">'
-            f'<button type="submit">{i18n.t("spremi", lang)}</button></form></td>'
-            f'<td>{akcije}</td></tr>')
+
+    def redovi(rezultat):
+        izlaz = []
+        for j in rezultat["items"]:
+            akcije = ""
+            if j["status"] in ("running", "queued"):
+                akcije += _gumb("posao-status",
+                                {"id": j["id"], "status": "paused"},
+                                i18n.t("pauziraj", lang))
+            if j["status"] in ("paused", "failed", "cancelled"):
+                akcije += _gumb("posao-status",
+                                {"id": j["id"], "status": "queued"},
+                                i18n.t("nastavi", lang))
+            if j["status"] not in ("done", "cancelled"):
+                akcije += _gumb("posao-status",
+                                {"id": j["id"], "status": "cancelled"},
+                                i18n.t("otkazi", lang))
+                akcije += _gumb("posao-status",
+                                {"id": j["id"], "status": "skipped"},
+                                i18n.t("preskoci", lang))
+            izlaz.append(
+                f'<tr><td><strong>{e(j["domainname"])}</strong><br>'
+                f'<span class="meta">#{j["id"]} · {e(j["val"])} · '
+                f'{e(j["source"] or "")}'
+                f'{"<br>" + e(j["last_error"]) if j["last_error"] else ""}'
+                f'</span></td>'
+                f'<td>{_status(j["status"], lang)}</td>'
+                f'<td>{j["stranice_gotove"]}/{j["stranice"]}</td>'
+                f'<td>{j["resursi"]}</td><td>{j["dokumenti"]}</td>'
+                f'<td><form method="post" action="/upravljanje/posao-prioritet">'
+                f'<input type="hidden" name="id" value="{j["id"]}">'
+                f'<input name="prioritet" type="number" '
+                f'value="{j["priority"]}" size="3">'
+                f'<button type="submit">{i18n.t("spremi", lang)}</button>'
+                f'</form></td><td>{akcije}</td></tr>')
+        return izlaz
+
+    zaglavlja = [i18n.t("domena", lang), i18n.t("status", lang),
+                 i18n.t("nav_stranice", lang), "resursi",
+                 i18n.t("nav_dokumenti", lang), i18n.t("prioritet", lang),
+                 i18n.t("akcije", lang)]
+
+    def hide_panel(kljuc, rezultat, statusi, dodatno=""):
+        return (f'<details class="panel"><summary><h2>'
+                f'{e(i18n.t(kljuc, lang))} ({rezultat["total"]})</h2></summary>'
+                f'<p class="meta">{e(json.dumps(statusi, ensure_ascii=False))}</p>'
+                f'{dodatno}{_tablica(zaglavlja, redovi(rezultat))}</details>')
+
+    kartice_ukupno = "".join(
+        f'<div class="kartica-stat"><div class="veliki">{e(str(v))}</div>'
+        f'<div class="naziv">{e(k)}</div></div>'
+        for k, v in uzivo["ukupno"].items())
     return f"""<h1>{i18n.t("nav_red", lang)} · {i18n.t("uzivo", lang)}</h1>
+<h2>{i18n.t("red_aktivno", lang)}</h2>
 <div class="kartice">{kartice}</div>
-<p class="meta">{e(json.dumps(uzivo["poslovi_po_statusu"], ensure_ascii=False))}</p>
 <ul>{tijeku}</ul>
 {_filtri("/red", [("q", i18n.t("domena", lang), par.get("q", ""), None),
                   ("status", i18n.t("status", lang), par.get("status", ""),
@@ -172,10 +208,11 @@ def ekran_red(par, lang):
                    [("", i18n.t("sve", lang))] + [(v["id"], v["name"]) for v in valovi]),
                   ("kategorija", i18n.t("kategorija", lang), par.get("kategorija", ""),
                    [("", i18n.t("sve", lang))] + [(k["code"], k["name_hr"]) for k in kategorije])], lang)}
-{_tablica([i18n.t("domena", lang), i18n.t("status", lang), i18n.t("nav_stranice", lang),
-           "resursi", i18n.t("nav_dokumenti", lang), i18n.t("prioritet", lang),
-           i18n.t("akcije", lang)], redovi)}
+{_tablica(zaglavlja, redovi(rez))}
 {_stranicenje(par, rez, "/red", lang)}
+{hide_panel("red_pauzirano", rez_pauzirano, uzivo["pauzirano_po_statusu"])}
+{hide_panel("red_gotovo", rez_gotovo, uzivo["gotovo_po_statusu"],
+            f'<div class="kartice">{kartice_ukupno}</div>')}
 <script>setTimeout(function(){{if(!document.querySelector('input:focus,textarea:focus'))location.reload();}},30000);</script>"""
 
 

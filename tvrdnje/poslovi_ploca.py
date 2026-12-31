@@ -61,92 +61,126 @@ def _broj(cur, sql, parametri=()):
     return int(red[0] or 0) if red else 0
 
 
-def podaci_iz_baze(conn):
-    """Brojke po vrsti posla; conn je psycopg veza."""
+def _vrste_za_status(cur, status):
+    """Brojke po vrsti samo za pobiranja zadanog statusa (ADR 0027)."""
+    assert status in ("active", "paused", "done")
     vrste = []
-    with conn.cursor() as cur:
-        vrste.append({
-            "kljuc": "pobiranje",
-            "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
-                               "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.job_crawl AND c.status='active' "
-                               "WHERE cd.status IN ('queued','running')"),
-            "radi": _broj(cur, "SELECT count(*) FROM crawling_domain "
-                               "WHERE status='running'"),
-            "tempo_sat": _broj(cur, "SELECT count(*) FROM crawling_domain "
-                                    "WHERE status='done' AND enddate > "
-                                    "now() - interval '1 hour'")})
-        ceka_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
-                              "LEFT JOIN page p ON p.id=tc.page_id "
-                              "LEFT JOIN document_text dt "
-                              "ON dt.id=tc.document_text_id "
-                              "LEFT JOIN page_resource pr "
-                              "ON pr.id=dt.page_resource_id "
-                              "WHERE tc.embedding IS NULL AND ("
-                              "p.crawling_domain_id IN (SELECT cd.id FROM "
-                              "crawling_domain cd JOIN crawling c "
-                              "ON c.id=cd.crawling_id WHERE c.job_embedding AND c.status NOT IN ('paused','draft')) "
-                              "OR pr.crawling_domain_id IN (SELECT cd.id FROM "
-                              "crawling_domain cd JOIN crawling c "
-                              "ON c.id=cd.crawling_id WHERE c.job_embedding AND c.status NOT IN ('paused','draft')))")
-        tempo_emb = 0
-        try:
-            tempo_emb = _broj(cur, "SELECT count(*) FROM text_chunk "
-                                   "WHERE embedded_at > now() - interval '1 hour'")
-        except Exception:
-            conn.rollback()
-        vrste.append({"kljuc": "embedding", "ceka": ceka_emb, "radi": 0,
-                      "tempo_sat": tempo_emb or EMBEDDING_TEMPO_SAT})
-        vrste.append({
-            "kljuc": "ocr",
-            "ceka": _broj(cur, "SELECT count(*) FROM page_resource pr "
+    vrste.append({
+        "kljuc": "pobiranje",
+        "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
+                           "JOIN crawling c ON c.id=cd.crawling_id "
+                           "AND c.job_crawl AND c.status=%s "
+                           "WHERE cd.status IN ('queued','running')", (status,)),
+        "radi": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
+                           "JOIN crawling c ON c.id=cd.crawling_id "
+                           "AND c.status=%s WHERE cd.status='running'",
+                      (status,)),
+        "tempo_sat": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
+                                "JOIN crawling c ON c.id=cd.crawling_id "
+                                "AND c.status=%s WHERE cd.status='done' "
+                                "AND cd.enddate > now() - interval '1 hour'",
+                           (status,))})
+    ceka_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
+                          "LEFT JOIN page p ON p.id=tc.page_id "
+                          "LEFT JOIN document_text dt "
+                          "ON dt.id=tc.document_text_id "
+                          "LEFT JOIN page_resource pr "
+                          "ON pr.id=dt.page_resource_id "
+                          "WHERE tc.embedding IS NULL AND ("
+                          "p.crawling_domain_id IN (SELECT cd.id FROM "
+                          "crawling_domain cd JOIN crawling c "
+                          "ON c.id=cd.crawling_id WHERE c.job_embedding "
+                          "AND c.status=%s) "
+                          "OR pr.crawling_domain_id IN (SELECT cd.id FROM "
+                          "crawling_domain cd JOIN crawling c "
+                          "ON c.id=cd.crawling_id WHERE c.job_embedding "
+                          "AND c.status=%s))", (status, status))
+    tempo_emb = 0
+    try:
+        tempo_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
+                               "LEFT JOIN page p ON p.id=tc.page_id "
+                               "LEFT JOIN document_text dt "
+                               "ON dt.id=tc.document_text_id "
+                               "LEFT JOIN page_resource pr "
+                               "ON pr.id=dt.page_resource_id "
+                               "WHERE tc.embedded_at > now() - interval '1 hour' "
+                               "AND (p.crawling_domain_id IN (SELECT cd.id "
+                               "FROM crawling_domain cd JOIN crawling c "
+                               "ON c.id=cd.crawling_id AND c.status=%s) "
+                               "OR pr.crawling_domain_id IN (SELECT cd.id "
+                               "FROM crawling_domain cd JOIN crawling c "
+                               "ON c.id=cd.crawling_id AND c.status=%s))",
+                          (status, status))
+    except Exception:
+        cur.connection.rollback()
+    vrste.append({"kljuc": "embedding", "ceka": ceka_emb, "radi": 0,
+                  "tempo_sat": tempo_emb or (EMBEDDING_TEMPO_SAT
+                                             if status == "active" else 0)})
+    for kljuc, stupac, tablica, uvjet in (
+            ("ocr", "job_ocr", None, None),
+            ("snimke", "job_screenshots", "praprod_snimka", "screenshot_scope"),
+            ("lighthouse", "job_lighthouse", "praprod_lighthouse",
+             "lighthouse_scope")):
+        if kljuc == "ocr":
+            ceka = _broj(cur, "SELECT count(*) FROM page_resource pr "
+                              "JOIN crawling_domain cd "
+                              "ON cd.id=pr.crawling_domain_id "
+                              "JOIN crawling c ON c.id=cd.crawling_id "
+                              "AND c.job_ocr AND c.status=%s "
+                              "WHERE pr.is_document AND NOT EXISTS "
+                              "(SELECT 1 FROM document_text dt WHERE "
+                              "dt.page_resource_id=pr.id AND dt.status='done')",
+                         (status,))
+            tempo = _broj(cur, "SELECT count(*) FROM document_text dt "
+                               "JOIN page_resource pr "
+                               "ON pr.id=dt.page_resource_id "
                                "JOIN crawling_domain cd "
                                "ON cd.id=pr.crawling_domain_id "
                                "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.job_ocr AND c.status NOT IN ('paused','draft') "
-                               "WHERE pr.is_document AND NOT EXISTS "
-                               "(SELECT 1 FROM document_text dt WHERE "
-                               "dt.page_resource_id=pr.id AND dt.status='done')"),
-            "radi": 0,
-            "tempo_sat": _broj(cur, "SELECT count(*) FROM document_text "
-                                    "WHERE extraction_method='vision-ocr' "
-                                    "AND created_at > now() - interval '1 hour'")})
-        vrste.append({
-            "kljuc": "snimke",
-            "ceka": _broj(cur, "SELECT count(*) FROM page p "
+                               "AND c.status=%s "
+                               "WHERE dt.extraction_method='vision-ocr' "
+                               "AND dt.created_at > now() - interval '1 hour'",
+                          (status,))
+        else:
+            ceka = _broj(cur, f"SELECT count(*) FROM page p "
+                              "JOIN crawling_domain cd "
+                              "ON cd.id=p.crawling_domain_id "
+                              "JOIN crawling c ON c.id=cd.crawling_id "
+                              f"AND c.{stupac} AND c.status=%s "
+                              "WHERE p.status_code=200 AND p.robots_allowed "
+                              f"AND (c.{uvjet}='sve' OR p.level=1) "
+                              f"AND NOT EXISTS (SELECT 1 FROM {tablica} s "
+                              "WHERE s.page_id=p.id AND s.status='ok')",
+                         (status,))
+            tempo = _broj(cur, f"SELECT count(*) FROM {tablica} s "
+                               "JOIN page p ON p.id=s.page_id "
                                "JOIN crawling_domain cd "
                                "ON cd.id=p.crawling_domain_id "
                                "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.job_screenshots AND c.status NOT IN ('paused','draft') "
-                               "WHERE p.status_code=200 AND p.robots_allowed "
-                               "AND (c.screenshot_scope='sve' OR p.level=1) "
-                               "AND NOT EXISTS (SELECT 1 FROM praprod_snimka s "
-                               "WHERE s.page_id=p.id AND s.status='ok')"),
-            "radi": 0,
-            "tempo_sat": _broj(cur, "SELECT count(*) FROM praprod_snimka "
-                                    "WHERE ts > now() - interval '1 hour'")})
-        vrste.append({
-            "kljuc": "lighthouse",
-            "ceka": _broj(cur, "SELECT count(*) FROM page p "
-                               "JOIN crawling_domain cd "
-                               "ON cd.id=p.crawling_domain_id "
-                               "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.job_lighthouse AND c.status NOT IN ('paused','draft') "
-                               "WHERE p.status_code=200 AND p.robots_allowed "
-                               "AND (c.lighthouse_scope='sve' OR p.level=1) "
-                               "AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse l "
-                               "WHERE l.page_id=p.id AND l.status='ok')"),
-            "radi": 0,
-            "tempo_sat": _broj(cur, "SELECT count(*) FROM praprod_lighthouse "
-                                    "WHERE ts > now() - interval '1 hour'")})
-        cur.execute(
-            "SELECT date_trunc('hour', enddate) AS sat, count(*) "
-            "FROM crawling_domain WHERE status='done' AND enddate > "
-            "now() - interval '24 hours' GROUP BY sat ORDER BY sat")
-        po_satu = [(str(r[0])[11:16], int(r[1])) for r in cur.fetchall()]
+                               "AND c.status=%s "
+                               "WHERE s.ts > now() - interval '1 hour'",
+                          (status,))
+        vrste.append({"kljuc": kljuc, "ceka": ceka, "radi": 0,
+                      "tempo_sat": tempo})
     for v in vrste:
         v["procjena_sati"] = procjena_sati(v["ceka"], v["tempo_sat"])
-    return vrste, po_satu
+    return vrste
+
+
+def podaci_iz_baze(conn):
+    """Aktivno glavno; pauzirano/gotovo odvojeno za hide panele."""
+    with conn.cursor() as cur:
+        vrste = _vrste_za_status(cur, "active")
+        dodatno = {"pauzirano": _vrste_za_status(cur, "paused"),
+                   "gotovo": _vrste_za_status(cur, "done")}
+        cur.execute(
+            "SELECT date_trunc('hour', cd.enddate) AS sat, count(*) "
+            "FROM crawling_domain cd JOIN crawling c "
+            "ON c.id=cd.crawling_id AND c.status='active' "
+            "WHERE cd.status='done' AND cd.enddate > "
+            "now() - interval '24 hours' GROUP BY sat ORDER BY sat")
+        po_satu = [(str(r[0])[11:16], int(r[1])) for r in cur.fetchall()]
+    return vrste, po_satu, dodatno
 
 
 def _graf_preostalo(vrste, lang):
@@ -180,13 +214,27 @@ def _graf_po_satu(po_satu, lang):
     return f'<div style="display:flex;gap:2px;align-items:flex-end">{stupci}</div>'
 
 
-def panel(lang, vrste=None, po_satu=None):
+def _hide_panel(lang, naslov_kljuc, vrste):
+    if not vrste:
+        return ""
+    ukupno = sum(v["ceka"] for v in vrste)
+    redovi = "".join(
+        f'<tr><td>{e(i18n.t("poslovi_" + v["kljuc"], lang))}</td>'
+        f'<td style="text-align:right"><strong>{v["ceka"]:,}</strong></td></tr>'
+        .replace(",", ".") for v in vrste)
+    return (f'<details class="panel"><summary><h2>'
+            f'{e(i18n.t(naslov_kljuc, lang))} ({ukupno:,})</h2></summary>'
+            f'<div class="tab-omot"><table>{redovi}</table></div></details>'
+            .replace(f"({ukupno:,})", "(" + f"{ukupno:,}".replace(",", ".") + ")"))
+
+
+def panel(lang, vrste=None, po_satu=None, dodatno=None):
     """HTML panel; bez podataka čita bazu (DATABASE_URL)."""
     if vrste is None:
         import os
         import psycopg
         with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-            vrste, po_satu = podaci_iz_baze(conn)
+            vrste, po_satu, dodatno = podaci_iz_baze(conn)
     uk = sazetak(vrste)
     napomena = (f' {e(i18n.t("poslovi_dio_nepoznat", lang))}'
                 if uk["ima_nepoznato"] else "")
@@ -203,7 +251,7 @@ def panel(lang, vrste=None, po_satu=None):
 {e(i18n.t("poslovi_ceka", lang))} ·
 {e(i18n.t("poslovi_procjena", lang))}
 <strong>{e(oblikuj_trajanje(uk["procjena_sati"], lang))}</strong>{napomena}</p>
-<p class="meta">{e(i18n.t("poslovi_napomena", lang))}</p>
+<p class="meta">{e(i18n.t("poslovi_samo_aktivno", lang))} {e(i18n.t("poslovi_napomena", lang))}</p>
 <div class="tab-omot"><table><tr>
 <th>{e(i18n.t("vrsta", lang))}</th>
 <th style="text-align:right">{e(i18n.t("poslovi_ceka_stupac", lang))}</th>
@@ -215,4 +263,6 @@ def panel(lang, vrste=None, po_satu=None):
 {_graf_preostalo(vrste, lang)}
 <h3>{e(i18n.t("poslovi_graf_sat", lang))}</h3>
 {_graf_po_satu(po_satu or [], lang)}
-</div>""".replace(f'{uk["ukupno"]:,}', f'{uk["ukupno"]:,}'.replace(",", "."))
+</div>
+{_hide_panel(lang, "poslovi_pauzirano", (dodatno or {}).get("pauzirano"))}
+{_hide_panel(lang, "poslovi_gotovo_panel", (dodatno or {}).get("gotovo"))}""".replace(f'{uk["ukupno"]:,}', f'{uk["ukupno"]:,}'.replace(",", "."))

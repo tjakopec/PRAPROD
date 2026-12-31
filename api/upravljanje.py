@@ -526,7 +526,7 @@ def import_domains_parovi(conn, wave_id, parovi, source="uvoz",
 
 # ---------------------------------------------------------------- red poslova
 def list_jobs(conn, search="", status="", wave_id=None, category="",
-              page=1, per_page=20):
+              page=1, per_page=20, wave_status=""):
     uvjeti, parametri = ["TRUE"], []
     if search:
         uvjeti.append("d.domainname ILIKE %s"); parametri.append(f"%{search}%")
@@ -536,8 +536,11 @@ def list_jobs(conn, search="", status="", wave_id=None, category="",
         uvjeti.append("cd.crawling_id = %s"); parametri.append(wave_id)
     if category:
         uvjeti.append("kat.code = %s"); parametri.append(category)
+    if wave_status in STATUSI_VALA:
+        uvjeti.append("c.status = %s"); parametri.append(wave_status)
     sql = (
-        "SELECT cd.id, cd.crawling_id, c.name AS val, d.domainname, cd.realurl, "
+        "SELECT cd.id, cd.crawling_id, c.name AS val, c.status AS val_status, "
+        "d.domainname, cd.realurl, "
         "cd.status, cd.source, cd.priority, cd.attempts, cd.locked_by, "
         "cd.locked_at, cd.startdate, cd.enddate, cd.last_error, "
         "kat.code AS kategorija, cd.is_subdomain, "
@@ -599,8 +602,15 @@ def set_job_category(conn, job_id, category_code, actor="sustav"):
 def live_status(conn):
     """Statusi uživo za nadzornu ploču sučelja."""
     with conn.cursor() as cur:
-        cur.execute("SELECT status, count(*) FROM crawling_domain GROUP BY status")
-        poslovi = {r[0]: r[1] for r in cur.fetchall()}
+        def _po_statusu(val_status):
+            cur.execute(
+                "SELECT cd.status, count(*) FROM crawling_domain cd "
+                "JOIN crawling c ON c.id=cd.crawling_id AND c.status=%s "
+                "GROUP BY cd.status", (val_status,))
+            return {r[0]: r[1] for r in cur.fetchall()}
+        poslovi = _po_statusu("active")
+        pauzirano = _po_statusu("paused")
+        gotovo = _po_statusu("done")
         cur.execute("SELECT status, count(*) FROM crawling GROUP BY status")
         valovi = {r[0]: r[1] for r in cur.fetchall()}
         cur.execute(
@@ -611,6 +621,7 @@ def live_status(conn):
             "FROM crawling_domain cd "
             "JOIN domain_history dh ON dh.id = cd.domain_history_id "
             "JOIN domains d ON d.id = dh.domain_id "
+            "JOIN crawling c ON c.id = cd.crawling_id AND c.status='active' "
             "WHERE cd.status = 'running' ORDER BY cd.locked_at")
         stupci = [d.name for d in cur.description]
         u_tijeku = [dict(zip(stupci, r)) for r in cur.fetchall()]
@@ -624,7 +635,8 @@ def live_status(conn):
             "(SELECT count(*) FROM claim) AS tvrdnje, "
             "(SELECT count(*) FROM claim_answer) AS odgovori")
         ukupno = dict(zip([d.name for d in cur.description], cur.fetchone()))
-    return {"poslovi_po_statusu": poslovi, "valovi_po_statusu": valovi,
+    return {"poslovi_po_statusu": poslovi, "pauzirano_po_statusu": pauzirano,
+            "gotovo_po_statusu": gotovo, "valovi_po_statusu": valovi,
             "u_tijeku": u_tijeku, "ukupno": ukupno}
 
 

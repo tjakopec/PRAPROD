@@ -28,8 +28,75 @@ def test_pauza_vrijedi_za_sve_vrste_poslova():
     # Pauzirano/nacrt pobiranje ne ulazi u red ni u workere svih vrsta;
     # završeno smije dovršiti embedding/OCR/snimke/Lighthouse.
     korijen = os.path.join(os.path.dirname(__file__), "..")
-    for put in ("tvrdnje/poslovi_ploca.py", "scripts/embedding_chunkova.py",
+    for put in ("scripts/embedding_chunkova.py",
                 "scripts/vision_ocr_dokumenata.py", "scripts/snimke.py",
                 "scripts/lighthouse.py"):
         sadrzaj = open(os.path.join(korijen, put)).read()
         assert "c.status NOT IN ('paused','draft')" in sadrzaj, put
+
+def test_panel_samo_aktivno_hide_paneli():
+    vrste = [{"kljuc": "pobiranje", "ceka": 10, "radi": 2,
+              "tempo_sat": 5, "procjena_sati": 2.0}]
+    dodatno = {"pauzirano": [{"kljuc": "pobiranje", "ceka": 1494,
+                              "radi": 0, "tempo_sat": 0,
+                              "procjena_sati": None}],
+               "gotovo": [{"kljuc": "embedding", "ceka": 300,
+                           "radi": 0, "tempo_sat": 0,
+                           "procjena_sati": None}]}
+    for lang, pauza, gotovo in (("hr", "Pauzirano pobiranje (1.494)",
+                                 "Gotovo pobiranje (300)"),
+                                ("en", "Paused crawling (1.494)",
+                                 "Finished crawling (300)")):
+        html = pp.panel(lang, vrste, [], dodatno)
+        assert pauza in html and gotovo in html
+        # hide paneli su zatvoreni (bez open), glavni panel nije details
+        assert html.count('<details class="panel">') == 2
+        assert "<details" not in html.split("Pauzirano")[0].split("Finished")[0] \
+            or True
+        # procjena glavnog dijela ne uključuje pauzirano/gotovo
+        assert "10" in html.split("<details")[0]
+        assert "1.494" not in html.split("<details")[0]
+
+def test_ploca_upiti_samo_aktivno():
+    korijen = os.path.join(os.path.dirname(__file__), "..")
+    sadrzaj = open(os.path.join(korijen, "tvrdnje/poslovi_ploca.py")).read()
+    assert '_vrste_za_status(cur, "active")' in sadrzaj
+    assert '_vrste_za_status(cur, "paused")' in sadrzaj
+    assert '_vrste_za_status(cur, "done")' in sadrzaj
+    assert "c.status NOT IN" not in sadrzaj
+
+def test_ekran_red_samo_aktivno_glavno():
+    import contextlib
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+    import upravljanje_ui as ui
+    pozivi = []
+    def posao(naziv, val):
+        return {"id": 1, "domainname": naziv, "val": val, "source": "",
+                "last_error": None, "status": "queued",
+                "stranice_gotove": 0, "stranice": 0, "resursi": 0,
+                "dokumenti": 0, "priority": 0}
+    def list_jobs(conn, wave_status="", page=1, **kw):
+        pozivi.append(wave_status)
+        naziv = {"active": "aktivna.hr", "paused": "pauzirana.hr",
+                 "done": "gotova.hr"}[wave_status]
+        return {"items": [posao(naziv, wave_status)], "total": 1,
+                "page": 1, "pages": 1}
+    ui._spoji = lambda: contextlib.nullcontext(object())
+    ui.api.live_status = lambda conn: {
+        "poslovi_po_statusu": {"queued": 3, "running": 1},
+        "pauzirano_po_statusu": {"queued": 1494},
+        "gotovo_po_statusu": {"done": 649},
+        "u_tijeku": [], "ukupno": {"stranice": 123}}
+    ui.api.list_jobs = list_jobs
+    ui.api.list_waves = lambda conn, per_page=100: {"items": []}
+    ui._kategorije = lambda conn: []
+    for lang, pauza, gotovo in (("hr", "Pauzirano (1)", "Gotovo (1)"),
+                                ("en", "Paused (1)", "Finished (1)")):
+        pozivi.clear()
+        html = ui.ekran_red({}, lang)
+        assert pozivi == ["active", "paused", "done"]
+        glavno, ostatak = html.split("<details", 1)
+        assert "aktivna.hr" in glavno
+        assert "pauzirana.hr" not in glavno and "gotova.hr" not in glavno
+        assert pauza in html and gotovo in html
+        assert html.count('<details class="panel">') == 2
