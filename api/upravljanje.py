@@ -9,11 +9,99 @@ aplikaciji tvrdnji, port 3100; ovdje se ne otvara novi javni port).
 Svaka funkcija prima psycopg vezu i vraća dict/list spremne za JSON.
 Mutacije se bilježe u upravljanje_log (actor = tko je radnju izveo).
 """
+import csv
+import io
 import json
 import math
 import os
 
 STATUSI_VALA = ("draft", "active", "paused", "done")
+
+# Vrste poslova po pobiranju (ADR 0019): ključ -> stupac u crawling.
+VRSTE_POSLOVA = {
+    "pobiranje": "job_crawl",
+    "embedding": "job_embedding",
+    "ocr": "job_ocr",
+    "snimke": "job_screenshots",
+    "lighthouse": "job_lighthouse",
+}
+# Zadano samo pobiranje; skupe vrste vlasnik uključuje sam.
+ZADANE_VRSTE = {"pobiranje": True, "embedding": False, "ocr": False,
+                "snimke": False, "lighthouse": False}
+OPSEZI = ("naslovnice", "sve")
+
+PREDLOZAK_CSV = ("domena,kategorija\n"
+                 "primjer.hr,nepoznata\n"
+                 "druga-domena.hr,nepoznata\n")
+PREDLOZAK_JSON = json.dumps(
+    {"domene": [{"domena": "primjer.hr", "kategorija": "nepoznata"},
+                {"domena": "druga-domena.hr", "kategorija": "nepoznata"}]},
+    ensure_ascii=False, indent=2) + "\n"
+
+
+def normaliziraj_vrste(vrste=None):
+    """Odabir vrsta poslova -> dict svih vrsta s bool vrijednostima."""
+    rezultat = dict(ZADANE_VRSTE)
+    if vrste:
+        for kljuc in VRSTE_POSLOVA:
+            if kljuc in vrste:
+                rezultat[kljuc] = bool(vrste[kljuc])
+    return rezultat
+
+
+def normaliziraj_opseg(opseg):
+    return opseg if opseg in OPSEZI else "naslovnice"
+
+
+def parsiraj_domene(tekst, naziv_datoteke=""):
+    """Domene iz teksta, CSV-a ili JSON-a -> [(domena, kategorija)].
+
+    Tekst: jedna domena po retku. CSV: stupac domena (ili prvi stupac),
+    opcionalno kategorija; razdjelnik , ili ;. JSON: popis nizova,
+    popis objekata {domena, kategorija} ili {"domene": [...]}.
+    """
+    tekst = (tekst or "").strip()
+    if not tekst:
+        return []
+    je_json = naziv_datoteke.lower().endswith(".json") or tekst[0] in "[{"
+    rezultat = []
+    if je_json:
+        podaci = json.loads(tekst)
+        if isinstance(podaci, dict):
+            podaci = podaci.get("domene") or podaci.get("domains") or []
+        for stavka in podaci:
+            if isinstance(stavka, dict):
+                domena = (stavka.get("domena") or stavka.get("domain")
+                          or stavka.get("domainname") or "")
+                kategorija = stavka.get("kategorija") or "nepoznata"
+            else:
+                domena, kategorija = str(stavka), "nepoznata"
+            if str(domena).strip():
+                rezultat.append((str(domena).strip(), str(kategorija)))
+        return rezultat
+    retci = [r for r in tekst.splitlines() if r.strip()]
+    if retci and ("," in retci[0] or ";" in retci[0]):
+        razdjelnik = ";" if ";" in retci[0] else ","
+        citac = csv.reader(io.StringIO(tekst), delimiter=razdjelnik)
+        zaglavlje = None
+        for red in citac:
+            if not red or not red[0].strip():
+                continue
+            if zaglavlje is None and red[0].strip().lower() in (
+                    "domena", "domain", "domainname"):
+                zaglavlje = [s.strip().lower() for s in red]
+                continue
+            if zaglavlje:
+                zapis = dict(zip(zaglavlje, red))
+                domena = (zapis.get("domena") or zapis.get("domain")
+                          or zapis.get("domainname") or red[0])
+                kategorija = zapis.get("kategorija") or "nepoznata"
+            else:
+                domena = red[0]
+                kategorija = red[1] if len(red) > 1 else "nepoznata"
+            rezultat.append((domena.strip(), kategorija.strip() or "nepoznata"))
+        return rezultat
+    return [(r.strip(), "nepoznata") for r in retci]
 STATUSI_POSLA = ("queued", "running", "paused", "done", "failed",
                  "blocked_robots", "skipped", "cancelled")
 
@@ -77,16 +165,51 @@ def list_waves(conn, search="", status="", page=1, per_page=20):
     return _popis(conn, sql, parametri, page, per_page)
 
 
-def create_wave(conn, name, levels=2, description=None, actor="sustav"):
+def create_wave(conn, name, levels=1, description=None, actor="sustav",
+                vrste=None, snimke_opseg="naslovnice",
+                lighthouse_opseg="naslovnice", domene=None):
+    """Novo pobiranje (ADR 0019): razina zadano 1, vrste poslova zadano
+    samo pobiranje, domene se odmah stavljaju u red."""
+    vrste = normaliziraj_vrste(vrste)
+    stupci = ", ".join(VRSTE_POSLOVA[k] for k in VRSTE_POSLOVA)
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO crawling (name, description, startdate, levels_crawling, "
-            "status, is_active) VALUES (%s,%s,CURRENT_TIMESTAMP,%s,'draft',FALSE) "
-            "RETURNING id", (name, description, levels))
+            f"status, is_active, {stupci}, screenshot_scope, lighthouse_scope) "
+            "VALUES (%s,%s,CURRENT_TIMESTAMP,%s,'draft',FALSE,"
+            "%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            (name, description, levels,
+             *(vrste[k] for k in VRSTE_POSLOVA),
+             normaliziraj_opseg(snimke_opseg),
+             normaliziraj_opseg(lighthouse_opseg)))
         wave_id = cur.fetchone()[0]
-        _log(cur, actor, "create", "crawling", wave_id, {"name": name})
+        _log(cur, actor, "create", "crawling", wave_id,
+             {"name": name, "vrste": vrste})
     conn.commit()
-    return {"id": wave_id, "status": "draft"}
+    rezultat = {"id": wave_id, "status": "draft", "vrste": vrste}
+    if domene:
+        rezultat["uvoz"] = import_domains_parovi(
+            conn, wave_id, domene, actor=actor)
+    return rezultat
+
+
+def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
+                  lighthouse_opseg="naslovnice", actor="sustav"):
+    """Naknadno uključivanje/isključivanje vrsta poslova pobiranja."""
+    vrste = normaliziraj_vrste(vrste)
+    postavke = ", ".join(f"{VRSTE_POSLOVA[k]} = %s" for k in VRSTE_POSLOVA)
+    with conn.cursor() as cur:
+        cur.execute(
+            f"UPDATE crawling SET {postavke}, screenshot_scope = %s, "
+            "lighthouse_scope = %s WHERE id = %s",
+            (*(vrste[k] for k in VRSTE_POSLOVA),
+             normaliziraj_opseg(snimke_opseg),
+             normaliziraj_opseg(lighthouse_opseg), wave_id))
+        _log(cur, actor, "vrste_poslova", "crawling", wave_id,
+             {"vrste": vrste})
+        izmijenjeno = cur.rowcount
+    conn.commit()
+    return {"id": wave_id, "vrste": vrste, "izmijenjeno": izmijenjeno}
 
 
 def update_wave(conn, wave_id, name=None, levels=None, description=None,
@@ -281,10 +404,17 @@ def list_domains(conn, search="", category="", source="", page=1, per_page=20):
 
 def import_domains(conn, wave_id, domain_names, category="nepoznata",
                    source="uvoz", actor="sustav"):
-    """Uvoz popisa domena u val: svaka domena postaje posao u redu."""
+    return import_domains_parovi(
+        conn, wave_id, [(d, category) for d in domain_names],
+        source=source, actor=actor)
+
+
+def import_domains_parovi(conn, wave_id, parovi, source="uvoz",
+                          actor="sustav"):
+    """Uvoz (domena, kategorija) parova: svaka domena postaje posao."""
     uvezeno = preskoceno = 0
     with conn.cursor() as cur:
-        for sirovo in domain_names:
+        for sirovo, category in parovi:
             domena = (sirovo or "").strip().lower().removeprefix("www.")
             if not domena or "." not in domena:
                 preskoceno += 1

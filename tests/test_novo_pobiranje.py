@@ -1,0 +1,105 @@
+"""Novo pobiranje: domene CSV/JSON/tekst, vrste poslova (ADR 0019)."""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tvrdnje"))
+
+from api import upravljanje as api  # noqa: E402
+import podaci_ui as ui  # noqa: E402
+
+
+def test_zadane_vrste_samo_pobiranje():
+    vrste = api.normaliziraj_vrste()
+    assert vrste == {"pobiranje": True, "embedding": False, "ocr": False,
+                     "snimke": False, "lighthouse": False}
+    vrste = api.normaliziraj_vrste({"embedding": True, "nepoznato": True})
+    assert vrste["embedding"] is True and vrste["pobiranje"] is True
+    assert api.normaliziraj_opseg("sve") == "sve"
+    assert api.normaliziraj_opseg("x") == "naslovnice"
+
+
+def test_parsiraj_tekst_csv_json():
+    assert api.parsiraj_domene("a.hr\nb.hr\n") == [
+        ("a.hr", "nepoznata"), ("b.hr", "nepoznata")]
+    assert api.parsiraj_domene(
+        "domena,kategorija\na.hr,skola\nb.hr,\n", "x.csv") == [
+        ("a.hr", "skola"), ("b.hr", "nepoznata")]
+    assert api.parsiraj_domene("a.hr;skola\nb.hr;firma", "x.csv") == [
+        ("a.hr", "skola"), ("b.hr", "firma")]
+    assert api.parsiraj_domene('["a.hr", {"domena": "b.hr",'
+                                ' "kategorija": "skola"}]', "x.json") == [
+        ("a.hr", "nepoznata"), ("b.hr", "skola")]
+    assert api.parsiraj_domene(
+        '{"domene": [{"domain": "a.hr"}]}') == [("a.hr", "nepoznata")]
+    assert api.parsiraj_domene("") == []
+
+
+def test_predlosci_se_parsiraju():
+    assert api.parsiraj_domene(api.PREDLOZAK_CSV, "predlozak.csv")[0][0] \
+        == "primjer.hr"
+    podaci = json.loads(api.PREDLOZAK_JSON)
+    assert podaci["domene"][0]["domena"] == "primjer.hr"
+    assert api.parsiraj_domene(api.PREDLOZAK_JSON, "predlozak.json")
+
+
+def test_obrazac_novo_pobiranje_hr_en():
+    hr = ui.obrazac_novo_pobiranje("hr")
+    assert "Novo pobiranje" in hr and 'value="1"' in hr
+    assert 'name="vrsta_pobiranje" value="1" checked' in hr
+    assert 'name="vrsta_embedding" value="1" checked' not in hr
+    assert 'name="vrsta_ocr" value="1" checked' not in hr
+    assert 'enctype="multipart/form-data"' in hr
+    assert "/podaci/predlozak.csv" in hr
+    assert "/podaci/predlozak.json" in hr
+    assert "Samo naslovnice" in hr and "Sve stranice" in hr
+    en = ui.obrazac_novo_pobiranje("en")
+    assert "New crawling" in en and "Job types" in en
+    assert "Homepages only" in en
+
+
+def test_obrazac_vrste_naknadno():
+    pobiranje = {"id": 7, "job_crawl": True, "job_embedding": True,
+                 "job_ocr": False, "job_screenshots": False,
+                 "job_lighthouse": True, "screenshot_scope": "sve",
+                 "lighthouse_scope": "naslovnice"}
+    html = ui.obrazac_vrste_poslova(pobiranje, "hr")
+    assert 'action="/upravljanje/val-vrste"' in html
+    assert 'name="vrsta_embedding" value="1" checked' in html
+    assert 'name="vrsta_ocr" value="1" checked' not in html
+    assert '<option value="sve" selected>' in html
+
+
+def test_workeri_postuju_vrste():
+    korijen = os.path.join(os.path.dirname(__file__), "..")
+    def sadrzaj(putanja):
+        with open(os.path.join(korijen, putanja), encoding="utf-8") as f:
+            return f.read()
+    assert "c2.job_crawl" in sadrzaj("crawler/core/engine.py")
+    assert "c.job_embedding" in sadrzaj("scripts/embedding_chunkova.py")
+    assert "c.job_ocr" in sadrzaj("scripts/vision_ocr_dokumenata.py")
+    snimke = sadrzaj("scripts/snimke.py")
+    assert "c.job_screenshots" in snimke and "screenshot_scope" in snimke
+    lh = sadrzaj("scripts/lighthouse.py")
+    assert "c.job_lighthouse" in lh and "lighthouse_scope" in lh
+    migracija = sadrzaj("migracije/010_vrste_poslova_pobiranja.sql")
+    assert "job_embedding BOOLEAN NOT NULL DEFAULT FALSE" in migracija
+
+
+def test_multipart_parsiranje():
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..",
+                                    "tvrdnje"))
+    import app as tvrdnje_app
+    granica = "----testgranica"
+    tijelo = (
+        f"--{granica}\r\nContent-Disposition: form-data; "
+        f'name="naziv"\r\n\r\nTest\r\n'
+        f"--{granica}\r\nContent-Disposition: form-data; "
+        f'name="datoteka"; filename="domene.csv"\r\n'
+        "Content-Type: text/csv\r\n\r\ndomena\na.hr\n"
+        f"--{granica}--\r\n").encode()
+    podaci, datoteka = tvrdnje_app.parsiraj_multipart(
+        tijelo, f"multipart/form-data; boundary={granica}")
+    assert podaci["naziv"] == ["Test"]
+    assert datoteka[0] == "domene.csv" and "a.hr" in datoteka[1]

@@ -119,7 +119,8 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6,
             "enddate = NULL, last_error = NULL "
             "WHERE cd.id = (SELECT cd2.id FROM crawling_domain cd2 "
             "JOIN crawling c2 ON c2.id = cd2.crawling_id "
-            f"WHERE c2.status = 'active' AND {uvjet.replace('cd.', 'cd2.')} "
+            f"WHERE c2.status = 'active' AND c2.job_crawl "
+            f"AND {uvjet.replace('cd.', 'cd2.')} "
             "ORDER BY cd2.priority DESC, cd2.id FOR UPDATE SKIP LOCKED LIMIT 1) "
             "RETURNING cd.id",
             (worker_id, *parametri))

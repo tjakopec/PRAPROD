@@ -1187,6 +1187,29 @@ def upit(parametri):
     p = {k: v for k, v in parametri.items() if v}
     return ("?" + urllib.parse.urlencode(p)) if p else ""
 
+def parsiraj_multipart(tijelo, content_type):
+    """multipart/form-data -> ({polje: [vrijednosti]}, (naziv, tekst)|None).
+
+    Datoteka (polje datoteka) vraća se zasebno kao tekst; ostala polja
+    kao kod urlencoded obrasca."""
+    from email.parser import BytesParser
+    from email.policy import default as email_policy
+    poruka = BytesParser(policy=email_policy).parsebytes(
+        b"Content-Type: " + content_type.encode() + b"\r\n\r\n" + tijelo)
+    podaci, datoteka = {}, None
+    for dio in poruka.iter_parts():
+        ime = dio.get_param("name", header="content-disposition")
+        if not ime:
+            continue
+        sadrzaj = dio.get_payload(decode=True) or b""
+        naziv = dio.get_filename()
+        if naziv:
+            datoteka = (naziv, sadrzaj.decode("utf-8-sig", "replace"))
+        else:
+            podaci.setdefault(ime, []).append(
+                sadrzaj.decode("utf-8", "replace"))
+    return podaci, datoteka
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -1413,6 +1436,18 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
         """Podaci u bazi: top-down pobiranja -> domene -> stranica."""
         lang = self._jezik()
         dijelovi = [d for d in putanja.split("/") if d]
+        if dijelovi in (["podaci", "predlozak.csv"],
+                        ["podaci", "predlozak.json"]):
+            from api import upravljanje as upravljanje_api
+            je_csv = dijelovi[1].endswith(".csv")
+            self._posalji(
+                upravljanje_api.PREDLOZAK_CSV if je_csv
+                else upravljanje_api.PREDLOZAK_JSON,
+                tip=("text/csv; charset=utf-8" if je_csv
+                     else "application/json; charset=utf-8"),
+                zaglavlja={"Content-Disposition":
+                           f"attachment; filename={dijelovi[1]}"})
+            return
         try:
             if dijelovi == ["podaci"]:
                 sadrzaj = podaci_ui.ekran_pobiranja(par, lang)
@@ -2322,7 +2357,14 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
 
     def do_POST(self):
         duljina = int(self.headers.get("Content-Length", 0))
-        podaci = urllib.parse.parse_qs(self.rfile.read(duljina).decode("utf-8"))
+        tijelo = self.rfile.read(duljina)
+        content_type = self.headers.get("Content-Type", "")
+        if content_type.startswith("multipart/form-data"):
+            podaci, datoteka = parsiraj_multipart(tijelo, content_type)
+            if datoteka:
+                podaci["_datoteka"] = datoteka
+        else:
+            podaci = urllib.parse.parse_qs(tijelo.decode("utf-8"))
         if self.path == "/saml/acs":
             atributi, greska = saml_prijava.obradi_odgovor(
                 self.headers.get("Host", ""), "/saml/acs",

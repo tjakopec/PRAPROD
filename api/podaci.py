@@ -94,6 +94,8 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         uvjeti.append("c.status = %s"); parametri.append(status)
     sql = (
         "SELECT c.id, c.name, c.description, c.status, c.levels_crawling, "
+        "c.job_crawl, c.job_embedding, c.job_ocr, c.job_screenshots, "
+        "c.job_lighthouse, c.screenshot_scope, c.lighthouse_scope, "
         "c.startdate, c.enddate, "
         "count(DISTINCT cd.id) AS domene, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.is_subdomain) AS poddomene, "
@@ -132,6 +134,8 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
 def get_crawling(conn, crawling_id):
     return _jedan(conn,
                   "SELECT id, name, description, status, levels_crawling, "
+                  "job_crawl, job_embedding, job_ocr, job_screenshots, "
+                  "job_lighthouse, screenshot_scope, lighthouse_scope, "
                   "startdate, enddate FROM crawling WHERE id = %s",
                   (crawling_id,))
 

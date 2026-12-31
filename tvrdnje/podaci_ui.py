@@ -163,13 +163,69 @@ def akcije_pobiranja(pobiranje, lang, povratak):
     return " ".join(dijelovi)
 
 
+VRSTE = (("pobiranje", "poslovi_pobiranje", "job_crawl"),
+         ("embedding", "poslovi_embedding", "job_embedding"),
+         ("ocr", "poslovi_ocr", "job_ocr"),
+         ("snimke", "poslovi_snimke", "job_screenshots"),
+         ("lighthouse", "poslovi_lighthouse", "job_lighthouse"))
+
+
+def _opseg_select(ime, vrijednost, lang):
+    opcije = "".join(
+        f'<option value="{v}"{" selected" if v == vrijednost else ""}>'
+        f'{i18n.t("opseg_" + v, lang)}</option>'
+        for v in ("naslovnice", "sve"))
+    return f'<select name="{ime}">{opcije}</select>'
+
+
+def polja_vrsta_poslova(lang, pobiranje=None):
+    """Checkboxi vrsta poslova + opsezi; bez pobiranja zadano samo
+    pobiranje domena (ADR 0019)."""
+    dijelovi = [f"<fieldset><legend>{i18n.t('vrste_poslova', lang)}</legend>"]
+    for kljuc, oznaka, stupac in VRSTE:
+        ukljuceno = (bool(pobiranje.get(stupac)) if pobiranje
+                     else kljuc == "pobiranje")
+        dijelovi.append(
+            f'<label><input type="checkbox" name="vrsta_{kljuc}" value="1"'
+            f'{" checked" if ukljuceno else ""}> '
+            f'{i18n.t(oznaka, lang)}</label>')
+    dijelovi.append(
+        f'<label>{i18n.t("opseg_snimke", lang)} '
+        + _opseg_select("snimke_opseg",
+                        (pobiranje or {}).get("screenshot_scope"), lang)
+        + "</label>")
+    dijelovi.append(
+        f'<label>{i18n.t("opseg_lighthouse", lang)} '
+        + _opseg_select("lighthouse_opseg",
+                        (pobiranje or {}).get("lighthouse_scope"), lang)
+        + "</label></fieldset>")
+    return "".join(dijelovi)
+
+
 def obrazac_novo_pobiranje(lang):
     return f"""<h2>{i18n.t("novo_pobiranje", lang)}</h2>
-<form method="post" action="/upravljanje/val-novi">
+<form method="post" action="/upravljanje/val-novi" enctype="multipart/form-data">
 <label>{i18n.t("naziv", lang)} <input name="naziv" required></label>
 <label>{i18n.t("razine", lang)} <input name="razine" type="number" value="1" min="1" max="6"></label>
 <label>{i18n.t("opis", lang)} <input name="opis"></label>
+{polja_vrsta_poslova(lang)}
+<p class="meta">{i18n.t("vrste_napomena", lang)}</p>
+<label>{i18n.t("domene_pojedinacno", lang)}
+<textarea name="domene" rows="3" cols="40"></textarea></label>
+<label>{i18n.t("datoteka_domena", lang)}
+<input type="file" name="datoteka" accept=".csv,.json,.txt"></label>
+<p><a href="/podaci/predlozak.csv">{i18n.t("predlozak_csv", lang)}</a> ·
+<a href="/podaci/predlozak.json">{i18n.t("predlozak_json", lang)}</a></p>
 <button type="submit">{i18n.t("stvori", lang)}</button></form>"""
+
+
+def obrazac_vrste_poslova(pobiranje, lang):
+    """Naknadno uključivanje vrsta poslova na postojećem pobiranju."""
+    return f"""<h2>{i18n.t("vrste_poslova", lang)}</h2>
+<form method="post" action="/upravljanje/val-vrste">
+<input type="hidden" name="id" value="{pobiranje["id"]}">
+{polja_vrsta_poslova(lang, pobiranje)}
+<button type="submit">{i18n.t("spremi_vrste", lang)}</button></form>"""
 
 
 def obrazac_uvoz_domena(pobiranje, kategorije, lang):
@@ -177,10 +233,14 @@ def obrazac_uvoz_domena(pobiranje, kategorije, lang):
         f'<option value="{e(k["code"])}">{e(k["name_hr"])}</option>'
         for k in kategorije)
     return f"""<h2>{i18n.t("uvoz_domena", lang)}</h2>
-<form method="post" action="/upravljanje/val-uvoz">
+<form method="post" action="/upravljanje/val-uvoz" enctype="multipart/form-data">
 <input type="hidden" name="id" value="{pobiranje["id"]}">
 <textarea name="domene" rows="3" cols="40"
  placeholder="{i18n.t("uvoz_domena", lang)}"></textarea>
+<label>{i18n.t("datoteka_domena", lang)}
+<input type="file" name="datoteka" accept=".csv,.json,.txt"></label>
+<p><a href="/podaci/predlozak.csv">{i18n.t("predlozak_csv", lang)}</a> ·
+<a href="/podaci/predlozak.json">{i18n.t("predlozak_json", lang)}</a></p>
 <select name="kategorija">{opcije}</select>
 <button type="submit">{i18n.t("uvezi", lang)}</button></form>"""
 
@@ -255,6 +315,7 @@ def prikazi_domene(par, lang, pobiranje, rez, kategorije=()):
          (None, pobiranje["name"]))}
 <p class="meta">{_status(pobiranje["status"], lang)} · {i18n.t("razine", lang)} {pobiranje["levels_crawling"]} · {datum(pobiranje["startdate"], lang)} – {datum(pobiranje["enddate"], lang) or i18n.t("podaci_u_tijeku", lang)}</p>
 <p>{akcije_pobiranja(pobiranje, lang, putanja)}</p>
+{obrazac_vrste_poslova(pobiranje, lang)}
 {obrazac_uvoz_domena(pobiranje, kategorije, lang)}
 <h2>{i18n.t("podaci_domene", lang)}</h2>
 {_filtri(putanja, [("q", i18n.t("podaci_pretraga_domene", lang),

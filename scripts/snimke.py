@@ -172,6 +172,83 @@ def upisi(conn, r, status, datoteka="", hash_="", velicina=None,
          r["id"]))
 
 
+def mete_iz_pobiranja(conn, limit=0):
+    """Stranice pobiranja s uključenim snimkama (ADR 0019); opseg
+    naslovnice = razina 1, sve = sve stranice. Bez postojeće snimke."""
+    sql = """SELECT p.id AS page_id, p.url, d.domainname AS domena
+             FROM page p
+             JOIN crawling_domain cd ON cd.id = p.crawling_domain_id
+             JOIN crawling c ON c.id = cd.crawling_id AND c.job_screenshots
+             JOIN domain_history dh ON dh.id = cd.domain_history_id
+             JOIN domains d ON d.id = dh.domain_id
+             WHERE p.status_code = 200 AND p.robots_allowed
+               AND (c.screenshot_scope = 'sve' OR p.level = 1)
+               AND NOT EXISTS (SELECT 1 FROM praprod_snimka s
+                               WHERE s.page_id = p.id AND s.status = 'ok')
+             ORDER BY p.id"""
+    if limit:
+        sql += f" LIMIT {int(limit)}"
+    return conn.execute(sql).fetchall()
+
+
+def upisi_stranicu(conn, r, status, datoteka="", hash_="", velicina=None,
+                   greska="", trajanje_ms=None):
+    conn.execute(
+        """INSERT INTO praprod_snimka(snapshot_id,ts,domena,url,status,
+           datoteka,hash,velicina,sirina,visina,greska,trajanje_ms,page_id)
+           VALUES (NULL,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (datetime.now(timezone.utc), r["domena"], r["url"], status,
+         datoteka, hash_, velicina, SIRINA, VISINA, greska, trajanje_ms,
+         r["page_id"]))
+
+
+def main_iz_pobiranja(limit=0):
+    if os.path.isdir("/opt/praprod/ms-playwright"):
+        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH",
+                              "/opt/praprod/ms-playwright")
+    import psycopg
+    from psycopg.rows import dict_row
+    from playwright.sync_api import sync_playwright
+    dan = datetime.now(timezone.utc).date().isoformat()
+    broj = {"ok": 0, "greska": 0}
+    with psycopg.connect(DB, row_factory=dict_row) as conn:
+        conn.execute(SHEMA)
+        mete = mete_iz_pobiranja(conn, limit)
+        print(f"meta iz pobiranja: {len(mete)}", flush=True)
+        with sync_playwright() as pw:
+            preglednik = pw.chromium.launch(headless=True,
+                                            args=["--no-sandbox"])
+            kontekst = preglednik.new_context(
+                viewport={"width": SIRINA, "height": VISINA},
+                user_agent=USER_AGENT, locale="hr-HR")
+            for r in mete:
+                pocetak = time.time()
+                rel = os.path.join(
+                    dan, f"stranica-{r['page_id']}.jpg")
+                puna = os.path.join(SNIMKE_DIR, rel)
+                stranica = kontekst.new_page()
+                try:
+                    snimi_jednu(stranica, r["url"], puna)
+                    with open(puna, "rb") as f:
+                        podaci = f.read()
+                    upisi_stranicu(conn, r, "ok", rel,
+                                   hash_datoteke(podaci), len(podaci),
+                                   trajanje_ms=int(
+                                       (time.time() - pocetak) * 1000))
+                    broj["ok"] += 1
+                except Exception as ex:
+                    upisi_stranicu(conn, r, "greska",
+                                   greska=str(ex)[:500],
+                                   trajanje_ms=int(
+                                       (time.time() - pocetak) * 1000))
+                    broj["greska"] += 1
+                finally:
+                    stranica.close()
+                conn.commit()
+            preglednik.close()
+    print(f"gotovo iz pobiranja: {broj}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Snimke stranica + vision opis")
     ap.add_argument("--limit", type=int, default=0)
@@ -181,7 +258,12 @@ def main():
                     help="samo opisi za postojeće snimke bez opisa")
     ap.add_argument("--ponovno", action="store_true",
                     help="ponovno snimi i opiši i ono što već postoji")
+    ap.add_argument("--iz-pobiranja", action="store_true",
+                    help="stranice pobiranja s uključenim snimkama (ADR 0019)")
     args = ap.parse_args()
+    if args.iz_pobiranja:
+        main_iz_pobiranja(args.limit)
+        return
 
     if os.path.isdir("/opt/praprod/ms-playwright"):
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH",

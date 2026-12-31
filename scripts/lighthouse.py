@@ -220,6 +220,72 @@ def upisi(conn, r, status, rez=None, greska="", trajanje_ms=None):
          greska, trajanje_ms, r["id"]))
 
 
+def mete_iz_pobiranja(conn, limit=0):
+    """Stranice pobiranja s uključenim Lighthouseom (ADR 0019); opseg
+    naslovnice = razina 1, sve = sve stranice. Bez postojećeg rezultata."""
+    sql = """SELECT p.id AS page_id, p.url, d.domainname AS domena
+             FROM page p
+             JOIN crawling_domain cd ON cd.id = p.crawling_domain_id
+             JOIN crawling c ON c.id = cd.crawling_id AND c.job_lighthouse
+             JOIN domain_history dh ON dh.id = cd.domain_history_id
+             JOIN domains d ON d.id = dh.domain_id
+             WHERE p.status_code = 200 AND p.robots_allowed
+               AND (c.lighthouse_scope = 'sve' OR p.level = 1)
+               AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse l
+                               WHERE l.page_id = p.id AND l.status = 'ok')
+             ORDER BY p.id"""
+    if limit:
+        sql += f" LIMIT {int(limit)}"
+    return conn.execute(sql).fetchall()
+
+
+def upisi_stranicu(conn, r, status, rez=None, greska="", trajanje_ms=None):
+    rez = rez or {}
+    conn.execute(
+        """INSERT INTO praprod_lighthouse(snapshot_id,ts,domena,url,status,
+           final_url,performance,accessibility,best_practices,seo,lcp_ms,
+           cls,tbt_ms,fcp_ms,si_ms,tti_ms,wcag,wcag_broj,
+           lighthouse_verzija,greska,trajanje_ms,page_id)
+           VALUES (NULL,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+           %s,%s,%s,%s)""",
+        (datetime.now(timezone.utc), r["domena"], r["url"], status,
+         rez.get("final_url", ""), rez.get("performance"),
+         rez.get("accessibility"), rez.get("best_practices"),
+         rez.get("seo"), rez.get("lcp_ms"), rez.get("cls"),
+         rez.get("tbt_ms"), rez.get("fcp_ms"), rez.get("si_ms"),
+         rez.get("tti_ms"),
+         json.dumps(rez["wcag"], ensure_ascii=False)
+         if rez.get("wcag") is not None else None,
+         rez.get("wcag_broj"), rez.get("lighthouse_verzija", ""),
+         greska, trajanje_ms, r["page_id"]))
+
+
+def main_iz_pobiranja(limit=0, timeout=180):
+    import psycopg
+    from psycopg.rows import dict_row
+    broj = {"ok": 0, "greska": 0}
+    with psycopg.connect(DB, row_factory=dict_row) as conn:
+        conn.execute(SHEMA)
+        mete = mete_iz_pobiranja(conn, limit)
+        print(f"meta iz pobiranja: {len(mete)}", flush=True)
+        for r in mete:
+            pocetak = time.time()
+            try:
+                rez = pokreni_lighthouse(r["url"], timeout=timeout)
+                upisi_stranicu(conn, r, "ok", rez,
+                               greska=rez["runtime_greska"][:500],
+                               trajanje_ms=int(
+                                   (time.time() - pocetak) * 1000))
+                broj["ok"] += 1
+            except Exception as ex:
+                upisi_stranicu(conn, r, "greska", greska=str(ex)[:500],
+                               trajanje_ms=int(
+                                   (time.time() - pocetak) * 1000))
+                broj["greska"] += 1
+            conn.commit()
+    print(f"gotovo iz pobiranja: {broj}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Lighthouse i WCAG audit")
     ap.add_argument("--limit", type=int, default=0)
@@ -228,7 +294,12 @@ def main():
                     help="ponovno auditiraj i ono što već postoji")
     ap.add_argument("--timeout", type=int, default=180,
                     help="najdulje trajanje audita jedne domene (s)")
+    ap.add_argument("--iz-pobiranja", action="store_true",
+                    help="stranice pobiranja s uključenim Lighthouseom (ADR 0019)")
     args = ap.parse_args()
+    if args.iz_pobiranja:
+        main_iz_pobiranja(args.limit, args.timeout)
+        return
 
     import psycopg
     from psycopg.rows import dict_row

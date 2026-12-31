@@ -215,8 +215,12 @@ def kandidati(conn, limit=0, url_like=None, slike=False,
                    if slike else "pr.is_document")
     uvjet_datoteke = ("" if preuzmi_nedostajuce
                       else "AND pr.local_path IS NOT NULL")
+    # Samo dokumenti pobiranja s uključenim OCR/vision (ADR 0019).
     sql = (f"SELECT pr.id, pr.resource_url, pr.local_path, pr.mime_type "
-           f"FROM page_resource pr WHERE {uvjet_vrste} {uvjet_datoteke} "
+           f"FROM page_resource pr "
+           "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
+           "JOIN crawling c ON c.id = cd.crawling_id AND c.job_ocr "
+           f"WHERE {uvjet_vrste} {uvjet_datoteke} "
            "AND NOT EXISTS (SELECT 1 FROM document_text dt "
            "WHERE dt.page_resource_id = pr.id AND dt.status = 'done' "
            "AND coalesce(dt.char_count, 0) > %s) ")

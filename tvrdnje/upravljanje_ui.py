@@ -342,11 +342,33 @@ def obradi_akciju(akcija, podaci, actor):
     """POST akcije upravljanja; vraca putanju za preusmjeravanje."""
     def v(ime, zadano=""):
         return podaci.get(ime, [zadano])[0]
+
+    def vrste_iz_obrasca():
+        return {kljuc: v(f"vrsta_{kljuc}") == "1"
+                for kljuc in api.VRSTE_POSLOVA}
+
+    def domene_iz_obrasca():
+        parovi = api.parsiraj_domene(v("domene"))
+        datoteka = podaci.get("_datoteka")
+        if datoteka:
+            parovi += api.parsiraj_domene(datoteka[1], datoteka[0])
+        return parovi
+
     with _spoji() as conn:
         if akcija == "val-novi":
-            api.create_wave(conn, v("naziv"), int(v("razine", "2") or 2),
-                            v("opis") or None, actor=actor)
-            return "/podaci"
+            rez = api.create_wave(
+                conn, v("naziv"), int(v("razine", "1") or 1),
+                v("opis") or None, actor=actor, vrste=vrste_iz_obrasca(),
+                snimke_opseg=v("snimke_opseg"),
+                lighthouse_opseg=v("lighthouse_opseg"),
+                domene=domene_iz_obrasca())
+            return f"/podaci/pobiranje/{rez['id']}"
+        if akcija == "val-vrste":
+            api.set_job_types(conn, int(v("id")), vrste_iz_obrasca(),
+                              snimke_opseg=v("snimke_opseg"),
+                              lighthouse_opseg=v("lighthouse_opseg"),
+                              actor=actor)
+            return f"/podaci/pobiranje/{int(v('id'))}"
         if akcija == "val-status":
             api.set_wave_status(conn, int(v("id")), v("status"), actor=actor)
             povratak = v("povratak", "/podaci")
@@ -358,11 +380,12 @@ def obradi_akciju(akcija, podaci, actor):
             api.delete_wave(conn, int(v("id")), v("potvrda"), actor=actor)
             return "/podaci"
         if akcija == "val-uvoz":
-            domene = [d for d in v("domene").replace(",", "\n").splitlines()
-                      if d.strip()]
-            api.import_domains(conn, int(v("id")), domene,
-                               category=v("kategorija", "nepoznata"),
-                               source="uvoz", actor=actor)
+            parovi = domene_iz_obrasca()
+            kategorija = v("kategorija", "nepoznata")
+            parovi = [(d, k if k != "nepoznata" else kategorija)
+                      for d, k in parovi]
+            api.import_domains_parovi(conn, int(v("id")), parovi,
+                                      source="uvoz", actor=actor)
             return f"/podaci/pobiranje/{int(v('id'))}"
         if akcija == "posao-status":
             api.set_job_status(conn, int(v("id")), v("status"), actor=actor)

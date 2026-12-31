@@ -67,15 +67,28 @@ def podaci_iz_baze(conn):
     with conn.cursor() as cur:
         vrste.append({
             "kljuc": "pobiranje",
-            "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain "
-                               "WHERE status IN ('queued','running')"),
+            "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
+                               "JOIN crawling c ON c.id=cd.crawling_id "
+                               "AND c.job_crawl AND c.status='active' "
+                               "WHERE cd.status IN ('queued','running')"),
             "radi": _broj(cur, "SELECT count(*) FROM crawling_domain "
                                "WHERE status='running'"),
             "tempo_sat": _broj(cur, "SELECT count(*) FROM crawling_domain "
                                     "WHERE status='done' AND enddate > "
                                     "now() - interval '1 hour'")})
-        ceka_emb = _broj(cur, "SELECT count(*) FROM text_chunk "
-                              "WHERE embedding IS NULL")
+        ceka_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
+                              "LEFT JOIN page p ON p.id=tc.page_id "
+                              "LEFT JOIN document_text dt "
+                              "ON dt.id=tc.document_text_id "
+                              "LEFT JOIN page_resource pr "
+                              "ON pr.id=dt.page_resource_id "
+                              "WHERE tc.embedding IS NULL AND ("
+                              "p.crawling_domain_id IN (SELECT cd.id FROM "
+                              "crawling_domain cd JOIN crawling c "
+                              "ON c.id=cd.crawling_id WHERE c.job_embedding) "
+                              "OR pr.crawling_domain_id IN (SELECT cd.id FROM "
+                              "crawling_domain cd JOIN crawling c "
+                              "ON c.id=cd.crawling_id WHERE c.job_embedding))")
         tempo_emb = 0
         try:
             tempo_emb = _broj(cur, "SELECT count(*) FROM text_chunk "
@@ -87,6 +100,10 @@ def podaci_iz_baze(conn):
         vrste.append({
             "kljuc": "ocr",
             "ceka": _broj(cur, "SELECT count(*) FROM page_resource pr "
+                               "JOIN crawling_domain cd "
+                               "ON cd.id=pr.crawling_domain_id "
+                               "JOIN crawling c ON c.id=cd.crawling_id "
+                               "AND c.job_ocr "
                                "WHERE pr.is_document AND NOT EXISTS "
                                "(SELECT 1 FROM document_text dt WHERE "
                                "dt.page_resource_id=pr.id AND dt.status='done')"),
@@ -96,16 +113,29 @@ def podaci_iz_baze(conn):
                                     "AND created_at > now() - interval '1 hour'")})
         vrste.append({
             "kljuc": "snimke",
-            "ceka": _broj(cur, "SELECT count(*) FROM page "
-                               "WHERE level=1 AND screenshot_path IS NULL"),
+            "ceka": _broj(cur, "SELECT count(*) FROM page p "
+                               "JOIN crawling_domain cd "
+                               "ON cd.id=p.crawling_domain_id "
+                               "JOIN crawling c ON c.id=cd.crawling_id "
+                               "AND c.job_screenshots "
+                               "WHERE p.status_code=200 AND p.robots_allowed "
+                               "AND (c.screenshot_scope='sve' OR p.level=1) "
+                               "AND NOT EXISTS (SELECT 1 FROM praprod_snimka s "
+                               "WHERE s.page_id=p.id AND s.status='ok')"),
             "radi": 0,
             "tempo_sat": _broj(cur, "SELECT count(*) FROM praprod_snimka "
                                     "WHERE ts > now() - interval '1 hour'")})
         vrste.append({
             "kljuc": "lighthouse",
-            "ceka": _broj(cur, "SELECT count(*) FROM page p WHERE p.level=1 "
+            "ceka": _broj(cur, "SELECT count(*) FROM page p "
+                               "JOIN crawling_domain cd "
+                               "ON cd.id=p.crawling_domain_id "
+                               "JOIN crawling c ON c.id=cd.crawling_id "
+                               "AND c.job_lighthouse "
+                               "WHERE p.status_code=200 AND p.robots_allowed "
+                               "AND (c.lighthouse_scope='sve' OR p.level=1) "
                                "AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse l "
-                               "WHERE l.page_id=p.id)"),
+                               "WHERE l.page_id=p.id AND l.status='ok')"),
             "radi": 0,
             "tempo_sat": _broj(cur, "SELECT count(*) FROM praprod_lighthouse "
                                     "WHERE ts > now() - interval '1 hour'")})
