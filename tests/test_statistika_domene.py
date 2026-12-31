@@ -221,3 +221,26 @@ def test_mete_ponovna_provjera_nedostajucih_polja():
                   "detected_encoding", "content_length_bytes"):
         assert f"cd.{polje} IS NULL" in kod
     assert "interval '24 hours'" in kod
+
+
+def test_geo_iz_zapisa():
+    geo = stat.geo_iz_zapisa({
+        "location": {"latitude": 45.55, "longitude": 18.68,
+                     "time_zone": "Europe/Zagreb"},
+        "country": {"iso_code": "HR", "names": {"en": "Croatia"}},
+        "city": {"names": {"en": "Osijek"}}})
+    assert geo["latitude"] == 45.55 and geo["longitude"] == 18.68
+    assert geo["country_code"] == "HR" and geo["city_name"] == "Osijek"
+    assert stat.geo_iz_zapisa(None) is None
+    assert stat.geo_iz_zapisa({}) is None
+
+
+def test_geo_tablica_jednom_po_ipu():
+    kod = open(os.path.join(KORIJEN, "migracije",
+                            "018_ip_geolokacija.sql"),
+               encoding="utf-8").read()
+    assert "ip_geolocation" in kod and "PRIMARY KEY" in kod
+    skripta = open(os.path.join(KORIJEN, "scripts",
+                                "statistika_domene.py"),
+                   encoding="utf-8").read()
+    assert "ON CONFLICT (ip_address) DO NOTHING" in skripta

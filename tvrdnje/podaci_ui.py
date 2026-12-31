@@ -610,6 +610,19 @@ def _panel_statistike_domene(domena, lang):
             ("stat_ipv4", domena.get("ipv4_address")),
             ("stat_ipv6", domena.get("ipv6_address")),
         ]),
+        ("stat_geo", [
+            ("stat_geo_ip", domena.get("geo_ip")),
+            ("stat_geo_lat", domena.get("geo_latitude")),
+            ("stat_geo_lon", domena.get("geo_longitude")),
+            ("stat_geo_drzava", " ".join(x for x in (
+                domena.get("geo_country_name"),
+                f"({domena['geo_country_code']})"
+                if domena.get("geo_country_code") else None) if x) or None),
+            ("stat_geo_grad", domena.get("geo_city_name")),
+            ("stat_geo_zona", domena.get("geo_time_zone")),
+            ("stat_geo_izvor", domena.get("geo_source")
+             if domena.get("geo_latitude") is not None else None),
+        ]),
         ("stat_whois", [
             ("stat_registrirano", domena.get("registered_at_carnet")),
             ("stat_tip_registranta", domena.get("registrant_type")),

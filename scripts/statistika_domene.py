@@ -15,6 +15,95 @@ from datetime import datetime, timezone
 
 DB = os.environ.get("DATABASE_URL", "dbname=praprod_db user=praprod host=127.0.0.1")
 DNS_POSLUZITELJ = os.environ.get("PRAprod_DNS", "1.1.1.1")
+# Geolokacija IP-a (ADR 0059): lokalna DB-IP City Lite .mmdb baza
+# (CC BY 4.0, ops/preuzmi-geo-bazu.sh), jednom po IP-u u
+# ip_geolocation — puno domena dijeli isti IP.
+GEO_BAZA = os.environ.get("PRAPROD_GEO_BAZA",
+                          "/opt/praprod/geo/dbip-city-lite.mmdb")
+_geo_citac = None
+_geo_pokusano = False
+
+
+def geo_citac():
+    global _geo_citac, _geo_pokusano
+    if not _geo_pokusano:
+        _geo_pokusano = True
+        try:
+            import maxminddb
+            _geo_citac = maxminddb.open_database(GEO_BAZA)
+        except Exception as greska:  # nema baze/paketa: geo se preskace
+            print(f"geo baza nedostupna ({GEO_BAZA}): {greska}", flush=True)
+    return _geo_citac
+
+
+def geo_iz_zapisa(zapis):
+    """DB-IP/MaxMind zapis -> polja ip_geolocation (ili None)."""
+    if not zapis:
+        return None
+    lokacija = zapis.get("location") or {}
+    drzava = zapis.get("country") or {}
+    grad = zapis.get("city") or {}
+    if lokacija.get("latitude") is None and not drzava.get("iso_code"):
+        return None
+    return {
+        "latitude": lokacija.get("latitude"),
+        "longitude": lokacija.get("longitude"),
+        "country_code": drzava.get("iso_code"),
+        "country_name": (drzava.get("names") or {}).get("en"),
+        "city_name": (grad.get("names") or {}).get("en"),
+        "time_zone": lokacija.get("time_zone"),
+    }
+
+
+def upisi_geolokaciju(conn, ip):
+    """Jednom po IP-u: vec poznat IP se ne dira (dijele ga domene)."""
+    if not ip:
+        return False
+    postoji = conn.execute(
+        "SELECT 1 FROM ip_geolocation WHERE ip_address = %s::inet",
+        (str(ip),)).fetchone()
+    if postoji:
+        return False
+    citac = geo_citac()
+    if citac is None:
+        return False
+    try:
+        geo = geo_iz_zapisa(citac.get(str(ip)))
+    except Exception:
+        geo = None
+    if geo is None:
+        # nepoznat IP: zabiljezi pokusaj da se ne vrti svaki ciklus
+        geo = {"latitude": None, "longitude": None, "country_code": None,
+               "country_name": None, "city_name": None, "time_zone": None}
+    conn.execute(
+        """INSERT INTO ip_geolocation
+             (ip_address, latitude, longitude, country_code, country_name,
+              city_name, time_zone)
+           VALUES (%s::inet, %s, %s, %s, %s, %s, %s)
+           ON CONFLICT (ip_address) DO NOTHING""",
+        (str(ip), geo["latitude"], geo["longitude"], geo["country_code"],
+         geo["country_name"], geo["city_name"], geo["time_zone"]))
+    return True
+
+
+def dopuni_geolokacije(conn, limit=200):
+    """Postojeci IP-ovi domena (ne pauzirano/nacrt) bez geo zapisa."""
+    redovi = conn.execute(
+        """SELECT DISTINCT ip FROM (
+             SELECT cd.ipv4_address AS ip FROM crawling_domain cd
+             JOIN crawling c ON c.id = cd.crawling_id
+                  AND c.status NOT IN ('paused','draft')
+             WHERE cd.ipv4_address IS NOT NULL
+             UNION
+             SELECT cd.ipv6_address FROM crawling_domain cd
+             JOIN crawling c ON c.id = cd.crawling_id
+                  AND c.status NOT IN ('paused','draft')
+             WHERE cd.ipv6_address IS NOT NULL) s
+           WHERE NOT EXISTS (SELECT 1 FROM ip_geolocation g
+                             WHERE g.ip_address = s.ip)
+           LIMIT %s""", (int(limit),)).fetchall()
+    return sum(1 for red in redovi
+               if upisi_geolokaciju(conn, red["ip"]))
 
 
 def host_domene(domainname, realurl, is_subdomain):
@@ -448,6 +537,8 @@ def obradi_domenu(conn, meta):
          dns["ns_records"], dns["mx_records"], dns["txt_records"],
          dns["spf_record"], dns["dmarc_record"], dns["dnssec_enabled"],
          ips, meta["id"]))
+    upisi_geolokaciju(conn, ipv4)
+    upisi_geolokaciju(conn, ipv6)
     return host
 
 
@@ -463,6 +554,10 @@ def obradi_batch(limit=20):
             conn.commit()
             obradjeno += 1
             print(f"domena {meta['id']} {host}: statistika upisana", flush=True)
+        novih_geo = dopuni_geolokacije(conn)
+        if novih_geo:
+            conn.commit()
+            print(f"geolokacija: {novih_geo} novih IP-ova", flush=True)
     return obradjeno
 
 
