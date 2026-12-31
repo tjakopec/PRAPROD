@@ -177,7 +177,10 @@ def lokacije_pobiranja(conn, ids):
     """Lokacije poslužitelja za kartu pobiranja (ADR 0060/0061):
     geolokacija je jednom po IP-u (ADR 0059), ovdje se grupira po
     koordinatama; "posluzitelja" = različitih IP adresa na lokaciji,
-    "domena" = zapisa domena/poddomena koji na nju pokazuju.
+    "domena" = zapisa domena/poddomena koji na nju pokazuju,
+    "domene_popis" = nazivi tih domena/poddomena (ADR 0066, za
+    popis na klik kruga karte i modalni panel "Vidi sve").
+    Spojeni alias poslovi (alias_of_id) ne broje se ni ne navode.
     Vraća {crawling_id: [lokacija, ...]}."""
     lokacije = {}
     if not ids:
@@ -187,11 +190,18 @@ def lokacije_pobiranja(conn, ids):
             "SELECT cd.crawling_id, geo.latitude, geo.longitude, "
             "geo.city_name, geo.country_code, geo.country_name, "
             "count(DISTINCT geo.ip_address) AS posluzitelja, "
-            "count(DISTINCT cd.id) AS domena "
+            "count(DISTINCT cd.id) AS domena, "
+            "array_agg(DISTINCT COALESCE(NULLIF(cd.normalized_host, ''), "
+            + _HOST_SQL + ") ORDER BY COALESCE("
+            "NULLIF(cd.normalized_host, ''), " + _HOST_SQL + ")) "
+            "AS domene_popis "
             "FROM crawling_domain cd "
+            "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+            "JOIN domains d ON d.id = dh.domain_id "
             "JOIN ip_geolocation geo ON geo.ip_address = "
             "COALESCE(cd.ipv4_address, cd.ipv6_address) "
             "WHERE cd.crawling_id = ANY(%s) "
+            "AND cd.alias_of_id IS NULL "
             "AND geo.latitude IS NOT NULL "
             "AND geo.longitude IS NOT NULL "
             "GROUP BY cd.crawling_id, geo.latitude, geo.longitude, "

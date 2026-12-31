@@ -385,7 +385,10 @@ def _karta_lokacije(c):
             continue
         lokacije.append({**lok, "lat": lat, "lon": lon,
                          "posluzitelja": int(lok.get("posluzitelja") or 0),
-                         "domena": int(lok.get("domena") or 0)})
+                         "domena": int(lok.get("domena") or 0),
+                         "domene_popis": [str(d) for d in
+                                          lok.get("domene_popis") or []
+                                          if d]})
     return lokacije
 
 
@@ -394,7 +397,10 @@ def _karta_leaflet(lokacije, lang):
     lokalnih asseta (tvrdnje/static/leaflet-1.9.4), plocice
     OpenStreetMap; tocke s oznakama gradova, boja i velicina prema
     broju posluzitelja na lokaciji (ADR 0060). Popis lokacija ispod
-    karte ostaje i bez JavaScripta."""
+    karte ostaje i bez JavaScripta. Klik na krug pokazuje domene/
+    poddomene lokacije (do tri); vise od tri ima poveznicu
+    "Vidi sve" koja otvara modalni panel s cijelim popisom i
+    nazivom lokacije u zaglavlju (ADR 0066)."""
     najvise = max(l["posluzitelja"] for l in lokacije) or 1
     podaci = []
     redovi = []
@@ -407,18 +413,21 @@ def _karta_leaflet(lokacije, lang):
                 f'{broj(lok["domena"], lang)} '
                 f'{i18n.t("karta_domena_broj", lang)} '
                 f'({lok["lat"]:.5f}, {lok["lon"]:.5f})')
+        mjesto_puno = ", ".join(
+            str(v) for v in (lok.get("city_name"),
+                             lok.get("country_name")
+                             or lok.get("country_code")) if v)
         podaci.append({
             "lat": lok["lat"], "lon": lok["lon"],
+            "naziv": mjesto_puno or mjesto or "—",
+            "domene": lok["domene_popis"],
+            "vidi_sve": i18n.t("karta_vidi_sve", lang),
             "boja": _karta_boja(lok["posluzitelja"], najvise),
             "polumjer": round(10 + 18 * math.sqrt(
                 lok["posluzitelja"] / najvise), 1),
             "oznaka": (f'{mjesto} · {broj(lok["posluzitelja"], lang)}'
                        if mjesto else ""),
             "opis": opis})
-        mjesto_puno = ", ".join(
-            str(v) for v in (lok.get("city_name"),
-                             lok.get("country_name")
-                             or lok.get("country_code")) if v)
         redovi.append(
             f'<li><span class="karta-tocka" '
             f'style="background:{_karta_boja(lok["posluzitelja"], najvise)}">'
@@ -438,6 +447,16 @@ def _karta_leaflet(lokacije, lang):
 <script type="application/json" id="karta-podaci">{json_podaci}</script>
 <script src="/static/leaflet-1.9.4/leaflet.js"></script>
 <script src="/static/karta-posluzitelja.js"></script>
+<div id="karta-modal" class="karta-modal" hidden role="dialog"
+ aria-modal="true" aria-labelledby="karta-modal-naziv">
+<div class="karta-modal-panel">
+<header class="karta-modal-zaglavlje">
+<h2 id="karta-modal-naziv"></h2>
+<button type="button" id="karta-modal-zatvori" class="gumb-odustani"
+ aria-label="{e(i18n.t("karta_zatvori", lang))}">×</button>
+</header>
+<ul id="karta-modal-popis" class="karta-modal-popis"></ul>
+</div></div>
 <p class="karta-legenda">{i18n.t("karta_manje", lang)} {legenda}
 {i18n.t("karta_vise", lang)}</p>
 <ul class="karta-lokacije">{''.join(redovi)}</ul>"""

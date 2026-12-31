@@ -209,3 +209,16 @@ justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:center}
 .srv-celija-traka{min-width:150px}.srv-celija-traka .srv-traka{margin:0 0 .2rem}
 td.broj,th.broj{text-align:right;font-variant-numeric:tabular-nums}
 .srv-gpu+.srv-gpu{border-top:2px solid #e8e9ea;margin-top:1rem;padding-top:.4rem}
+.karta-popup-domene{list-style:none;margin:.5rem 0;padding:0}
+.karta-popup-domene li{padding:.15rem 0;border-top:1px solid #e8e9ea}
+.karta-vidi-sve{font-weight:700}
+.karta-modal{position:fixed;inset:0;background:rgba(38,40,42,.55);z-index:1000;
+display:flex;align-items:center;justify-content:center;padding:1rem}
+.karta-modal[hidden]{display:none}
+.karta-modal-panel{background:#fff;border-radius:14px;max-width:560px;width:100%;
+max-height:85vh;overflow:auto;padding:1.2rem 1.4rem;box-shadow:0 12px 40px rgba(0,0,0,.3)}
+.karta-modal-zaglavlje{display:flex;align-items:center;justify-content:space-between;
+gap:1rem;border-bottom:2px solid #cc2229;padding-bottom:.6rem;margin-bottom:.6rem}
+.karta-modal-zaglavlje h2{margin:0;font-size:1.4rem}
+.karta-modal-popis{list-style:none;margin:0;padding:0}
+.karta-modal-popis li{padding:.35rem 0;border-top:1px solid #e8e9ea}

@@ -25,3 +25,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0063 Upravljač opterećenja (autoscaler, cilj ~80 % CPU)
 - 0064 Poslužitelj: gumb „Izmjeri sada“
 - 0065 Alias se ne pobire dvaput u istom pobiranju (spajanje poslova, normalizacija bez www)
+- 0066 Karta poslužitelja: popis domena lokacije i modal „Vidi sve“

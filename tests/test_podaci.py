@@ -292,10 +292,13 @@ def test_karta_posluzitelja_siroki_zaslon_hr_en():
     lokacije = [
         {"latitude": "45.79240", "longitude": "15.96940",
          "city_name": "Zagreb", "country_code": "HR",
-         "country_name": "Croatia", "posluzitelja": 12, "domena": 30},
+         "country_name": "Croatia", "posluzitelja": 12, "domena": 30,
+         "domene_popis": ["ffos.hr", "naklada.ffos.hr", "sokrat.ffos.hr",
+                          "unidu.hr", "www.unizg.hr"]},
         {"latitude": "45.32710", "longitude": "14.44220",
          "city_name": "Rijeka", "country_code": "HR",
-         "country_name": "Croatia", "posluzitelja": 2, "domena": 3}]
+         "country_name": "Croatia", "posluzitelja": 2, "domena": 3,
+         "domene_popis": ["uniri.hr", "medri.uniri.hr"]}]
     rez = _rez([{"id": 16, "name": "Sva HR sveučilišta", "description": None,
                  "status": "active", "levels_crawling": 2,
                  "startdate": "2026-12-31 09:21", "enddate": None,
@@ -324,8 +327,23 @@ def test_karta_posluzitelja_siroki_zaslon_hr_en():
     assert "12 poslužitelja" in hr and "manje" in hr and "više" in hr
     # najvise posluzitelja = najtamnija boja, manje = svjetlija
     assert "#8f161c" in hr and "#e88a8d" in hr
+    # ADR 0066: klik na krug -> domene lokacije; vise od tri ima
+    # "Vidi sve" i modalni panel s nazivom lokacije u zaglavlju
+    assert '"naziv": "Zagreb, Croatia"' in hr
+    assert '"domene": ["ffos.hr", "naklada.ffos.hr"' in hr
+    assert '"vidi_sve": "Vidi sve"' in hr
+    assert 'id="karta-modal"' in hr and 'role="dialog"' in hr
+    assert 'id="karta-modal-naziv"' in hr
+    assert 'id="karta-modal-popis"' in hr
+    assert 'aria-label="Zatvori"' in hr
+    js = open("tvrdnje/static/karta-posluzitelja.js",
+              encoding="utf-8").read()
+    assert "domene.slice(0, 3)" in js and "domene.length > 3" in js
+    assert "otvoriModal" in js and "modalNaziv.textContent" in js
     en = ui.prikazi_kartu("en", pobiranje, lokacije)
     assert "Server map" in en and "12 servers" in en
+    assert '"vidi_sve": "See all"' in en
+    assert 'aria-label="Close"' in en
     # bez lokacija: poruka na zaslonu
     hr = ui.prikazi_kartu("hr", pobiranje, [])
     assert "Još nema geolokacija" in hr
