@@ -261,24 +261,17 @@ def main():
     url = os.environ.get("DATABASE_URL")
     if url:
         import psycopg
+        import sys
+        # cron pokreće skriptu iz korijena repozitorija, ali sys.path[0]
+        # je scripts/; API sloj je u korijenu (isti upis kao gumb u UI-ju)
+        korijen = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if korijen not in sys.path:
+            sys.path.insert(0, korijen)
+        from api.upravljanje import spremi_mjerenje_servera
         with psycopg.connect(url) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO server_metric (hostname, uptime_s, cpu_percent, "
-                    "load1, load5, load15, ram_total_bytes, ram_used_bytes, "
-                    "swap_total_bytes, swap_used_bytes, disk, gpu, models, "
-                    "ai_activity, services, cron, network) VALUES "
-                    "(%(hostname)s,%(uptime_s)s,%(cpu_percent)s,%(load1)s,"
-                    "%(load5)s,%(load15)s,%(ram_total_bytes)s,%(ram_used_bytes)s,"
-                    "%(swap_total_bytes)s,%(swap_used_bytes)s,%(disk)s,%(gpu)s,"
-                    "%(models)s,%(ai_activity)s,%(services)s,%(cron)s,%(network)s) "
-                    "RETURNING id, measured_at",
-                    {k: (json.dumps(v) if isinstance(v, (dict, list)) else v)
-                     for k, v in mjerenje.items()})
-                red = cur.fetchone()
-            conn.commit()
-        mjerenje["id"] = red[0]
-        mjerenje["measured_at"] = str(red[1])
+            spremljeno = spremi_mjerenje_servera(conn, mjerenje, actor="cron")
+        mjerenje["id"] = spremljeno["id"]
+        mjerenje["measured_at"] = str(spremljeno["measured_at"])
     print(json.dumps(mjerenje, ensure_ascii=False))
     return 0
 

@@ -81,3 +81,47 @@ def test_brisanje_pobiranja_u_sucelju():
                     "document_text", "text_chunk", "claim_evidence",
                     "upravljanje_log"):
         assert tablica in api_tekst
+
+
+def test_spremi_mjerenje_servera_upis_i_log():
+    import json
+
+    from api.upravljanje import spremi_mjerenje_servera
+
+    izvrseno = []
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, parametri):
+            izvrseno.append((sql, parametri))
+
+        def fetchone(self):
+            return (42, "2026-12-31 15:35:00")
+
+    class Veza:
+        committed = False
+
+        def cursor(self):
+            return Cursor()
+
+        def commit(self):
+            self.committed = True
+
+    veza = Veza()
+    rez = spremi_mjerenje_servera(
+        veza, {"hostname": "ffosai", "cpu_percent": 81.5,
+               "disk": {"particije": []}, "gpu": []}, actor="jakopec")
+    assert rez == {"id": 42, "measured_at": "2026-12-31 15:35:00"}
+    assert veza.committed
+    sql, parametri = izvrseno[0]
+    assert "INSERT INTO server_metric" in sql
+    assert parametri["hostname"] == "ffosai"
+    assert json.loads(parametri["disk"]) == {"particije": []}
+    log_sql, log_parametri = izvrseno[1]
+    assert "upravljanje_log" in log_sql
+    assert log_parametri[:4] == ("jakopec", "measure", "server_metric", 42)

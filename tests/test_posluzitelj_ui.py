@@ -84,3 +84,44 @@ def test_greske_samo_bez_podatka():
     assert "nvidia-smi nedostupan" in html
     assert "prvi kandidat pao" not in html  # vLLM popis postoji
     assert "nema podatka" in html
+
+
+def test_gumb_izmjeri_sada_hr_en_i_bez_mjerenja():
+    hr = ui.prikaz_posluzitelja(ZADNJE, POVIJEST, {}, "hr")
+    assert 'action="/upravljanje/posluzitelj-izmjeri"' in hr
+    assert "Izmjeri sada" in hr and "Mjerenje u tijeku" in hr
+    en = ui.prikaz_posluzitelja(ZADNJE, POVIJEST, {}, "en")
+    assert "Measure now" in en and "Measuring" in en
+    bez = ui.prikaz_posluzitelja({}, POVIJEST, {}, "hr")
+    assert "Izmjeri sada" in bez
+
+
+def test_izmjeri_sada_mjeri_pa_sprema_s_actorom(monkeypatch):
+    spremljeno = {}
+
+    class Spoj:
+        def __enter__(self):
+            return "veza"
+
+        def __exit__(self, *args):
+            return False
+
+    def spremi(conn, mjerenje, actor):
+        spremljeno.update(conn=conn, mjerenje=mjerenje, actor=actor)
+        return {"id": 7, "measured_at": "2026-12-31 15:35:00"}
+
+    monkeypatch.setattr(ui.api, "spremi_mjerenje_servera", spremi)
+    rez = ui.izmjeri_posluzitelj_sada(
+        "jakopec", spoj=Spoj, izmjeri=lambda: {"hostname": "ffosai"})
+    assert rez["id"] == 7
+    assert spremljeno == {"conn": "veza", "mjerenje": {"hostname": "ffosai"},
+                          "actor": "jakopec"}
+
+
+def test_akcija_izmjeri_vraca_na_posluzitelj(monkeypatch):
+    pozvano = []
+    monkeypatch.setattr(ui, "izmjeri_posluzitelj_sada",
+                        lambda actor: pozvano.append(actor))
+    assert ui.obradi_akciju("posluzitelj-izmjeri", {}, "jakopec") == \
+        "/posluzitelj"
+    assert pozvano == ["jakopec"]

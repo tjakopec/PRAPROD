@@ -22,3 +22,5 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0060 Karta poslužitelja na panelu pobiranja (show/hide, skrivena)
 - 0061 Karta poslužitelja u novom programu na širokom zaslonu
 - 0062 Karta poslužitelja: Leaflet iz lokalnih asseta
+- 0063 Upravljač opterećenja (autoscaler, cilj ~80 % CPU)
+- 0064 Poslužitelj: gumb „Izmjeri sada“

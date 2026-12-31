@@ -1134,6 +1134,34 @@ def upsert_expert(conn, slug, full_name, area=None, is_admin=False,
 
 
 # ---------------------------------------------------------------- poslužitelj
+def spremi_mjerenje_servera(conn, mjerenje, actor="sustav"):
+    """Spremi jedno mjerenje poslužitelja i zabilježi tko ga je pokrenuo.
+
+    Isti upis koriste cron (`scripts/mjerenje_servera.py`) i gumb
+    „Izmjeri sada“ na ekranu Poslužitelj (ADR 0064), da se ručno i
+    automatsko mjerenje ne razilaze.
+    """
+    stupci = ("hostname", "uptime_s", "cpu_percent", "load1", "load5",
+              "load15", "ram_total_bytes", "ram_used_bytes",
+              "swap_total_bytes", "swap_used_bytes", "disk", "gpu",
+              "models", "ai_activity", "services", "cron", "network")
+    vrijednosti = {
+        k: (json.dumps(mjerenje.get(k), ensure_ascii=False)
+            if isinstance(mjerenje.get(k), (dict, list))
+            else mjerenje.get(k))
+        for k in stupci}
+    with conn.cursor() as cur:
+        cur.execute(
+            f"INSERT INTO server_metric ({', '.join(stupci)}) VALUES "
+            f"({', '.join('%(' + k + ')s' for k in stupci)}) "
+            "RETURNING id, measured_at", vrijednosti)
+        metric_id, measured_at = cur.fetchone()
+        _log(cur, actor, "measure", "server_metric", metric_id,
+             {"hostname": mjerenje.get("hostname")})
+    conn.commit()
+    return {"id": metric_id, "measured_at": measured_at}
+
+
 def latest_server_metric(conn, hostname=None):
     """Zadnje mjerenje za ekran Poslužitelj (uživo)."""
     uvjet, parametri = "", []

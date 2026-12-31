@@ -481,6 +481,30 @@ def _srv_json(v, zadano):
     return v if isinstance(v, (dict, list)) else zadano
 
 
+def izmjeri_posluzitelj_sada(actor, spoj=None, izmjeri=None):
+    """Gumb „Izmjeri sada“ (ADR 0064): isto mjerenje kao cron, odmah.
+
+    Mjeri se prije otvaranja veze na bazu (mjerenje traje nekoliko
+    sekundi: uzorak CPU-a, GPU, servisi, direktoriji), pa se rezultat
+    sprema istim API upisom kao cron i bilježi u upravljanje_log.
+    """
+    if izmjeri is None:
+        from scripts.mjerenje_servera import izmjeri as izmjeri
+    mjerenje = izmjeri()
+    spoj = spoj or _spoji
+    with spoj() as conn:
+        return api.spremi_mjerenje_servera(conn, mjerenje, actor=actor)
+
+
+def _srv_gumb_izmjeri(lang):
+    t = lambda k: i18n.t(k, lang)  # noqa: E731
+    return (f'<form method="post" action="/upravljanje/posluzitelj-izmjeri" '
+            f'style="display:inline-block;margin:0 0 1rem" '
+            f'onsubmit="var g=this.querySelector(\'button\');'
+            f'g.disabled=true;g.textContent=\'{t("srv_mjerenje_u_tijeku")}\'">'
+            f'<button type="submit">{t("srv_izmjeri_sada")}</button></form>')
+
+
 def prikaz_posluzitelja(zadnje, povijest, par, lang):
     """Poslužitelj (ADR 0047): sažetak gore, cjeline u panelima.
 
@@ -491,6 +515,7 @@ def prikaz_posluzitelja(zadnje, povijest, par, lang):
     t = lambda k: i18n.t(k, lang)  # noqa: E731
     if not zadnje:
         return (f'<h1>{t("nav_posluzitelj")}</h1>'
+                f'{_srv_gumb_izmjeri(lang)}'
                 f'<section class="panel"><p>{t("srv_nema_mjerenja")}</p>'
                 f'</section>')
     disk = _srv_json(zadnje.get("disk"), {})
@@ -666,6 +691,7 @@ def prikaz_posluzitelja(zadnje, povijest, par, lang):
 <p class="meta"><strong>{e(zadnje.get("hostname", ""))}</strong> ·
 {t("srv_zadnje_mjerenje")}: {e(str(zadnje.get("measured_at", ""))[:16])} ·
 {t("srv_uptime")}: {_srv_uptime(zadnje.get("uptime_s"), lang)}</p>
+{_srv_gumb_izmjeri(lang)}
 <div class="kartice srv-kartice">{kartice}</div>
 <div class="srv-mreza">
 {_srv_panel(t("srv_cpu_ram"), cpu_ram)}
@@ -750,6 +776,10 @@ def obradi_akciju(akcija, podaci, actor):
         if datoteka:
             parovi += api.parsiraj_domene(datoteka[1], datoteka[0])
         return parovi
+
+    if akcija == "posluzitelj-izmjeri":
+        izmjeri_posluzitelj_sada(actor)
+        return "/posluzitelj"
 
     with _spoji() as conn:
         if akcija == "val-novi":
