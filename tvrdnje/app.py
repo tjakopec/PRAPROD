@@ -176,7 +176,7 @@ def tvrdnje_iz_baze(pobiranje_id=None):
         from psycopg.rows import dict_row
         with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
             redovi = conn.execute(
-                "SELECT cl.legacy_id AS id, cl.area AS podrucje, "
+                "SELECT COALESCE(cl.legacy_id, cl.id) AS id, cl.area AS podrucje, "
                 "cl.domain_name AS domena, cl.url, cl.claim_text AS tvrdnja, "
                 "cl.evidence_text AS dokaz, cl.source AS izvor_tip, "
                 "e.slug AS strucnjak, e.full_name AS strucnjak_ime, "
@@ -188,7 +188,7 @@ def tvrdnje_iz_baze(pobiranje_id=None):
                 "LEFT JOIN domain_category kat ON kat.id = cd.category_id "
                 "WHERE cl.status <> 'withdrawn' "
                 "AND (%s::int IS NULL OR cl.crawling_id = %s) "
-                "ORDER BY cl.legacy_id", (pobiranje_id, pobiranje_id)).fetchall()
+                "ORDER BY COALESCE(cl.legacy_id, cl.id)", (pobiranje_id, pobiranje_id)).fetchall()
         return [dict(r) for r in redovi]
     except Exception:
         return []
@@ -235,7 +235,7 @@ def odgovori_iz_baze():
         rez = {}
         with psycopg.connect(DATABASE_URL) as conn:
             for tid, slug, odluka, ispravak, ts in conn.execute(
-                    "SELECT cl.legacy_id, e.slug, ca.decision, "
+                    "SELECT COALESCE(cl.legacy_id, cl.id), e.slug, ca.decision, "
                     "ca.correction_text, ca.updated_at FROM claim_answer ca "
                     "JOIN claim cl ON cl.id = ca.claim_id "
                     "JOIN expert e ON e.id = ca.expert_id"):
@@ -1830,8 +1830,7 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
         try:
             tid = int(id_tekst)
         except ValueError:
-            self._posalji("Nema", 404)
-            return
+            tid = None
         rez = filtriraj(sve, odg, par.get("q", ""), par.get("status", ""),
                         par.get("podrucje", ""), par.get("kategorija", ""),
                         par.get("strucnjak", "") if je_admin(slug) else "")
@@ -1840,7 +1839,13 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
         # sve je već suženo na paket prijavljenog (admin: sve) -> tuđa tvrdnja 404
         t = next((x for x in sve if x["id"] == tid), None)
         if t is None:
-            self._posalji("Nema", 404)
+            lang = self._jezik()
+            self._posalji(self._okvir(
+                slug, i18n.t("tvrdnja_nema", lang),
+                f"<h1>{i18n.t('tvrdnja_nema', lang)}</h1>"
+                f"<p>{i18n.t('tvrdnja_nema_opis', lang)}</p>"
+                f'<p><a href="/tvrdnje">{i18n.t("nav_tvrdnje", lang)}</a></p>',
+                "/tvrdnje", sve, odg), 404)
             return
         i = [x["id"] for x in rez].index(tid)
         kontekst = upit({k: par.get(k, "") for k in
@@ -2566,15 +2571,17 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
                     conn.execute(
                         "INSERT INTO claim_answer (claim_id, expert_id, "
                         "decision, correction_text) SELECT cl.id, e.id, %s, %s "
-                        "FROM claim cl, expert e WHERE cl.legacy_id = %s "
-                        "AND e.slug = %s ON CONFLICT (claim_id, expert_id) "
+                        "FROM claim cl, expert e WHERE "
+                        "(cl.legacy_id = %s OR (cl.legacy_id IS NULL "
+                        "AND cl.id = %s)) AND e.slug = %s ON CONFLICT (claim_id, expert_id) "
                         "DO UPDATE SET decision = EXCLUDED.decision, "
                         "correction_text = EXCLUDED.correction_text, "
                         "updated_at = CURRENT_TIMESTAMP",
-                        (odluka, ispravak, tid, slug))
+                        (odluka, ispravak, tid, tid, slug))
                     conn.execute(
                         "UPDATE claim SET status = 'answered' "
-                        "WHERE legacy_id = %s", (tid,))
+                        "WHERE legacy_id = %s OR (legacy_id IS NULL "
+                        "AND id = %s)", (tid, tid))
             except Exception:
                 pass
             c = baza()
