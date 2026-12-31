@@ -391,7 +391,15 @@ def tld_i_tip(host):
 
 # --------------------------------------------------------------- DNS
 TIPOVI = {"A": 1, "NS": 2, "MX": 15, "TXT": 16, "AAAA": 28, "DS": 43,
-          "RRSIG": 46, "DNSKEY": 48}
+          "RRSIG": 46, "DNSKEY": 48, "CAA": 257}
+
+# Uobičajeni DKIM selektori (ADR 0099): selektor se izvana ne može
+# otkriti pa se ispituju nazivi koje koriste veliki pružatelji pošte.
+# Nepostojanje među njima ne dokazuje da DKIM ne postoji.
+DKIM_SELEKTORI = ("default", "google", "selector1", "selector2",
+                  "s1", "s2", "dkim", "mail", "k1", "k2", "mandrill",
+                  "sendgrid", "mailjet", "pm", "protonmail", "zoho",
+                  "everlytickey1", "everlytickey2", "sig1", "smtp")
 
 
 def _ime_u_paket(ime):
@@ -459,30 +467,90 @@ def dns_upit(ime, tip, posuzitelj=None, timeout=3.0):
                     dijelovi.append(rdata[i + 1:i + 1 + n].decode("utf-8", "replace"))
                     i += 1 + n
                 rez.append("".join(dijelovi))
+            elif tip == "CAA" and rdlen > 2:
+                # flags(1) + tag duljina(1) + tag + vrijednost
+                tag_len = rdata[1]
+                tag = rdata[2:2 + tag_len].decode("utf-8", "replace")
+                vrijednost = rdata[2 + tag_len:].decode("utf-8", "replace")
+                rez.append(f'{rdata[0]} {tag} "{vrijednost}"')
             else:
                 rez.append(rdata.hex())
         poz += rdlen
     return rez
 
 
-def dns_podaci(host):
+def nadredena_domena(host):
+    """Registrirana domena za nasljeđivanje DMARC-a: zadnje dvije
+    oznake, tri za com.hr/from.hr/iz.hr i slične javne sufikse."""
+    dijelovi = (host or "").split(".")
+    if len(dijelovi) > 2 and ".".join(dijelovi[-2:]) in (
+            "com.hr", "from.hr", "iz.hr", "name.hr"):
+        return ".".join(dijelovi[-3:])
+    return ".".join(dijelovi[-2:]) if len(dijelovi) > 2 else host
+
+
+def _txt_zapis(sigurno, ime, pocetak):
+    return next((t for t in sigurno(ime, "TXT")
+                 if t.lower().startswith(pocetak)), None)
+
+
+def _mta_sts_policy(host, dohvat=None):
+    """Policy datoteka https://mta-sts.<host>/.well-known/mta-sts.txt
+    (RFC 8461): najviše 4 kB teksta, greška = None (nalaz, ne pad)."""
+    dohvat = dohvat or urllib.request.urlopen
+    try:
+        zahtjev = urllib.request.Request(
+            f"https://mta-sts.{host}/.well-known/mta-sts.txt",
+            headers={"User-Agent": "PRAPROD/1.0"})
+        with dohvat(zahtjev, timeout=5) as odgovor:
+            tijelo = odgovor.read(4096)
+        tekst = tijelo.decode("utf-8", "replace").strip()
+        return tekst if "version:" in tekst.lower() else None
+    except Exception:
+        return None
+
+
+def dns_posta_podaci(host, sigurno, dohvat_policy=None):
+    """DNS sigurnost pošte (ADR 0099): DKIM selektori, MTA-STS,
+    TLS-RPT, BIMI i CAA. DMARC se nasljeđuje s registrirane domene
+    kad poddomena nema vlastiti zapis (RFC 7489)."""
+    dmarc = _txt_zapis(sigurno, f"_dmarc.{host}", "v=dmarc1")
+    nadredena = nadredena_domena(host)
+    if not dmarc and nadredena != host:
+        dmarc = _txt_zapis(sigurno, f"_dmarc.{nadredena}", "v=dmarc1")
+    dkim = [s for s in DKIM_SELEKTORI
+            if any("v=dkim1" in t.lower() or "p=" in t.lower()
+                   for t in sigurno(f"{s}._domainkey.{host}", "TXT"))]
+    mta_sts = _txt_zapis(sigurno, f"_mta-sts.{host}", "v=stsv1")
+    return {
+        "dmarc_record": dmarc,
+        "dkim_selectors": dkim,
+        "mta_sts_record": mta_sts,
+        "mta_sts_policy": (_mta_sts_policy(host, dohvat_policy)
+                           if mta_sts else None),
+        "tls_rpt_record": _txt_zapis(sigurno, f"_smtp._tls.{host}", "v=tlsrptv1"),
+        "bimi_record": _txt_zapis(sigurno, f"default._bimi.{host}", "v=bimi1"),
+        "caa_records": sorted(sigurno(host, "CAA")),
+    }
+
+
+def dns_podaci(host, dohvat_policy=None):
     def sigurno(ime, tip):
         try:
             return dns_upit(ime, tip)
         except Exception:
             return []
     txt = sigurno(host, "TXT")
-    dmarc = [t for t in sigurno(f"_dmarc.{host}", "TXT")
-             if t.lower().startswith("v=dmarc1")]
     ips = sigurno(host, "A") + sigurno(host, "AAAA")
+    posta = dns_posta_podaci(host, sigurno, dohvat_policy)
     return {
         "ns_records": sigurno(host, "NS"),
         "mx_records": sorted(sigurno(host, "MX")),
         "txt_records": txt,
         "spf_record": next((t for t in txt if t.lower().startswith("v=spf1")), None),
-        "dmarc_record": dmarc[0] if dmarc else None,
         "dnssec_enabled": bool(sigurno(host, "DS") or sigurno(host, "DNSKEY")),
         "resolved_ips": ips,
+        **posta,
     }
 
 
@@ -725,6 +793,7 @@ def mete(conn, limit=0):
              JOIN domains d ON d.id = dh.domain_id
              WHERE cd.status IN ('done','failed','blocked_robots','skipped')
                AND (cd.domain_stats_checked_at IS NULL
+                    OR cd.mail_security_checked_at IS NULL
                     OR cd.domain_stats_checked_at < cd.enddate
                     OR (cd.domain_stats_checked_at
                         < CURRENT_TIMESTAMP - interval '24 hours'
@@ -790,6 +859,10 @@ def obradi_domenu(conn, meta):
              whois_full_dump_jsonb = %s::jsonb,
              ns_records = %s, mx_records = %s, txt_records = %s,
              spf_record = %s, dmarc_record = %s, dnssec_enabled = %s,
+             dkim_selectors = %s, mta_sts_record = %s,
+             mta_sts_policy = %s, tls_rpt_record = %s,
+             bimi_record = %s, caa_records = %s,
+             mail_security_checked_at = CURRENT_TIMESTAMP,
              resolved_ips = %s, domain_stats_checked_at = CURRENT_TIMESTAMP
            WHERE id = %s""",
         (cloud_kod, skraceno(cloud_izvor, 30),
@@ -814,6 +887,9 @@ def obradi_domenu(conn, meta):
          whois.get("whois_full_dump_jsonb") or "{}",
          dns["ns_records"], dns["mx_records"], dns["txt_records"],
          dns["spf_record"], dns["dmarc_record"], dns["dnssec_enabled"],
+         dns.get("dkim_selectors") or [], dns.get("mta_sts_record"),
+         dns.get("mta_sts_policy"), dns.get("tls_rpt_record"),
+         dns.get("bimi_record"), dns.get("caa_records") or [],
          ips, meta["id"]))
     upisi_geolokaciju(conn, ipv4)
     upisi_geolokaciju(conn, ipv6)

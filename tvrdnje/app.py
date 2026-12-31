@@ -46,12 +46,13 @@ try:
     import poslovi_ploca
     import podaci_ui
     import uloge
+    import dns_posta_procjena
     import postkvantna_procjena
 except ImportError:  # pokretanje iz korijena repozitorija (testovi)
     from tvrdnje import (saml_prijava, ldap_prijava, branding, i18n,
                          upravljanje_ui,
                          poslovi_ploca, podaci_ui, uloge,
-                         postkvantna_procjena)
+                         dns_posta_procjena, postkvantna_procjena)
 
 # Stil sucelja je vanjska datoteka (ADR 0025); hash u poveznici znaci
 # da promjena sadrzaja automatski daje novi URL, pa cache smije biti dug.
@@ -1015,6 +1016,8 @@ JAVNI_TEKST = {
   "pq": "Postkvantna spremnost", "pq_mjereno": "Izmjereno poslužitelja",
   "pq_podrzano": "Podržava postkvantnu grupu",
   "pq_ocjene": "Ocjene domena", "pq_slabe": "Najčešće slabe točke",
+  "posta": "DNS sigurnost pošte", "posta_mjereno": "Izmjereno domena",
+  "posta_ocjene": "Ocjene domena", "posta_slabe": "Najčešće slabe točke",
   "w3c": "W3C valjanost", "w3c_provjereno": "Provjereno stranica",
   "w3c_html": "HTML bez grešaka", "w3c_css": "CSS bez grešaka",
   "lh": "Lighthouse i WCAG",
@@ -1088,6 +1091,8 @@ JAVNI_TEKST = {
   "pq": "Post-quantum readiness", "pq_mjereno": "Servers measured",
   "pq_podrzano": "Supports a post-quantum group",
   "pq_ocjene": "Domain grades", "pq_slabe": "Most common weak points",
+  "posta": "Mail DNS security", "posta_mjereno": "Domains measured",
+  "posta_ocjene": "Domain grades", "posta_slabe": "Most common weak points",
   "w3c": "W3C validity", "w3c_provjereno": "Pages checked",
   "w3c_html": "HTML without errors", "w3c_css": "CSS without errors",
   "lh": "Lighthouse and WCAG",
@@ -1336,6 +1341,16 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                      "podrzano": sum(1 for r in pq_redovi
                                      if r.get("pq_supported"))}
             pq_agregat = postkvantna_procjena.agregat(pq_redovi)
+            posta_redovi = svi(
+                "SELECT cd.mx_records, cd.spf_record, cd.dmarc_record,"
+                " cd.dkim_selectors, cd.mta_sts_record, cd.mta_sts_policy,"
+                " cd.tls_rpt_record, cd.bimi_record, cd.caa_records,"
+                " cd.dnssec_enabled, cd.mail_security_checked_at"
+                " FROM crawling_domain cd"
+                " WHERE cd.crawling_id=%s AND cd.alias_of_id IS NULL"
+                " AND cd.mail_security_checked_at IS NOT NULL",
+                pobiranje_id)
+            posta_agregat = dns_posta_procjena.agregat(posta_redovi)
             w3c_st = jedan(
                 "SELECT count(*) AS provjereno,"
                 " count(*) FILTER (WHERE html_errors=0) AS html_valjano,"
@@ -1383,6 +1398,7 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
         "pq": {"mjereno": pq_st["mjereno"], "podrzano": pq_st["podrzano"],
                "ocjene": pq_agregat["ocjene"],
                "slabe_tocke": pq_agregat["slabe_tocke"]},
+        "posta": posta_agregat,
         "w3c": {"provjereno": w3c_st["provjereno"],
                 "html_valjano": w3c_st["html_valjano"],
                 "css_valjano": w3c_st["css_valjano"]},
@@ -1636,6 +1652,24 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
                    + (f'<p>{e(t["pq_slabe"])}:</p><ul>{slabe_tekst}</ul>'
                       if slabe_tekst else "")
                    + '</section>')
+    posta = podaci.get("posta") or {}
+    posta_html = ""
+    if posta.get("mjereno"):
+        posta_ocjene = ", ".join(
+            f'{e(dns_posta_procjena.OCJENE[k][lang])}: '
+            f'<strong>{broj(v)}</strong>'
+            for k, v in (posta.get("ocjene") or {}).items())
+        posta_slabe = "".join(
+            f'<li>{e(dns_posta_procjena.naslov_kriterija(s["kod"], lang))}: '
+            f'<strong>{broj(s["n"])}</strong></li>'
+            for s in (posta.get("slabe_tocke") or [])[:8])
+        posta_html = (f'<section class="panel javni-panel"><h3>{e(t["posta"])}</h3>'
+                      f'<p>{e(t["posta_mjereno"])}: <strong>{broj(posta["mjereno"])}</strong></p>'
+                      + (f'<p>{e(t["posta_ocjene"])}: {posta_ocjene}</p>'
+                         if posta_ocjene else "")
+                      + (f'<p>{e(t["posta_slabe"])}:</p><ul>{posta_slabe}</ul>'
+                         if posta_slabe else "")
+                      + '</section>')
     w3c = podaci.get("w3c") or {}
     w3c_html = ""
     if w3c.get("provjereno"):
@@ -1714,7 +1748,8 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
 <div class="detalji">{_javna_tablica(t['tehnologije'], podaci['tehnologije'], t, t['tehnologije_opis'], ukupno)}
 {_javna_tablica(t['kategorije_tehnologija'], podaci.get('kategorije_tehnologija') or {}, t, ukupno=ukupno)}
 {_javna_tablica(t['tls'], podaci['tls'], t, t['tls_opis'])}
-{pq_html}</div>
+{pq_html}
+{posta_html}</div>
 <h2 class="javni-sekcija" id="kvaliteta">{e(t['sek_kvaliteta'])}</h2>
 <section class="panel javni-panel"><h3>{e(t['lh'])}</h3>
 <p>{e(t['lh_opis'])}</p>

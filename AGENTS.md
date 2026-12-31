@@ -105,3 +105,11 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   samo `running`, za sve vrste jednako; procjena, graf preostalog i
   zbrojevi računaju se iz preostalog posla (čeka + u tijeku), pa
   procjena ne pada na „gotovo“ dok poslovi još rade.
+- **DNS sigurnost pošte** (ADR 0099): statistika domene prikuplja
+  MX/SPF/DKIM selektore/DMARC/MTA-STS+policy/TLS-RPT/BIMI/DNSSEC/
+  CAA, sirovi zapisi su dokaz, ocjena i slabe točke hr/en u panelu
+  Statistika domene, javno samo agregati bez naziva domena. DKIM
+  selektor se izvana ne otkriva — nepostojanje među uobičajenima
+  nije dokaz da DKIM ne postoji. Model promjene kao zasebnog
+  događaja je u backlogu (`docs/backlog.md`) nakon prvog
+  uspješnog pobiranja (odluka vlasnika 2026-12-31).

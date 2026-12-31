@@ -14,9 +14,11 @@ import sys
 import urllib.parse
 
 try:
+    import dns_posta_procjena
     import i18n
     import postkvantna_procjena
 except ImportError:
+    from tvrdnje import dns_posta_procjena
     from tvrdnje import i18n
     from tvrdnje import postkvantna_procjena
 
@@ -813,6 +815,23 @@ def _pq_nalazi_html(domena, lang):
             f'<ul>{stavke}</ul>')
 
 
+def _posta_nalazi_html(domena, lang):
+    """Ocjena + nalazi DNS sigurnosti pošte (ADR 0099): svaki nalaz
+    s razinom, zašto je slaba točka, što napraviti i izvorom, hr/en."""
+    p = dns_posta_procjena.procjeni(domena, lang)
+    stavke = "".join(
+        f'<li><strong>[{e(n["razina_tekst"])}] {e(n["naslov"])}</strong>'
+        f'<br>{e(i18n.t("pq_zasto", lang))}: {e(n["zasto"])}'
+        f'<br>{e(i18n.t("pq_sto", lang))}: {e(n["sto"])}'
+        f'<br><span class="meta">{e(i18n.t("pq_izvor", lang))}: '
+        f'{e(n["izvor"])}</span></li>'
+        for n in p["nalazi"])
+    return (f'<p><strong>{e(i18n.t("posta_ocjena", lang))}: '
+            f'{e(p["ocjena_tekst"])}</strong></p>'
+            f'<h4>{e(i18n.t("posta_nalazi", lang))}</h4>'
+            f'<ul>{stavke}</ul>')
+
+
 def _cloud_polja(domena, lang):
     """Oznaka cloud sustava na domeni (ADR 0070): sustav iz
     šifrarnika (s domene ili s IP-a), izvor detekcije i napomena
@@ -923,12 +942,22 @@ def _panel_statistike_domene(domena, lang):
         ]),
         ("stat_dns", [
             ("stat_ns", domena.get("ns_records")),
-            ("stat_mx", domena.get("mx_records")),
             ("stat_txt", domena.get("txt_records")),
-            ("stat_spf", domena.get("spf_record")),
-            ("stat_dmarc", domena.get("dmarc_record")),
-            ("stat_dnssec", domena.get("dnssec_enabled")),
             ("stat_ip_adrese", domena.get("resolved_ips")),
+        ]),
+        ("stat_dns_posta", [
+            ("stat_mx", domena.get("mx_records")),
+            ("stat_spf", domena.get("spf_record")),
+            ("stat_dkim", domena.get("dkim_selectors")),
+            ("stat_dmarc", domena.get("dmarc_record")),
+            ("stat_mta_sts", domena.get("mta_sts_record")),
+            ("stat_mta_sts_policy", domena.get("mta_sts_policy")),
+            ("stat_tls_rpt", domena.get("tls_rpt_record")),
+            ("stat_bimi", domena.get("bimi_record")),
+            ("stat_dnssec", domena.get("dnssec_enabled")),
+            ("stat_caa", domena.get("caa_records")),
+            ("stat_posta_provjereno",
+             domena.get("mail_security_checked_at")),
         ]),
         ("stat_postkvantna", _pq_polja(domena, lang)),
     ]
@@ -963,6 +992,8 @@ def _panel_statistike_domene(domena, lang):
             dijelovi.append(
                 f'<p class="meta">'
                 f'{e(i18n.t("stat_cloud_napomena", lang))}</p>')
+        if naslov == "stat_dns_posta":
+            dijelovi.append(_posta_nalazi_html(domena, lang))
         if naslov == "stat_postkvantna":
             dijelovi.append(_pq_nalazi_html(domena, lang))
     dijelovi.append(
