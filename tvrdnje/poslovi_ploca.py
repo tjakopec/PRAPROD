@@ -177,6 +177,26 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                            "now() - interval '1 hour'", (status,))
     vrste.append({"kljuc": "tehnologije", "ceka": ceka_teh, "radi": 0,
                   "tempo_sat": tempo_teh})
+    vrste.append({
+        "kljuc": "w3c",
+        "ceka": _broj(cur, "SELECT count(*) FROM page p "
+                           "JOIN crawling_domain cd "
+                           "ON cd.id=p.crawling_domain_id "
+                           "JOIN crawling c ON c.id=cd.crawling_id "
+                           "AND c.job_w3c AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
+                           "WHERE p.status_code=200 AND p.html_local_path IS NOT NULL "
+                           "AND (c.w3c_scope='sve' OR p.level=1) "
+                           "AND NOT EXISTS (SELECT 1 FROM page_w3c_result r "
+                           "WHERE r.page_id=p.id)", (u)),
+        "radi": 0,
+        "tempo_sat": _broj(cur, "SELECT count(*) FROM page_w3c_result r "
+                                "JOIN page p ON p.id=r.page_id "
+                                "JOIN crawling_domain cd "
+                                "ON cd.id=p.crawling_domain_id "
+                                "JOIN crawling c ON c.id=cd.crawling_id "
+                                "AND c.job_w3c AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
+                                "WHERE r.checked_at > now() - interval '1 hour'",
+                           (u))})
     for v in vrste:
         if not v["ceka"]:
             v["tempo_sat"] = 0

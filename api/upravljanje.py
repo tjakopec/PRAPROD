@@ -25,12 +25,13 @@ VRSTE_POSLOVA = {
     "snimke": "job_screenshots",
     "lighthouse": "job_lighthouse",
     "tehnologije": "job_technologies",
+    "w3c": "job_w3c",
 }
 # Zadano pobiranje i tehnologije (jeftina lokalna analiza, ADR 0033);
 # skupe vrste vlasnik uključuje sam.
 ZADANE_VRSTE = {"pobiranje": True, "embedding": False, "ocr": False,
                 "snimke": False, "lighthouse": False,
-                "tehnologije": True}
+                "tehnologije": True, "w3c": False}
 OPSEZI = ("naslovnice", "sve")
 
 PREDLOZAK_CSV = ("domena,kategorija\n"
@@ -188,7 +189,8 @@ def list_waves(conn, search="", status="", page=1, per_page=20):
 
 def create_wave(conn, name, levels=1, description=None, actor="sustav",
                 vrste=None, snimke_opseg="naslovnice",
-                lighthouse_opseg="naslovnice", domene=None):
+                lighthouse_opseg="naslovnice", w3c_opseg="naslovnice",
+                domene=None):
     """Novo pobiranje (ADR 0019): razina zadano 1, vrste poslova zadano
     samo pobiranje, domene se odmah stavljaju u red."""
     vrste = normaliziraj_vrste(vrste)
@@ -196,14 +198,16 @@ def create_wave(conn, name, levels=1, description=None, actor="sustav",
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO crawling (name, description, startdate, levels_crawling, "
-            f"status, is_active, {stupci}, screenshot_scope, lighthouse_scope) "
+            f"status, is_active, {stupci}, screenshot_scope, "
+            "lighthouse_scope, w3c_scope) "
             "VALUES (%s,%s,CURRENT_TIMESTAMP,%s,'draft',FALSE,"
-            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 2))
+            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 3))
             + ") RETURNING id",
             (name, description, levels,
              *(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),
-             normaliziraj_opseg(lighthouse_opseg)))
+             normaliziraj_opseg(lighthouse_opseg),
+             normaliziraj_opseg(w3c_opseg)))
         wave_id = cur.fetchone()[0]
         _log(cur, actor, "create", "crawling", wave_id,
              {"name": name, "vrste": vrste})
@@ -235,7 +239,8 @@ def _status_pobiranja(cur, wave_id):
 
 
 def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
-                  lighthouse_opseg="naslovnice", actor="sustav"):
+                  lighthouse_opseg="naslovnice", w3c_opseg="naslovnice",
+                  actor="sustav"):
     """Naknadno uključivanje/isključivanje vrsta poslova pobiranja."""
     vrste = normaliziraj_vrste(vrste)
     with conn.cursor() as cur:
@@ -244,10 +249,11 @@ def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
     with conn.cursor() as cur:
         cur.execute(
             f"UPDATE crawling SET {postavke}, screenshot_scope = %s, "
-            "lighthouse_scope = %s WHERE id = %s",
+            "lighthouse_scope = %s, w3c_scope = %s WHERE id = %s",
             (*(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),
-             normaliziraj_opseg(lighthouse_opseg), wave_id))
+             normaliziraj_opseg(lighthouse_opseg),
+             normaliziraj_opseg(w3c_opseg), wave_id))
         _log(cur, actor, "vrste_poslova", "crawling", wave_id,
              {"vrste": vrste})
         izmijenjeno = cur.rowcount
@@ -257,7 +263,7 @@ def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
 
 def uredi_wave(conn, wave_id, name, levels, description, vrste,
                snimke_opseg="naslovnice", lighthouse_opseg="naslovnice",
-               actor="sustav"):
+               w3c_opseg="naslovnice", actor="sustav"):
     """Promjena podataka pobiranja (naziv, opis, razine, vrste poslova i
     opsezi) u jednoj izmjeni; samo pauzirano ili nacrt (ADR 0021)."""
     name = (name or "").strip()
@@ -271,11 +277,12 @@ def uredi_wave(conn, wave_id, name, levels, description, vrste,
         cur.execute(
             "UPDATE crawling SET name = %s, description = %s, "
             f"levels_crawling = %s, {postavke}, screenshot_scope = %s, "
-            "lighthouse_scope = %s WHERE id = %s",
+            "lighthouse_scope = %s, w3c_scope = %s WHERE id = %s",
             (name, description or None, levels,
              *(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),
-             normaliziraj_opseg(lighthouse_opseg), wave_id))
+             normaliziraj_opseg(lighthouse_opseg),
+             normaliziraj_opseg(w3c_opseg), wave_id))
         _log(cur, actor, "uredi", "crawling", wave_id,
              {"name": name, "razine": levels, "vrste": vrste})
         izmijenjeno = cur.rowcount

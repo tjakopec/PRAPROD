@@ -179,6 +179,7 @@ PRIJEVODI = {
     "poslovi_snimke": {"hr": "Snimke naslovnica", "en": "Homepage screenshots"},
     "poslovi_lighthouse": {"hr": "Lighthouse/WCAG", "en": "Lighthouse/WCAG"},
     "poslovi_tehnologije": {"hr": "Tehnologije", "en": "Technologies"},
+    "poslovi_w3c": {"hr": "W3C valjanost HTML i CSS", "en": "W3C HTML and CSS validity"},
     "poslovi_samo_odabrano": {"hr": "Prikazano je samo odabrano pobiranje; ostalo pauzirano i gotovo je u sklopivim panelima ispod.", "en": "Only the selected crawling is shown; other paused and finished crawlings are in the collapsible panels below."},
     "pobiranje_odabir": {"hr": "Pobiranje", "en": "Crawling"},
     "red_odabrano": {"hr": "Odabrano pobiranje", "en": "Selected crawling"},
@@ -251,6 +252,9 @@ PRIJEVODI = {
     "predlozak_json": {"hr": "Predložak JSON", "en": "JSON template"},
     "opseg_snimke": {"hr": "Snimke: opseg", "en": "Screenshots: scope"},
     "opseg_lighthouse": {"hr": "Lighthouse/WCAG: opseg", "en": "Lighthouse/WCAG: scope"},
+    "opseg_w3c": {"hr": "W3C: opseg", "en": "W3C: scope"},
+    "w3c_detalji": {"hr": "W3C greške i upozorenja", "en": "W3C errors and warnings"},
+    "w3c_redak": {"hr": "Redak/stupac", "en": "Line/column"},
     "opseg_naslovnice": {"hr": "Samo naslovnice", "en": "Homepages only"},
     "opseg_sve": {"hr": "Sve stranice", "en": "All pages"},
     # izvozi

@@ -417,13 +417,14 @@ def obradi_akciju(akcija, podaci, actor):
                 v("opis") or None, actor=actor, vrste=vrste_iz_obrasca(),
                 snimke_opseg=v("snimke_opseg"),
                 lighthouse_opseg=v("lighthouse_opseg"),
+                w3c_opseg=v("w3c_opseg"),
                 domene=domene_iz_obrasca())
             return f"/podaci/pobiranje/{rez['id']}"
         if akcija == "val-vrste":
             api.set_job_types(conn, int(v("id")), vrste_iz_obrasca(),
                               snimke_opseg=v("snimke_opseg"),
                               lighthouse_opseg=v("lighthouse_opseg"),
-                              actor=actor)
+                              w3c_opseg=v("w3c_opseg"), actor=actor)
             return f"/podaci/pobiranje/{int(v('id'))}"
         if akcija == "val-uredi":
             api.uredi_wave(conn, int(v("id")), v("naziv"),
@@ -431,7 +432,7 @@ def obradi_akciju(akcija, podaci, actor):
                            vrste_iz_obrasca(),
                            snimke_opseg=v("snimke_opseg"),
                            lighthouse_opseg=v("lighthouse_opseg"),
-                           actor=actor)
+                           w3c_opseg=v("w3c_opseg"), actor=actor)
             return f"/podaci/pobiranje/{int(v('id'))}"
         if akcija == "val-status":
             api.set_wave_status(conn, int(v("id")), v("status"), actor=actor)

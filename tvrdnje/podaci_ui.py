@@ -173,7 +173,8 @@ VRSTE = (("pobiranje", "poslovi_pobiranje", "job_crawl"),
          ("ocr", "poslovi_ocr", "job_ocr"),
          ("snimke", "poslovi_snimke", "job_screenshots"),
          ("lighthouse", "poslovi_lighthouse", "job_lighthouse"),
-         ("tehnologije", "poslovi_tehnologije", "job_technologies"))
+         ("tehnologije", "poslovi_tehnologije", "job_technologies"),
+         ("w3c", "poslovi_w3c", "job_w3c"))
 
 
 def _opseg_select(ime, vrijednost, lang):
@@ -205,6 +206,11 @@ def polja_vrsta_poslova(lang, pobiranje=None):
         f'<label>{i18n.t("opseg_lighthouse", lang)} '
         + _opseg_select("lighthouse_opseg",
                         (pobiranje or {}).get("lighthouse_scope"), lang)
+        + "</label>")
+    dijelovi.append(
+        f'<label>{i18n.t("opseg_w3c", lang)} '
+        + _opseg_select("w3c_opseg",
+                        (pobiranje or {}).get("w3c_scope"), lang)
         + "</label></fieldset>")
     return "".join(dijelovi)
 
@@ -634,6 +640,26 @@ def prikazi_stranicu(par, lang, stranica, dokumenti, resursi=None):
 {_stranicenje(par, resursi, putanja, lang, parametar="rpage")}
 </details>"""
 
+    redovi_w3c = "".join(
+        f'<tr><td>{e(g["kind"].upper())}</td><td>{e(g["type"])}</td>'
+        f'<td>{e(g["message"])}'
+        + (f'<br><span class="meta">{e(g["resource_url"])}</span>'
+           if g.get("resource_url") else "")
+        + (f'<br><code>{e(g["extract"])}</code>' if g.get("extract") else "")
+        + f'</td><td style="text-align:right">'
+          f'{g["line_no"] if g.get("line_no") is not None else "—"}'
+          f'/{g["column_no"] if g.get("column_no") is not None else "—"}'
+          f'</td></tr>'
+        for g in stranica.get("w3c_greske_detalji") or [])
+    panel_w3c = ""
+    if redovi_w3c:
+        panel_w3c = f"""<details class="panel">
+<summary><h2 style="display:inline">{i18n.t("w3c_detalji", lang)} ({broj(len(stranica.get("w3c_greske_detalji") or []), lang)})</h2></summary>
+{_tablica([i18n.t("vrsta", lang), i18n.t("tip", lang),
+           i18n.t("poruka", lang), i18n.t("w3c_redak", lang)],
+          [redovi_w3c], lang)}
+</details>"""
+
     return f"""<h1>{e(stranica["title"] or stranica["url"])}</h1>
 {_mrvice(lang, ("/podaci", i18n.t("podaci_pobiranja", lang)),
          (f'/podaci/pobiranje/{stranica["crawling_id"]}', stranica["pobiranje"]),
@@ -642,7 +668,8 @@ def prikazi_stranicu(par, lang, stranica, dokumenti, resursi=None):
 <div class="detalji"><div class="panel">{lijevo}</div>
 <div class="panel">{desno}</div></div>
 <div style="margin-top:1.4rem">{panel_dokumenti}</div>
-<div style="margin-top:1.4rem">{panel_resursi}</div>"""
+<div style="margin-top:1.4rem">{panel_resursi}</div>
+<div style="margin-top:1.4rem">{panel_w3c}</div>"""
 
 
 def ekran_stranica(par, lang, page_id):

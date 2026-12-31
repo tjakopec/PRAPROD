@@ -95,8 +95,8 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
     sql = (
         "SELECT c.id, c.name, c.description, c.status, c.levels_crawling, "
         "c.job_crawl, c.job_embedding, c.job_ocr, c.job_screenshots, "
-        "c.job_lighthouse, c.job_technologies, c.screenshot_scope, "
-        "c.lighthouse_scope, "
+        "c.job_lighthouse, c.job_technologies, c.job_w3c, c.screenshot_scope, "
+        "c.lighthouse_scope, c.w3c_scope, "
         "c.startdate, c.enddate, "
         "count(DISTINCT cd.id) AS domene, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.is_subdomain) AS poddomene, "
@@ -136,8 +136,8 @@ def get_crawling(conn, crawling_id):
     return _jedan(conn,
                   "SELECT id, name, description, status, levels_crawling, "
                   "job_crawl, job_embedding, job_ocr, job_screenshots, "
-                  "job_lighthouse, job_technologies, screenshot_scope, "
-                  "lighthouse_scope, "
+                  "job_lighthouse, job_technologies, job_w3c, screenshot_scope, "
+                  "lighthouse_scope, w3c_scope, "
                   "startdate, enddate FROM crawling WHERE id = %s",
                   (crawling_id,))
 
@@ -313,6 +313,14 @@ def get_page(conn, page_id):
         "css_warnings, css_files, checked_at FROM page_w3c_result "
         "WHERE page_id = %s ORDER BY checked_at DESC, id DESC LIMIT 1",
         (page_id,))
+    red["w3c_greske_detalji"] = _svi(
+        conn,
+        "SELECT kind, type, message, line_no, column_no, extract, "
+        "resource_url FROM page_w3c_error WHERE page_id = %s "
+        "AND page_w3c_result_id = (SELECT id FROM page_w3c_result "
+        "WHERE page_id = %s ORDER BY checked_at DESC, id DESC LIMIT 1) "
+        "ORDER BY kind, type, line_no NULLS LAST, id",
+        (page_id, page_id)) if red["w3c"] else []
     red["lighthouse"] = _jedan(
         conn,
         "SELECT status, performance, accessibility, best_practices, seo, "
