@@ -1,0 +1,19 @@
+[Unit]
+Description=PRAPROD trajni crawler worker %i (aktivna pobiranja, ADR 0022)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/praprod/praprod.env
+Environment=PRAPROD_WORKER_ID=crawler-w%i
+Environment=PRAPROD_RATE_LIMIT_S=2.0
+WorkingDirectory=/opt/praprod/repo/crawler
+ExecStart=/opt/praprod/venv/bin/python main.py --trajni --poll-seconds 10
+Restart=always
+RestartSec=10
+Nice=10
+CPUWeight=20
+
+[Install]
+WantedBy=multi-user.target

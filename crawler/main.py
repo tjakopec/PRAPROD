@@ -4,6 +4,7 @@ Primjeri (DATABASE_URL iz okoline, npr. /etc/praprod/praprod.env):
   python main.py --enqueue ffos.hr --val "Pilot ffos.hr razina 2" --razine 2 \
       --kategorija obrazovanje --izvor pilot
   python main.py --worker --max-jobs 1
+  python main.py --trajni --poll-seconds 10
   python main.py --crawling-domain-id 3
 """
 import argparse
@@ -11,7 +12,7 @@ import json
 import sys
 
 from config.settings import Settings
-from core.engine import _spoji, run_worker, stavi_u_red
+from core.engine import _spoji, run_trajan_worker, run_worker, stavi_u_red
 
 
 def main(argv=None):
@@ -24,6 +25,10 @@ def main(argv=None):
     p.add_argument("--url", default=None, help="početni URL (zadano https://www.<domena>/)")
     p.add_argument("--prioritet", type=int, default=0)
     p.add_argument("--worker", action="store_true", help="obrađuj red poslova")
+    p.add_argument("--trajni", action="store_true",
+                   help="trajni worker: ceka poslove aktivnih pobiranja")
+    p.add_argument("--poll-seconds", type=float, default=10,
+                   help="razmak provjere praznog reda (trajni worker)")
     p.add_argument("--max-jobs", type=int, default=0, help="0 = dok ima posla")
     p.add_argument("--crawling-domain-id", type=int, default=None,
                    help="pobiri točno taj posao")
@@ -42,6 +47,12 @@ def main(argv=None):
         print(json.dumps({"crawling_id": crawling_id,
                           "crawling_domain_id": cd_id, "novi_posao": novi,
                           "domena": args.enqueue, "razine": args.razine}))
+        return 0
+    if args.trajni:
+        try:
+            run_trajan_worker(poll_s=args.poll_seconds, settings=settings)
+        except KeyboardInterrupt:
+            print("[+] Trajni worker zaustavljen.", flush=True)
         return 0
     if args.worker or args.crawling_domain_id:
         rezultati = run_worker(max_jobs=args.max_jobs,

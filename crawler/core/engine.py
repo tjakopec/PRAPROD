@@ -260,6 +260,35 @@ def run_worker(max_jobs=0, crawling_domain_id=None, settings=None,
     return rezultati
 
 
+def run_trajan_worker(poll_s=10, settings=None, max_ciklusa=0,
+                      spavaj=time.sleep, obradi=None):
+    """Trajni worker: čeka poslove iz aktivnih pobiranja (ADR 0022).
+
+    Posao se uzima istim putem kao jednokratni worker, pa vrijede sva
+    pravila reda: samo pobiranja sa statusom 'active' i uključenom
+    vrstom Pobiranje (job_crawl), pauza zaustavlja i posao u tijeku,
+    razina je razina pobiranja. Kad je red prazan (npr. sve pauzirano),
+    worker spava poll_s sekundi i provjerava ponovno, umjesto da se
+    ugasi. max_ciklusa > 0 ograničava broj provjera (testovi).
+    """
+    settings = settings or Settings.from_env()
+    if obradi is None:
+        def obradi():
+            return run_worker(max_jobs=1, settings=settings)
+    print(f"[+] Trajni crawler worker {settings.worker_id}, "
+          f"provjera reda svakih {poll_s} s.", flush=True)
+    ciklusi = 0
+    obradjeno = 0
+    while not max_ciklusa or ciklusi < max_ciklusa:
+        ciklusi += 1
+        rezultati = obradi()
+        if rezultati:
+            obradjeno += len(rezultati)
+        else:
+            spavaj(poll_s)
+    return obradjeno
+
+
 def run_page_crawler(crawling_domain_id):
     """Sukladnost sa starim ulazom: pobiri točno taj posao iz reda."""
     return run_worker(max_jobs=1, crawling_domain_id=crawling_domain_id)
