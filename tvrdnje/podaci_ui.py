@@ -477,11 +477,46 @@ def _stat_vrijednost(v, lang):
             return _stat_vrijednost(json.loads(v), lang)
         except ValueError:
             pass
+    if hasattr(v, "strftime"):
+        return e(v.strftime("%Y-%m-%d %H:%M"))
     return e(datum(v, lang) if "T" in str(v)[:20] and ":" in str(v) else v)
 
 
+def _pq_polja(domena, lang):
+    """Zadnje postkvantno mjerenje domene (domain_pq_tls, ADR 0050).
+
+    Bez mjerenja jedna jasna napomena umjesto niza crtica."""
+    if not domena.get("pq_measured_at") and not domena.get("pq_mjerenja"):
+        return [("stat_pq_podrzano", i18n.t("stat_pq_nema", lang))]
+    podrzano = domena.get("pq_supported")
+    return [
+        ("stat_pq_podrzano",
+         i18n.t("pq_podrzano", lang) if podrzano
+         else i18n.t("pq_nije", lang)),
+        ("stat_pq_grupe", domena.get("pq_groups")),
+        ("stat_pq_dogovorena", domena.get("pq_negotiated_group")),
+        ("stat_pq_ispitivane", domena.get("pq_probed_groups")),
+        ("stat_pq_tls", domena.get("pq_tls_version")),
+        ("stat_pq_cipher", domena.get("pq_cipher")),
+        ("stat_pq_host", domena.get("pq_hostname")),
+        ("stat_pq_port", domena.get("pq_port")),
+        ("stat_pq_mjereno", domena.get("pq_measured_at")),
+        ("stat_pq_mjerenja", domena.get("pq_mjerenja")),
+        ("stat_pq_cert_subjekt", domena.get("pq_cert_subject")),
+        ("stat_pq_cert_izdavatelj", domena.get("pq_cert_issuer")),
+        ("stat_pq_cert_od", domena.get("pq_cert_not_before")),
+        ("stat_pq_cert_do", domena.get("pq_cert_not_after")),
+        ("stat_pq_cert_potpis", domena.get("pq_cert_signature_algorithm")),
+        ("stat_pq_cert_kljuc", domena.get("pq_cert_public_key_algorithm")),
+        ("stat_pq_cert_velicina", domena.get("pq_cert_key_size")),
+        ("stat_pq_cert_san", domena.get("pq_cert_san")),
+        ("stat_pq_greska", domena.get("pq_error")),
+    ]
+
+
 def _panel_statistike_domene(domena, lang):
-    """Svi podaci crawling_domain u zatvorenom show/hide panelu (ADR 0038)."""
+    """Svi podaci crawling_domain + zadnje postkvantno mjerenje
+    (domain_pq_tls) u zatvorenom show/hide panelu (ADR 0038/0050)."""
     grupe = [
         ("stat_posao", [
             ("stat_id", domena.get("id")),
@@ -544,6 +579,7 @@ def _panel_statistike_domene(domena, lang):
             ("stat_dnssec", domena.get("dnssec_enabled")),
             ("stat_ip_adrese", domena.get("resolved_ips")),
         ]),
+        ("stat_postkvantna", _pq_polja(domena, lang)),
     ]
     dijelovi = []
     for naslov, polja in grupe:

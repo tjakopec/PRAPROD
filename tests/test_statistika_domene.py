@@ -63,3 +63,42 @@ def test_mete_pauza_i_oznaka():
         KORIJEN, "migracije", "013_statistika_domene.sql"),
         encoding="utf-8").read()
     assert "domain_stats_checked_at" in migracija
+
+
+def test_panel_postkvantni_rezultati_hr_en():
+    import datetime
+    domena = {"id": 3, "crawling_id": 3, "pobiranje": "FFOS",
+              "domainname": "ffos.hr", "host": "ffos.hr", "status": "done",
+              "realurl": "https://ffos.hr/",
+              "stranice": 1, "dokumenti": 0, "resursi": 65,
+              "pq_supported": True, "pq_groups": ["X25519MLKEM768"],
+              "pq_negotiated_group": "X25519MLKEM768",
+              "pq_probed_groups": ["X25519MLKEM768", "X25519"],
+              "pq_tls_version": "TLSv1.3", "pq_cipher": "TLS_AES_256_GCM_SHA384",
+              "pq_hostname": "ffos.hr", "pq_port": 443,
+              "pq_measured_at": datetime.datetime(2026, 12, 31, 9, 30),
+              "pq_mjerenja": 2, "pq_cert_issuer": "CARNet CA",
+              "pq_cert_public_key_algorithm": "RSA", "pq_cert_key_size": 2048}
+    hr = ui.prikazi_domenu({}, "hr", domena, _rez([]), _rez([]))
+    assert "Postkvantna spremnost (zadnje mjerenje)" in hr
+    assert "Podržano" in hr and "X25519MLKEM768" in hr
+    assert "TLSv1.3" in hr and "2026-12-31 09:30" in hr
+    assert "CARNet CA" in hr and "2048" in hr
+    en = ui.prikazi_domenu({}, "en", domena, _rez([]), _rez([]))
+    assert "Post-quantum readiness (latest measurement)" in en
+    assert "Supported" in en and "Supported post-quantum groups" in en
+
+
+def test_panel_postkvantna_bez_mjerenja():
+    domena = {"id": 3, "crawling_id": 3, "pobiranje": "FFOS",
+              "domainname": "ffos.hr", "host": "ffos.hr", "status": "done",
+              "realurl": "https://ffos.hr/",
+              "stranice": 1, "dokumenti": 0, "resursi": 65, "pq_mjerenja": 0}
+    hr = ui.prikazi_domenu({}, "hr", domena, _rez([]), _rez([]))
+    assert "Postkvantna spremnost" in hr and "Nema mjerenja" in hr
+    en = ui.prikazi_domenu({}, "en", domena, _rez([]), _rez([]))
+    assert "No measurement" in en
+    api_kod = open(os.path.join(KORIJEN, "api", "podaci.py"),
+                   encoding="utf-8").read()
+    assert "LEFT JOIN LATERAL" in api_kod and "domain_pq_tls" in api_kod
+    assert "pq_mjerenja" in api_kod
