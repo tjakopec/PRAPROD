@@ -23,8 +23,8 @@ def test_cpu_zastita_bez_rasta_i_gasenje():
 
 
 def test_snimke_lighthouse_w3c_pragovi():
-    assert uo.zeljene_instance("snimke", 10, 10, 1) == 1
-    assert uo.zeljene_instance("snimke", 50, 10, 1) == 2
+    assert uo.zeljene_instance("snimke", 10, 10, 1) == 2
+    assert uo.zeljene_instance("snimke", 50, 10, 1) == 4
     assert uo.zeljene_instance("lighthouse", 500, 10, 1) == 6
     assert uo.zeljene_instance("w3c", 50, 10, 1) == 3
     assert uo.zeljene_instance("w3c", 500, 10, 1) == 4

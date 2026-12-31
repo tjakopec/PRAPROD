@@ -109,8 +109,8 @@ def test_systemd_trajni_ocr_worker():
         korijen, "ops/systemd/praprod-vision-ocr.service")).read()
     assert "Type=simple" in unit
     assert "Restart=always" in unit
-    assert "--trajni --limit 48 --poll-seconds 30" in unit
-    assert "--preuzmi-nedostajuce --tvrdnje --slike --workers 24" in unit
+    assert "--trajni --limit 128 --poll-seconds 30" in unit
+    assert "--preuzmi-nedostajuce --tvrdnje --slike --workers 64" in unit
     migracija = open(os.path.join(
         korijen, "migracije/015_ocr_pokusaj.sql")).read()
     assert "ocr_checked_at" in migracija

@@ -70,11 +70,11 @@ def _zeljeno_po_redu(vrsta, ceka):
             return 4
         return min(24, 4 + ceka // 20)
     if vrsta in ("snimke", "lighthouse"):
-        if ceka > 200:
-            return 6
         if ceka > 80:
-            return 4
+            return 6
         if ceka > 20:
+            return 4
+        if ceka > 5:
             return 2
         return 1
     if vrsta == "w3c":
