@@ -266,23 +266,32 @@ def obrazac_uredi_pobiranje(pobiranje, lang):
 <a class="gumb-odustani" href="/podaci/pobiranje/{pobiranje["id"]}">{i18n.t("odustani", lang)}</a></p></form>"""
 
 
-def prikazi_uredi_pobiranje(pobiranje, lang):
+def prikazi_uredi_pobiranje(pobiranje, lang, kategorije=()):
     """Uredi pobiranje na zasebnom zaslonu (odluka vlasnika 2026-12-31):
-    detalji pobiranja nemaju dio za uređivanje, dolazi se opcijom
-    Uredi pobiranje kad je pobiranje u nacrtu ili pauzirano."""
+    detalji pobiranja nemaju dio za uređivanje ni uvoz domena; oboje je
+    ovdje, kad je pobiranje u nacrtu ili pauzirano."""
+    uvoz = ""
+    if pobiranje["status"] in ("draft", "paused"):
+        uvoz = (f'<section class="panel obrazac-panel">'
+                f'{obrazac_uvoz_domena(pobiranje, kategorije, lang)}'
+                f'</section>')
     return f"""<h1>{i18n.t("uredi_pobiranje", lang)}</h1>
 {_mrvice(lang, ("/podaci", i18n.t("podaci_pobiranja", lang)),
          (f'/podaci/pobiranje/{pobiranje["id"]}', pobiranje["name"]),
          (None, i18n.t("uredi_pobiranje", lang)))}
-<section class="panel obrazac-panel">{obrazac_uredi_pobiranje(pobiranje, lang)}</section>"""
+<section class="panel obrazac-panel">{obrazac_uredi_pobiranje(pobiranje, lang)}</section>
+{uvoz}"""
 
 
 def ekran_uredi_pobiranje(lang, crawling_id):
     with _spoji() as conn:
         pobiranje = api.get_crawling(conn, crawling_id)
-    if not pobiranje:
-        return f'<p class="greska">{i18n.t("podaci_nema_pobiranja", lang)}</p>'
-    return prikazi_uredi_pobiranje(pobiranje, lang)
+        if not pobiranje:
+            return (f'<p class="greska">'
+                    f'{i18n.t("podaci_nema_pobiranja", lang)}</p>')
+        kategorije = upravljanje_api.list_categories(
+            conn, per_page=100)["items"]
+    return prikazi_uredi_pobiranje(pobiranje, lang, kategorije)
 
 
 def obrazac_uvoz_domena(pobiranje, kategorije, lang):
@@ -374,7 +383,7 @@ def ekran_pobiranja(par, lang):
 
 
 # ---------------------------------------------------------------- domene
-def prikazi_domene(par, lang, pobiranje, rez, kategorije=()):
+def prikazi_domene(par, lang, pobiranje, rez):
     putanja = f'/podaci/pobiranje/{pobiranje["id"]}'
     redovi = []
     for d in rez["items"]:
@@ -393,7 +402,6 @@ def prikazi_domene(par, lang, pobiranje, rez, kategorije=()):
          (None, pobiranje["name"]))}
 <p class="meta">{_status(pobiranje["status"], lang)} · {i18n.t("razine", lang)} {pobiranje["levels_crawling"]} · {datum(pobiranje["startdate"], lang)} – {datum(pobiranje["enddate"], lang) or i18n.t("podaci_u_tijeku", lang)}</p>
 <p>{akcije_pobiranja(pobiranje, lang, putanja)}</p>
-{obrazac_uvoz_domena(pobiranje, kategorije, lang)}
 <h2>{i18n.t("podaci_domene", lang)}</h2>
 {_filtri(putanja, [("q", i18n.t("podaci_pretraga_domene", lang),
                      par.get("q", ""), None),
@@ -416,9 +424,7 @@ def ekran_domene(par, lang, crawling_id):
             conn, crawling_id, search=par.get("q", ""),
             status=par.get("status", ""),
             page=int(par.get("page", 1) or 1))
-        kategorije = upravljanje_api.list_categories(
-            conn, per_page=100)["items"]
-    return prikazi_domene(par, lang, pobiranje, rez, kategorije)
+    return prikazi_domene(par, lang, pobiranje, rez)
 
 
 # ------------------------------------------- domena: stranice i poddomene

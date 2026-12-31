@@ -64,3 +64,22 @@ def test_detalji_pobiranja_bez_dijela_uredi():
         assert "/podaci/pobiranje/7/uredi" in html  # opcija u akcijama
     zaslon = ui.prikazi_uredi_pobiranje(pobiranje, "hr")
     assert 'action="/upravljanje/val-uredi"' in zaslon
+
+
+def test_detalji_pobiranja_bez_uvoza_domena():
+    """Detalji pobiranja nemaju Uvoz domena (odluka 2026-12-31);
+    uvoz je u Novo pobiranje i na zaslonu Uredi pobiranje."""
+    pobiranje = dict(POBIRANJE, status="paused", startdate=None,
+                     enddate=None)
+    rez = {"items": [], "page": 1, "pages": 1, "total": 0}
+    for lang in ("hr", "en"):
+        html = ui.prikazi_domene({}, lang, pobiranje, rez)
+        assert "val-uvoz" not in html
+    zaslon = ui.prikazi_uredi_pobiranje(pobiranje, "hr")
+    assert 'action="/upravljanje/val-uvoz"' in zaslon
+    assert "Uvoz domena (jedna po retku)" in zaslon
+    novo = ui.obrazac_novo_pobiranje("hr")
+    assert 'name="domene"' in novo and 'name="datoteka"' in novo
+    aktivno = ui.prikazi_uredi_pobiranje(
+        dict(POBIRANJE, status="active"), "hr")
+    assert "val-uvoz" not in aktivno
