@@ -125,10 +125,42 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         "JOIN crawling_domain cd ON cd.id = r.crawling_domain_id "
         "WHERE cd.crawling_id = ANY(%s) GROUP BY cd.crawling_id",
         (ids,))} if ids else {}
+    # Zauzeće diska po pobiranju (ADR 0036): zbroj veličina različitih
+    # datoteka tog pobiranja (HTML stranica, resursi/dokumenti, snimke)
+    # iz veličina zapisanih u bazi. Datoteke su content-addressed pa se
+    # ista putanja unutar pobiranja broji jednom; dijeljena datoteka
+    # broji se u svakom pobiranju koje je referencira.
+    disk = {r["crawling_id"]: r["disk"] for r in _svi(
+        conn,
+        "SELECT crawling_id, coalesce(sum(velicina), 0) AS disk FROM ("
+        "  SELECT cd.crawling_id, p.html_local_path AS putanja, "
+        "         max(p.html_bytes) AS velicina FROM page p "
+        "  JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "  WHERE cd.crawling_id = ANY(%s) "
+        "    AND coalesce(p.html_local_path, '') <> '' "
+        "  GROUP BY cd.crawling_id, p.html_local_path "
+        "  UNION ALL "
+        "  SELECT cd.crawling_id, r.local_path, max(r.file_size_bytes) "
+        "  FROM page_resource r "
+        "  JOIN crawling_domain cd ON cd.id = r.crawling_domain_id "
+        "  WHERE cd.crawling_id = ANY(%s) "
+        "    AND coalesce(r.local_path, '') <> '' "
+        "  GROUP BY cd.crawling_id, r.local_path "
+        "  UNION ALL "
+        "  SELECT cd.crawling_id, s.datoteka, max(s.velicina) "
+        "  FROM praprod_snimka s "
+        "  JOIN page p ON p.id = s.page_id "
+        "  JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "  WHERE cd.crawling_id = ANY(%s) "
+        "    AND coalesce(s.datoteka, '') <> '' "
+        "  GROUP BY cd.crawling_id, s.datoteka"
+        ") t GROUP BY crawling_id",
+        (ids, ids, ids))} if ids else {}
     for c in rez["items"]:
         c["stranice"] = stranice.get(c["id"], 0)
         c["resursi"] = resursi.get(c["id"], {}).get("resursi", 0)
         c["dokumenti"] = resursi.get(c["id"], {}).get("dokumenti", 0)
+        c["disk_bajtova"] = int(disk.get(c["id"], 0) or 0)
     return rez
 
 

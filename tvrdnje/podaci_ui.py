@@ -334,14 +334,16 @@ def _panel_pobiranja(c, lang):
                 if ukupno_poslova else 0)
     statistika = "".join(
         f'<div class="stat"><div class="stat-naziv">{e(naziv)}</div>'
-        f'<div class="stat-broj">{broj(vrijednost, lang)}</div></div>'
+        f'<div class="stat-broj">{e(vrijednost)}</div></div>'
         for naziv, vrijednost in (
-            (i18n.t("podaci_domene", lang), c["domene"]),
-            (i18n.t("podaci_poddomene", lang), c["poddomene"]),
-            (i18n.t("podaci_stranice", lang), c["stranice"]),
-            (i18n.t("podaci_dokumenti", lang), c["dokumenti"]),
-            (i18n.t("podaci_resursi", lang), c["resursi"]),
-            (i18n.t("razine", lang), c["levels_crawling"])))
+            (i18n.t("podaci_domene", lang), broj(c["domene"], lang)),
+            (i18n.t("podaci_poddomene", lang), broj(c["poddomene"], lang)),
+            (i18n.t("podaci_stranice", lang), broj(c["stranice"], lang)),
+            (i18n.t("podaci_dokumenti", lang), broj(c["dokumenti"], lang)),
+            (i18n.t("podaci_resursi", lang), broj(c["resursi"], lang)),
+            (i18n.t("razine", lang), broj(c["levels_crawling"], lang)),
+            (i18n.t("podaci_disk", lang),
+             velicina(c.get("disk_bajtova") or 0, lang))))
     vrste = "".join(
         f'<span class="oznaka">{i18n.t(oznaka, lang)}</span>'
         for _kljuc, oznaka, stupac in VRSTE if c.get(stupac))

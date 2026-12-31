@@ -159,6 +159,7 @@ def test_pobiranja_paneli_umjesto_tablice():
          "job_crawl": True, "job_embedding": False,
          "domene": 2230, "poddomene": 2130, "stranice": 25244,
          "dokumenti": 23679, "resursi": 1118451,
+         "disk_bajtova": 1610612736,
          "gotove": 662, "u_redu": 1505, "u_tijeku": 10, "pale": 89},
         {"id": 3, "name": "Pilot", "description": None,
          "status": "paused", "levels_crawling": 2,
@@ -174,7 +175,11 @@ def test_pobiranja_paneli_umjesto_tablice():
     assert "Pauziraj" in hr and "Nastavi" in hr
     paneli = hr.split("Novo pobiranje")[0]
     assert "Pobiranje domena" in paneli and "Embedding chunkova" not in paneli
+    # zauzeće diska na panelu (ADR 0036), formatirano hr/en
+    assert "Zauzeće diska" in paneli and "1,5 GB" in paneli
+    assert "0 B" in paneli  # pobiranje bez podatka o disku
     en = ui.prikazi_pobiranja({}, "en", rez)
     assert "Domain crawling" in en and "Pause" in en and "Resume" in en
+    assert "Disk usage" in en and "1.5 GB" in en
     prazno = ui.prikazi_pobiranja({}, "hr", _rez([]))
     assert "panel-pobiranje" not in prazno

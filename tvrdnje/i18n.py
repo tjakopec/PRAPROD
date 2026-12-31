@@ -212,6 +212,7 @@ PRIJEVODI = {
     "podaci_stranice": {"hr": "Stranice", "en": "Pages"},
     "podaci_dokumenti": {"hr": "Dokumenti", "en": "Documents"},
     "podaci_resursi": {"hr": "Resursi", "en": "Resources"},
+    "podaci_disk": {"hr": "Zauzeće diska", "en": "Disk usage"},
     "podaci_gotove": {"hr": "gotove", "en": "done"},
     "podaci_u_redu": {"hr": "u redu", "en": "queued"},
     "podaci_pale": {"hr": "pale", "en": "failed"},
