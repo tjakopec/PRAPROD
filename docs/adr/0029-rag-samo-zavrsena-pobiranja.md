@@ -1,4 +1,4 @@
-# ADR 0028: RAG pretraga samo po završenim pobiranjima sa završenim embeddingom
+# ADR 0029: RAG pretraga samo po završenim pobiranjima sa završenim embeddingom
 
 Datum: 2026-12-31. Odluka vlasnika.
 

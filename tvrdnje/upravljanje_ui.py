@@ -274,7 +274,7 @@ def _embedding_upita(upit):
 
 
 def ekran_rag(par, lang):
-    """RAG pretraga (ADR 0028): opcija sva pobiranja ili jedno, a
+    """RAG pretraga (ADR 0029): opcija sva pobiranja ili jedno, a
     dostupna su samo završena pobiranja sa završenim embeddingom."""
     upit = par.get("q", "").strip()
     odabrano = par.get("pobiranje", "").strip()

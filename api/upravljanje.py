@@ -690,7 +690,7 @@ def _chunk_pripada(pobiranje_uvjet):
 
 
 def rag_pobiranja(conn):
-    """Pobiranja dostupna za RAG (ADR 0028): samo završena (done) i to
+    """Pobiranja dostupna za RAG (ADR 0029): samo završena (done) i to
     samo kad su svi embedding poslovi tog pobiranja završeni, tj. nijedan
     njegov chunk više nema embedding IS NULL, a barem jedan ga ima."""
     def postoji(uvjet_embeddinga):
@@ -713,7 +713,7 @@ def rag_pobiranja(conn):
 
 def _rag_idjevi(conn, crawling_id=None):
     """Idjevi pobiranja po kojima RAG smije pretraživati: sva dostupna
-    (ADR 0028) ili samo odabrano, ako je dostupno."""
+    (ADR 0029) ili samo odabrano, ako je dostupno."""
     dostupna = [r["id"] for r in rag_pobiranja(conn)]
     if crawling_id:
         return [i for i in dostupna if i == int(crawling_id)]
@@ -722,7 +722,7 @@ def _rag_idjevi(conn, crawling_id=None):
 
 def search_chunks_vector(conn, embedding, limit=20, crawling_id=None):
     """RAG vektorska pretraga: kosinusna udaljenost (pgvector HNSW).
-    Samo završena pobiranja sa završenim embeddingom (ADR 0028);
+    Samo završena pobiranja sa završenim embeddingom (ADR 0029);
     crawling_id sužava na jedno takvo pobiranje."""
     idjevi = _rag_idjevi(conn, crawling_id)
     if not idjevi:
@@ -748,7 +748,7 @@ def search_chunks_vector(conn, embedding, limit=20, crawling_id=None):
 
 def search_chunks(conn, query, page=1, per_page=20, crawling_id=None):
     """RAG tekstualna pretraga chunkova (rezerva uz vektorsku), s istim
-    ograničenjem na završena pobiranja sa završenim embeddingom (ADR 0028)."""
+    ograničenjem na završena pobiranja sa završenim embeddingom (ADR 0029)."""
     idjevi = _rag_idjevi(conn, crawling_id)
     if not idjevi:
         page, per_page = _stranica(page, per_page)
