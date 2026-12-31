@@ -262,6 +262,15 @@ def preuzmi(url):
                 return r.read()
         except Exception as e:  # npr. IncompleteRead na velikom PDF-u
             zadnja = e
+            if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                # Kao statistika domene (ADR 0058): dokument postoji,
+                # certifikat poslužitelja je neispravan; sadržaj se
+                # samo čita, pa pričuvni dohvat bez provjere.
+                import ssl
+                ctx = ssl._create_unverified_context()
+                with urllib.request.urlopen(req, timeout=300,
+                                            context=ctx) as r:
+                    return r.read()
     raise zadnja
 
 
