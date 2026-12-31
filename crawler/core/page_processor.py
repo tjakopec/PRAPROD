@@ -12,7 +12,8 @@ from urllib.parse import urljoin, urlparse
 from core.resource_handler import _upisi_chunkove, process_and_save_resource
 from utils.anonimizator import anonimiziraj
 from utils.dokumenti import dekodiraj_tekst, popravi_mojibake
-from utils.dohvat import dohvati, sha256, spremi_content_addressed
+from utils.dohvat import (dohvati, dohvati_s_fallbackom, sha256,
+                          spremi_content_addressed)
 from utils.html_tools import parse_html
 from utils.http_tools import parse_http_date
 from utils.aliasi import (aliasi_iz_pocetne, cisti_host,
@@ -186,6 +187,24 @@ def _dekodiraj(sadrzaj: bytes, content_type: str) -> str:
     return popravi_mojibake(tekst)[0]
 
 
+def _napomena_stranice(odg, duplikat):
+    """Napomena uz stranicu: duplikat, bot zaštita ili fallback
+    preglednikom (ADR 0090) — nalaz se zabilježi i ide se dalje."""
+    dijelovi = []
+    if duplikat:
+        dijelovi.append(f"Duplicate content of page ID {duplikat[0]}")
+    if getattr(odg, "bot_zastita", False):
+        dijelovi.append(
+            "Bot zaštita (JS provjera, npr. Cloudflare challenge): "
+            "stranica nije pobrana; nije pravo pristupa — vlasnik "
+            "mrežnog mjesta može dopustiti PRAPROD crawler")
+    elif getattr(odg, "nacin", "http") == "preglednik":
+        dijelovi.append(
+            "Bot zaštita: dohvaćeno pravim preglednikom (fallback, "
+            "ADR 0090)")
+    return "; ".join(dijelovi) or None
+
+
 def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
     """ctx: dict s crawling_domain_id, crawling_id, domain_history_id,
     base_domain, root_domain, max_level, etika, settings, user_agent."""
@@ -201,8 +220,11 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
 
     ctx["etika"].cekaj_red(page_url)
     try:
-        odg = dohvati(page_url, ctx["user_agent"], ctx["settings"].timeout_s,
-                      ctx["settings"].max_file_bytes)
+        # Bot zaštita (403 Cloudflare challenge): fallback pravim
+        # preglednikom s poštenim User-Agentom (ADR 0090).
+        odg = dohvati_s_fallbackom(
+            page_url, ctx["user_agent"], ctx["settings"].timeout_s,
+            ctx["settings"].max_file_bytes)
     except Exception as e:
         cur.execute(
             "UPDATE page SET is_crawled = TRUE, robots_allowed = TRUE, "
@@ -307,7 +329,7 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
          sha256(tekst.encode("utf-8")) if tekst else None,
          parsirano.inline_js_bytes, parsirano.inline_css_bytes, putanja,
          len(odg.sadrzaj), izmijenjeno,
-         f"Duplicate content of page ID {duplikat[0]}" if duplikat else None,
+         _napomena_stranice(odg, duplikat),
          page_id))
     statistika["stranice"] += 1
     if odg.status == 200:

@@ -65,3 +65,9 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   status (mrežna trulež / pravo pristupa / greška poslužitelja) i
   time je za to pobiranje završen — status se zapiše i ide se dalje,
   bez ponavljanja za 24 h i bez brojanja kao OCR greška.
+- **Bot zaštita** (ADR 0090): 403/429/503 s JS provjerom (npr.
+  Cloudflare challenge) nije pravo pristupa. Stranica se jednom
+  dohvati pravim preglednikom s poštenim PRAPROD User-Agentom
+  (robots.txt + razmak vrijede); interaktivna provjera
+  (CAPTCHA/Turnstile) ne rješava se automatski — nalaz se zapiše
+  i ide se dalje.

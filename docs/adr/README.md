@@ -49,4 +49,5 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0087 Postkvantna spremnost: ocjena, razlozi i slabe točke s koracima što napraviti (NSA/NIST/ENISA), hr/en
 - 0088 HTTP statusi dokumenata završni nalaz; MIME tip i šifrarnik tipova dokumenata, novi format čeka podršku
 - 0089 Popravak 502 na stranici postkvantne spremnosti (panel slabih točaka na pravoj stranici)
+- 0090 Bot zaštita (403 Cloudflare challenge) nije pravo pristupa; fallback pravim preglednikom s poštenim User-Agentom, CAPTCHA se ne rješava
 - 0091 Slabe točke postkvantne spremnosti kao hide/show podpaneli s popisom domena po kriteriju, hr/en

@@ -632,8 +632,30 @@ def _popuni_http(rez, odgovor, status, razlog, pocetak, lanac):
         "content_type_header": tip or None,
         "response_headers_jsonb": json.dumps(zaglavlja, ensure_ascii=False),
         "cookies_jsonb": json.dumps(kolacici, ensure_ascii=False),
-        "remarks": f"Status Code: {status}"})
+        "remarks": _napomena_statusa(status, zaglavlja, tijelo)})
     return rez
+
+
+def _napomena_statusa(status, zaglavlja, tijelo):
+    """403 s JS provjerom je bot zaštita, ne pravo pristupa
+    (ADR 0090): preglednik prolazi, crawler ima fallback pravim
+    preglednikom, a vlasnik mrežnog mjesta može dopustiti
+    PRAPROD crawler u pravilima zaštite."""
+    napomena = f"Status Code: {status}"
+    if status in (403, 429, 503):
+        mitigated = any(
+            k.lower() == "cf-mitigated"
+            and "challenge" in str(v).lower()
+            for k, v in (zaglavlja or {}).items())
+        tekst = (tijelo or b"")[:65536].decode(
+            "utf-8", "ignore").lower()
+        if mitigated or "just a moment" in tekst or \
+                "challenge-platform" in tekst:
+            napomena += ("; bot zaštita (JS provjera, npr. Cloudflare "
+                         "challenge) — nije pravo pristupa; pobiranje "
+                         "ima fallback pravim preglednikom, vlasnik "
+                         "može dopustiti PRAPROD crawler")
+    return napomena
 
 
 def http_podaci(host, user_agent="PRAPROD", provjeri_certifikat=True):
