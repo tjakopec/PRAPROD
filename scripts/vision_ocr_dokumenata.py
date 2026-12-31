@@ -22,6 +22,13 @@ Primjer (ffosai):
   /opt/praprod/venv/bin/python scripts/vision_ocr_dokumenata.py --limit 10
   /opt/praprod/venv/bin/python scripts/vision_ocr_dokumenata.py \
       --url-like '%Sazetak_M202%' --preuzmi-nedostajuce --tvrdnje
+
+Trajni worker (ADR 0042, servis praprod-vision-ocr) neprestano
+provjerava red pobiranja s uključenim OCR/vision: dokumenti idu prije
+slika, slike se obrađuju samo Tesseractom, pauzirano/nacrt pobiranje
+se ne obrađuje, a završeno smije dovršiti obradu. Svaki pokušaj
+bilježi se na resursu (ocr_checked_at/ocr_status), pa se dokument bez
+teksta ne vrti u krug, a prolazna greška ponavlja tek nakon 24 sata.
 """
 import argparse
 import base64
@@ -33,9 +40,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "crawler"))
 
@@ -48,6 +56,9 @@ MIN_ZNAKOVA = 20
 UREDSKI = {"doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods",
            "odp", "rtf"}
 SLIKE = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff"}
+# Prolazne greške smiju se ponoviti nakon 24 h; "ok" (i kratak tekst) i
+# "bez-teksta" završeni su rezultati i ne vrte se u krug (ADR 0042).
+PONOVI_STATUSI = ("ne-moze-renderirati", "nema-datoteke", "greska")
 
 
 def ekstenzija(url, local_path=""):
@@ -215,25 +226,44 @@ def kandidati(conn, limit=0, url_like=None, slike=False,
                    if slike else "pr.is_document")
     uvjet_datoteke = ("" if preuzmi_nedostajuce
                       else "AND pr.local_path IS NOT NULL")
-    # Samo dokumenti pobiranja s uključenim OCR/vision (ADR 0019).
-    sql = (f"SELECT pr.id, pr.resource_url, pr.local_path, pr.mime_type "
+    # Samo resursi pobiranja s uključenim OCR/vision (ADR 0019).
+    # Ploča poslova broji isti uvjet za dokumente (ADR 0042): nema
+    # gotovog teksta duljeg od praga i pokušaj nije završen/recentan.
+    sql = (f"SELECT pr.id, pr.resource_url, pr.local_path, pr.mime_type, "
+           f"pr.is_document "
            f"FROM page_resource pr "
            "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
            "JOIN crawling c ON c.id = cd.crawling_id AND c.job_ocr AND c.status NOT IN ('paused','draft') "
            f"WHERE {uvjet_vrste} {uvjet_datoteke} "
            "AND NOT EXISTS (SELECT 1 FROM document_text dt "
            "WHERE dt.page_resource_id = pr.id AND dt.status = 'done' "
-           "AND coalesce(dt.char_count, 0) > %s) ")
+           "AND coalesce(dt.char_count, 0) > %s) "
+           "AND (pr.ocr_checked_at IS NULL OR "
+           "(pr.ocr_status IN ('ne-moze-renderirati','nema-datoteke',"
+           "'greska') AND pr.ocr_checked_at < "
+           "now() - interval '24 hours')) ")
     parametri = [MIN_ZNAKOVA]
     if url_like:
         sql += "AND pr.resource_url ILIKE %s "
         parametri.append(url_like)
-    sql += "ORDER BY pr.id"
+    # Dokumenti prije slika: ploča i tvrdnje prate dokumente, slike su
+    # dopuna kad dokumenata nema dovoljno za pun batch.
+    sql += "ORDER BY pr.is_document DESC, pr.id"
     if limit:
         sql += f" LIMIT {int(limit)}"
     with conn.cursor() as cur:
         cur.execute(sql, parametri)
         return cur.fetchall()
+
+
+def oznaci_pokusaj(conn, pr_id, status, greska=None):
+    """Zabilježi OCR pokušaj: red, tempo ploče i ponavljanje (ADR 0042)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE page_resource SET ocr_checked_at = CURRENT_TIMESTAMP, "
+            "ocr_status = %s, ocr_error = %s WHERE id = %s",
+            (status, str(greska)[:500] if greska else None, pr_id))
+    conn.commit()
 
 
 def upisi(conn, pr_id, tekst, alat, broj_stranica):
@@ -327,7 +357,7 @@ def tvrdnja_za_dokument(conn, pr_id, url, dt_id):
 
 
 def obradi_jedan(red, data_dir, preuzmi_nedostajuce, bez_vision=False):
-    pr_id, url, local_path, _mime = red
+    pr_id, url, local_path, _mime = red[:4]
     ext = ekstenzija(url, local_path or "")
     if local_path and os.path.exists(local_path):
         with open(local_path, "rb") as f:
@@ -358,6 +388,109 @@ def obradi_jedan(red, data_dir, preuzmi_nedostajuce, bez_vision=False):
             "ok", local_path)
 
 
+
+def obradi_batch(args):
+    """Jedan batch kandidata; vraća broj pokušanih resursa."""
+    import psycopg
+    data_dir = os.environ.get("PRAPROD_DATA_DIR", "/opt/praprod/podaci")
+    statistika = {"kandidata": 0, "ocr": 0, "chunkova": 0, "tvrdnji": 0,
+                  "bez_teksta": 0, "ne_moze_renderirati": 0,
+                  "nema_datoteke": 0, "greska": 0}
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        redovi = kandidati(conn, args.limit, args.url_like, args.slike,
+                           args.preuzmi_nedostajuce)
+        statistika["kandidata"] = len(redovi)
+        print(f"kandidata: {len(redovi)}", flush=True)
+        with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+            poslovi = {}
+            for red in redovi:
+                je_dokument = bool(red[4]) if len(red) > 4 else True
+                # Trajni worker: dokumenti puni lanac, slike samo
+                # Tesseract da prazne slike ne troše GPU (ADR 0042).
+                bez_vision = args.bez_vision or (
+                    getattr(args, "trajni", False) and not je_dokument)
+                posao = pool.submit(obradi_jedan, red, data_dir,
+                                    args.preuzmi_nedostajuce, bez_vision)
+                poslovi[posao] = red
+            # Upisuj čim posao završi: jedan veliki dokument ne smije
+            # držati gotove rezultate i tempo ploče na nuli.
+            for posao in as_completed(poslovi):
+                red = poslovi[posao]
+                pr_id, url = red[0], red[1]
+                je_dokument = bool(red[4]) if len(red) > 4 else True
+                try:
+                    (pr_id, url, tekst, alat, stranica, status,
+                     local_path) = posao.result()
+                except Exception as e:
+                    statistika["greska"] += 1
+                    print(f"{pr_id} greska {e} {url[:100]}", flush=True)
+                    try:
+                        oznaci_pokusaj(conn, pr_id, "greska", e)
+                    except Exception:
+                        conn.rollback()
+                    continue
+                try:
+                    if local_path:
+                        with conn.cursor() as cur:
+                            cur.execute(
+                                "UPDATE page_resource SET local_path = %s "
+                                "WHERE id = %s AND local_path IS NULL",
+                                (local_path, pr_id))
+                        conn.commit()
+                    if status != "ok":
+                        statistika[status.replace("-", "_")] = \
+                            statistika.get(status.replace("-", "_"), 0) + 1
+                        oznaci_pokusaj(conn, pr_id, status)
+                        print(f"{pr_id} {status} {url[:100]}", flush=True)
+                        continue
+                    dt_id, broj = upisi(conn, pr_id, tekst, alat, stranica)
+                    oznaci_pokusaj(conn, pr_id, "ok")
+                except Exception as e:
+                    conn.rollback()
+                    statistika["greska"] += 1
+                    print(f"{pr_id} greska-upisa {e} {url[:100]}",
+                          flush=True)
+                    try:
+                        oznaci_pokusaj(conn, pr_id, "greska", e)
+                    except Exception:
+                        conn.rollback()
+                    continue
+                statistika["ocr"] += 1
+                statistika["chunkova"] += broj
+                if args.tvrdnje and je_dokument:
+                    try:
+                        if tvrdnja_za_dokument(conn, pr_id, url, dt_id):
+                            statistika["tvrdnji"] += 1
+                    except Exception as e:
+                        conn.rollback()
+                        print(f"{pr_id} tvrdnja-greska {e}", flush=True)
+                print(f"{pr_id} ok {alat} stranica={stranica} "
+                      f"znakova={len(tekst)} chunkova={broj} {url[:80]}",
+                      flush=True)
+    print(json.dumps(statistika, ensure_ascii=False), flush=True)
+    return statistika["kandidata"]
+
+
+def run_trajan(args, max_ciklusa=None, spavaj=time.sleep, obradi=None):
+    """Trajni worker (ADR 0042): pun batch odmah nastavlja, inače spava."""
+    obradi = obradi or (lambda: obradi_batch(args))
+    ukupno = ciklusi = 0
+    while max_ciklusa is None or ciklusi < max_ciklusa:
+        ciklusi += 1
+        try:
+            obradjeno = obradi() or 0
+        except Exception as greska:
+            # Worker ne pada: greška ciklusa ne smije u restart krug.
+            print(f"OCR ciklus pao: {greska}", flush=True)
+            obradjeno = 0
+        ukupno += obradjeno
+        if args.limit and obradjeno >= args.limit:
+            continue
+        if max_ciklusa is None or ciklusi < max_ciklusa:
+            spavaj(args.poll_seconds)
+    return ukupno
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Vision/OCR dokumenata bez teksta")
     p.add_argument("--limit", type=int, default=0)
@@ -371,55 +504,17 @@ def main(argv=None):
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--bez-vision", action="store_true",
                    help="samo Tesseract (npr. slike, da prazne ne troše GPU)")
+    p.add_argument("--trajni", action="store_true",
+                   help="trajni worker: čeka resurse pobiranja (ADR 0042)")
+    p.add_argument("--poll-seconds", type=int, default=30,
+                   help="razmak provjere praznog reda (trajni worker)")
     args = p.parse_args(argv)
-
-    import psycopg
-    data_dir = os.environ.get("PRAPROD_DATA_DIR", "/opt/praprod/podaci")
-    statistika = {"kandidata": 0, "ocr": 0, "chunkova": 0, "tvrdnji": 0,
-                  "bez_teksta": 0, "ne_moze_renderirati": 0,
-                  "nema_datoteke": 0, "greska": 0}
-    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-        redovi = kandidati(conn, args.limit, args.url_like, args.slike,
-                           args.preuzmi_nedostajuce)
-        statistika["kandidata"] = len(redovi)
-        print(f"kandidata: {len(redovi)}", flush=True)
-        with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            poslovi = [pool.submit(obradi_jedan, red, data_dir,
-                                   args.preuzmi_nedostajuce,
-                                   args.bez_vision)
-                       for red in redovi]
-            for posao in poslovi:
-                try:
-                    (pr_id, url, tekst, alat, stranica, status,
-                     local_path) = posao.result()
-                except Exception as e:
-                    statistika["greska"] += 1
-                    print(f"greška: {e}", flush=True)
-                    continue
-                if status != "ok":
-                    statistika[status.replace("-", "_")] = \
-                        statistika.get(status.replace("-", "_"), 0) + 1
-                    print(f"{pr_id} {status} {url[:100]}", flush=True)
-                    continue
-                if local_path:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            "UPDATE page_resource SET local_path = %s "
-                            "WHERE id = %s AND local_path IS NULL",
-                            (local_path, pr_id))
-                    conn.commit()
-                dt_id, broj = upisi(conn, pr_id, tekst, alat, stranica)
-                statistika["ocr"] += 1
-                statistika["chunkova"] += broj
-                if args.tvrdnje and tvrdnja_za_dokument(conn, pr_id, url,
-                                                        dt_id):
-                    statistika["tvrdnji"] += 1
-                print(f"{pr_id} ok {alat} stranica={stranica} "
-                      f"znakova={len(tekst)} chunkova={broj} {url[:80]}",
-                      flush=True)
-    print(json.dumps(statistika, ensure_ascii=False))
+    if args.trajni:
+        args.limit = args.limit or 12
+        run_trajan(args)
+        return 0
+    obradi_batch(args)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

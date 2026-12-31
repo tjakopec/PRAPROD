@@ -31,6 +31,16 @@ def w3c_tempo(sat, deset_minuta):
     return max(sat, deset_minuta * 6, W3C_TEMPO_SAT_MIN)
 
 
+def ocr_tempo(sat, deset_minuta):
+    """Tempo OCR-a iz zabilježenih pokušaja (ADR 0042).
+
+    Bez izmišljenog minimuma: trajanje ovisi o broju stranica i vision
+    fallbacku. Zadnjih 10 minuta ekstrapolira se da prvi završeni batch
+    ne izgleda kao tempo od nekoliko dokumenata na sat.
+    """
+    return max(sat, deset_minuta * 6)
+
+
 def e(x):
     return html.escape(str(x if x is not None else ""))
 
@@ -135,6 +145,10 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
             ("lighthouse", "job_lighthouse", "praprod_lighthouse",
              "lighthouse_scope")):
         if kljuc == "ocr":
+            # Isti uvjet kao kandidati workera za dokumente (ADR 0042):
+            # gotov tekst mora biti dulji od praga, a završen/recentan
+            # pokušaj ne čeka ponovno. Prije je ploča brojila 75, a
+            # worker je vidio 126 (51 dokument s gotovim tekstom <=20).
             ceka = _broj(cur, "SELECT count(*) FROM page_resource pr "
                               "JOIN crawling_domain cd "
                               "ON cd.id=pr.crawling_domain_id "
@@ -142,18 +156,33 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                               "AND c.job_ocr AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                               "WHERE pr.is_document AND NOT EXISTS "
                               "(SELECT 1 FROM document_text dt WHERE "
-                              "dt.page_resource_id=pr.id AND dt.status='done')",
+                              "dt.page_resource_id=pr.id AND dt.status='done' "
+                              "AND coalesce(dt.char_count,0) > 20) "
+                              "AND (pr.ocr_checked_at IS NULL OR "
+                              "(pr.ocr_status IN ('ne-moze-renderirati',"
+                              "'nema-datoteke','greska') AND "
+                              "pr.ocr_checked_at < "
+                              "now() - interval '24 hours'))",
                          (u))
-            tempo = _broj(cur, "SELECT count(*) FROM document_text dt "
-                               "JOIN page_resource pr "
-                               "ON pr.id=dt.page_resource_id "
-                               "JOIN crawling_domain cd "
-                               "ON cd.id=pr.crawling_domain_id "
-                               "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.job_ocr AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
-                               "WHERE dt.extraction_method='vision-ocr' "
-                               "AND dt.created_at > now() - interval '1 hour'",
-                          (u))
+            # Tempo iz pokušaja, ne created_at: OCR često ažurira
+            # postojeći document_text pa created_at ostane star.
+            tempo = ocr_tempo(
+                _broj(cur, "SELECT count(*) FROM page_resource pr "
+                           "JOIN crawling_domain cd "
+                           "ON cd.id=pr.crawling_domain_id "
+                           "JOIN crawling c ON c.id=cd.crawling_id "
+                           "AND c.job_ocr AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                           "WHERE pr.is_document AND pr.ocr_checked_at > "
+                           "now() - interval '1 hour'",
+                      (u)),
+                _broj(cur, "SELECT count(*) FROM page_resource pr "
+                           "JOIN crawling_domain cd "
+                           "ON cd.id=pr.crawling_domain_id "
+                           "JOIN crawling c ON c.id=cd.crawling_id "
+                           "AND c.job_ocr AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                           "WHERE pr.is_document AND pr.ocr_checked_at > "
+                           "now() - interval '10 minutes'",
+                      (u)))
         else:
             ceka = _broj(cur, f"SELECT count(*) FROM page p "
                               "JOIN crawling_domain cd "

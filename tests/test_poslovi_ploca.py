@@ -136,3 +136,15 @@ def test_ploca_parametri_tipizirani_kad_nema_pobiranja():
         for sql, parametri in cur.upiti:
             assert "%s IS NULL" not in sql
             assert sql.count("%s") == len(parametri)
+
+def test_ocr_tempo_i_uvjet_cekanja():
+    # Prvi batch od 12 u 10 minuta nije tempo 12/sat nego ekstrapolirano
+    # 72/sat; bez završenog pokušaja tempo ostaje pošteno 0.
+    assert pp.ocr_tempo(0, 0) == 0
+    assert pp.ocr_tempo(12, 12) == 72
+    assert pp.ocr_tempo(100, 12) == 100
+    korijen = os.path.join(os.path.dirname(__file__), "..")
+    sadrzaj = open(os.path.join(korijen, "tvrdnje/poslovi_ploca.py")).read()
+    assert "coalesce(dt.char_count,0) > 20" in sadrzaj
+    assert "pr.ocr_checked_at >" in sadrzaj
+    assert "dt.created_at > now() - interval '1 hour'" not in sadrzaj

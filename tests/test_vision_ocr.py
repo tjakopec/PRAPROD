@@ -35,3 +35,83 @@ def test_odaberi_nista():
 def test_ekstenzija():
     assert vision.ekstenzija("https://x.hr/a.PDF?v=1") == "pdf"
     assert vision.ekstenzija("https://x.hr/a", "/p/b.docx") == "docx"
+
+
+def test_trajni_worker_pun_batch_i_spavanje():
+    from types import SimpleNamespace
+    args = SimpleNamespace(limit=12, poll_seconds=30)
+    rezultati = iter([12, 3, 0])
+    spavanja = []
+    ukupno = vision.run_trajan(
+        args, max_ciklusa=3, spavaj=spavanja.append,
+        obradi=lambda: next(rezultati))
+    assert ukupno == 15
+    # Pun batch odmah nastavlja; nepotpun čeka poll razmak.
+    assert spavanja == [30]
+
+
+def test_trajni_worker_ne_pada_na_gresci_ciklusa():
+    from types import SimpleNamespace
+    args = SimpleNamespace(limit=12, poll_seconds=30)
+    pozivi = []
+
+    def obradi():
+        pozivi.append(1)
+        if len(pozivi) == 1:
+            raise RuntimeError("baza nedostupna")
+        return 2
+
+    spavanja = []
+    assert vision.run_trajan(args, max_ciklusa=2,
+                             spavaj=spavanja.append,
+                             obradi=obradi) == 2
+    assert spavanja == [30]
+
+
+def test_kandidati_oznaka_pokusaja_i_dokumenti_prvi():
+    class Kursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, parametri):
+            self.sql = sql
+            self.parametri = parametri
+
+        def fetchall(self):
+            return []
+
+    class Veza:
+        def __init__(self):
+            self.kursor = Kursor()
+
+        def cursor(self):
+            return self.kursor
+
+    conn = Veza()
+    assert vision.kandidati(conn, limit=12, slike=True,
+                            preuzmi_nedostajuce=True) == []
+    sql = conn.kursor.sql
+    assert "c.job_ocr" in sql
+    assert "c.status NOT IN ('paused','draft')" in sql
+    assert "coalesce(dt.char_count, 0) > %s" in sql
+    assert "pr.ocr_checked_at IS NULL" in sql
+    assert "interval '24 hours'" in sql
+    assert "ORDER BY pr.is_document DESC, pr.id" in sql
+    assert conn.kursor.parametri == [vision.MIN_ZNAKOVA]
+
+
+def test_systemd_trajni_ocr_worker():
+    korijen = os.path.join(os.path.dirname(__file__), "..")
+    unit = open(os.path.join(
+        korijen, "ops/systemd/praprod-vision-ocr.service")).read()
+    assert "Type=simple" in unit
+    assert "Restart=always" in unit
+    assert "--trajni --limit 12 --poll-seconds 30" in unit
+    assert "--preuzmi-nedostajuce --tvrdnje --slike --workers 12" in unit
+    migracija = open(os.path.join(
+        korijen, "migracije/015_ocr_pokusaj.sql")).read()
+    assert "ocr_checked_at" in migracija
+    assert "ocr_status" in migracija
