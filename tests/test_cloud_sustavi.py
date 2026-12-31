@@ -259,4 +259,5 @@ def test_nedostupne_lokacije_sql():
     assert "JOIN cloud_system cs" in sql
     assert "COALESCE(cd.cloud_system_id, geo.cloud_system_id)" in sql
     assert "cd.alias_of_id IS NULL" in sql
-    assert "ip_address" in sql and parametri == (17,)
+    assert "host(COALESCE(cd.ipv4_address" in sql
+    assert parametri == (17,)

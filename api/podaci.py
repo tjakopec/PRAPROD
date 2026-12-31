@@ -265,7 +265,7 @@ def nedostupne_lokacije_pobiranja(conn, crawling_id):
         conn,
         "SELECT COALESCE(NULLIF(cd.normalized_host, ''), "
         + _HOST_SQL + ") AS host, "
-        "COALESCE(cd.ipv4_address, cd.ipv6_address)::text "
+        "host(COALESCE(cd.ipv4_address, cd.ipv6_address)) "
         "AS ip_address, cs.code AS cloud_code, "
         "cs.name_hr AS cloud_name_hr, cs.name_en AS cloud_name_en "
         "FROM crawling_domain cd "
