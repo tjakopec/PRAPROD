@@ -1096,7 +1096,21 @@ input[type=checkbox],input[type=radio]{width:1.5rem;height:1.5rem;min-height:0;
 padding:0;accent-color:#cc2229;vertical-align:-.3rem}
 input[type=file]{padding:.7rem 1rem;background:#f7f7f7}
 label{font-weight:600}
+button{font:inherit;font-size:1.15rem;font-weight:700;line-height:1.3;
+padding:.9rem 1.8rem;min-height:3.5rem;border:2px solid #c9cbcc;border-radius:14px;
+background:#f4f4f5;color:#26282a;cursor:pointer}
+button:hover{border-color:#cc2229;color:#cc2229}
+button[type=submit]{background:#cc2229;border-color:#cc2229;color:#fff}
+button[type=submit]:hover{filter:brightness(1.1);color:#fff}
+.gumb-opasni{background:#fff;border-color:#cc2229;color:#cc2229}
+.gumb-opasni:hover{background:#cc2229;color:#fff;filter:none}
 .obrazac{display:flex;flex-direction:column;gap:1.1rem}
+.obrazac-raspored{display:grid;grid-template-columns:minmax(300px,430px) 1fr;
+gap:1.8rem;align-items:start}
+.obrazac-stupac{display:flex;flex-direction:column;gap:1.1rem;min-width:0}
+.obrazac fieldset.vrste-poslova label{flex-wrap:wrap}
+.obrazac fieldset.vrste-poslova select{flex:1;min-width:190px}
+@media(max-width:900px){.obrazac-raspored{grid-template-columns:1fr}}
 .obrazac label{display:flex;flex-direction:column;gap:.45rem;font-size:1.1rem}
 .obrazac input,.obrazac select,.obrazac textarea{width:100%}
 .obrazac fieldset{border:2px solid #e8e9ea;border-radius:14px;padding:1.1rem 1.3rem;
@@ -1104,13 +1118,15 @@ display:flex;flex-direction:column;gap:.9rem;margin:0}
 .obrazac legend{font-weight:800;font-size:1.15rem;padding:0 .5rem}
 .obrazac fieldset label{flex-direction:row;align-items:center;gap:.7rem}
 .obrazac fieldset label select{width:auto;flex:1}
-.obrazac-panel{max-width:860px}
+.obrazac-panel{max-width:1180px}
 .obrazac-gumbi{display:flex;gap:1rem;flex-wrap:wrap;align-items:center;margin:0}
-.gumb-primarni{display:inline-block;font-size:1.15rem;font-weight:800;padding:.9rem 1.8rem;
-border:0;border-radius:14px;background:#cc2229;color:#fff;cursor:pointer;text-decoration:none}
-.gumb-primarni:hover{filter:brightness(1.1)}
-.gumb-odustani{display:inline-block;font-size:1.15rem;font-weight:700;padding:.85rem 1.6rem;
-border:2px solid #c9cbcc;border-radius:14px;background:#f4f4f5;color:#26282a;text-decoration:none}
+.gumb-primarni{display:inline-block;font-size:1.25rem;font-weight:800;padding:1rem 2.2rem;
+min-height:3.7rem;border:2px solid #cc2229;border-radius:14px;background:#cc2229;
+color:#fff;cursor:pointer;text-decoration:none}
+.gumb-primarni:hover{filter:brightness(1.1);color:#fff}
+.gumb-odustani{display:inline-block;font-size:1.2rem;font-weight:700;padding:.95rem 2rem;
+min-height:3.7rem;border:2px solid #c9cbcc;border-radius:14px;background:#f4f4f5;
+color:#26282a;text-decoration:none}
 .gumb-odustani:hover{border-color:#cc2229;color:#cc2229}
 .okvir{display:flex;min-height:100vh}
 aside{width:250px;flex:0 0 250px;background:linear-gradient(180deg,#3c3f41,#26282a);color:#fff;
@@ -1131,8 +1147,10 @@ align-items:center;gap:1.2rem;flex-wrap:wrap;position:sticky;top:0;z-index:5}
 header form{flex:1;min-width:220px}header input[type=search]{width:100%}
 .napredak-omot{min-width:220px;flex:1}.napredak{background:#e8e9ea;border-radius:99px;height:16px}
 .napredak div{background:linear-gradient(90deg,#cc2229,#cc2229);height:16px;border-radius:99px}
-.korisnik{font-weight:700}.odjava{background:#f4f4f5;border:2px solid #c9cbcc;border-radius:12px;
-padding:.55rem 1rem;text-decoration:none;color:#26282a;font-weight:600}
+.korisnik{font-weight:700}.odjava{background:#f4f4f5;border:2px solid #c9cbcc;border-radius:14px;
+padding:.85rem 1.6rem;min-height:3.5rem;display:inline-flex;align-items:center;
+text-decoration:none;color:#26282a;font-weight:700;font-size:1.1rem}
+.odjava:hover{border-color:#cc2229;color:#cc2229}
 .sadrzaj{padding:1.6rem;max-width:1500px;width:100%;margin:0 auto}
 h1{font-size:2rem;margin:.2rem 0 1rem}h2{margin-top:0}
 .kartice{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:1rem;margin-bottom:1.4rem}
@@ -1158,8 +1176,10 @@ h1{font-size:2rem;margin:.2rem 0 1rem}h2{margin-top:0}
 .panel-statistika .stat-broj{font-size:1.6rem;font-weight:800;text-align:right}
 .panel-pobiranje .napredak{margin-top:.4rem}
 .panel-podnozje{border-top:1px solid #e8e9ea;padding-top:1rem;margin-top:auto;display:flex;gap:.8rem;flex-wrap:wrap;align-items:center}
-.panel-podnozje button{font-size:1rem;font-weight:700;padding:.55rem 1.1rem;border:2px solid #c9cbcc;border-radius:12px;background:#f4f4f5;cursor:pointer}
-.panel-podnozje button:hover{border-color:#cc2229;color:#cc2229}
+.panel-podnozje button{font-size:1.12rem;font-weight:700;padding:.85rem 1.6rem;min-height:3.5rem;border:2px solid #c9cbcc;border-radius:14px;background:#f4f4f5;color:#26282a;cursor:pointer}
+.panel-podnozje button:hover{border-color:#cc2229;color:#cc2229;filter:none}
+.panel-podnozje button.gumb-opasni{background:#fff;border-color:#cc2229;color:#cc2229}
+.panel-podnozje button.gumb-opasni:hover{background:#cc2229;color:#fff}
 .vrste{margin:.2rem 0}
 .oznaka{display:inline-block;background:#fbeaea;color:#cc2229;font-weight:700;border-radius:99px;
 padding:.2rem .8rem;margin-right:.4rem;font-size:.95rem}
@@ -1172,8 +1192,8 @@ cursor:pointer;color:#fff}.gumbi button small{display:block;font-size:.95rem;fon
 .tocno{background:#1a7f37}.netocno{background:#c1271b}.ispravi{background:#e8890c}
 .gumbi button:hover{filter:brightness(1.1)}
 .navigacija{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-top:1.4rem}
-.navigacija a{background:#3c3f41;color:#fff;text-decoration:none;font-weight:700;font-size:1.1rem;
-padding:.9rem 1.6rem;border-radius:14px}.navigacija a.onemoguceno{background:#c9cbcc;pointer-events:none}
+.navigacija a{background:#3c3f41;color:#fff;text-decoration:none;font-weight:700;font-size:1.2rem;
+padding:1rem 2rem;min-height:3.7rem;display:inline-flex;align-items:center;border-radius:14px}.navigacija a.onemoguceno{background:#c9cbcc;pointer-events:none}
 .popis{list-style:none;margin:0;padding:0;max-height:72vh;overflow:auto}
 .popis li a{display:block;text-decoration:none;color:#26282a;padding:.75rem .9rem;border-radius:12px;
 border:1px solid transparent}.popis li a:hover{background:#f7f7f7}

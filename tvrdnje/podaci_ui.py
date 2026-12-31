@@ -162,7 +162,8 @@ def akcije_pobiranja(pobiranje, lang, povratak):
             f'<label>{i18n.t("obrisi_potvrda", lang)} '
             f'<input name="potvrda" required '
             f'placeholder="{e(pobiranje.get("name", ""))}"></label> '
-            f'<button type="submit">{i18n.t("obrisi", lang)}</button>'
+            f'<button class="gumb-opasni" type="submit">'
+            f'{i18n.t("obrisi", lang)}</button>'
             f'</form></details>')
     return " ".join(dijelovi)
 
@@ -185,7 +186,8 @@ def _opseg_select(ime, vrijednost, lang):
 def polja_vrsta_poslova(lang, pobiranje=None):
     """Checkboxi vrsta poslova + opsezi; bez pobiranja zadano samo
     pobiranje domena (ADR 0019)."""
-    dijelovi = [f"<fieldset><legend>{i18n.t('vrste_poslova', lang)}</legend>"]
+    dijelovi = [f'<fieldset class="vrste-poslova">'
+                f"<legend>{i18n.t('vrste_poslova', lang)}</legend>"]
     for kljuc, oznaka, stupac in VRSTE:
         ukljuceno = (bool(pobiranje.get(stupac)) if pobiranje
                      else kljuc == "pobiranje")
@@ -207,18 +209,26 @@ def polja_vrsta_poslova(lang, pobiranje=None):
 
 
 def obrazac_novo_pobiranje(lang):
+    """Lijevo vrste poslova jedna ispod druge, desno naziv, razine,
+    opis (textarea), domene i datoteka (odluka vlasnika 2026-12-31)."""
     return f"""<form class="obrazac" method="post" action="/upravljanje/val-novi" enctype="multipart/form-data">
-<label>{i18n.t("naziv", lang)} <input name="naziv" required autofocus></label>
-<label>{i18n.t("razine", lang)} <input name="razine" type="number" value="1" min="1" max="6"></label>
-<label>{i18n.t("opis", lang)} <input name="opis"></label>
+<div class="obrazac-raspored">
+<div class="obrazac-stupac">
 {polja_vrsta_poslova(lang)}
 <p class="meta">{i18n.t("vrste_napomena", lang)}</p>
+</div>
+<div class="obrazac-stupac">
+<label>{i18n.t("naziv", lang)} <input name="naziv" required autofocus></label>
+<label>{i18n.t("razine", lang)} <input name="razine" type="number" value="1" min="1" max="6"></label>
+<label>{i18n.t("opis", lang)} <textarea name="opis" rows="3"></textarea></label>
 <label>{i18n.t("domene_pojedinacno", lang)}
 <textarea name="domene" rows="4"></textarea></label>
 <label>{i18n.t("datoteka_domena", lang)}
 <input type="file" name="datoteka" accept=".csv,.json,.txt"></label>
 <p><a href="/podaci/predlozak.csv">{i18n.t("predlozak_csv", lang)}</a> ·
 <a href="/podaci/predlozak.json">{i18n.t("predlozak_json", lang)}</a></p>
+</div>
+</div>
 <p class="obrazac-gumbi"><button class="gumb-primarni" type="submit">{i18n.t("stvori", lang)}</button>
 <a class="gumb-odustani" href="/podaci">{i18n.t("odustani", lang)}</a></p></form>"""
 
@@ -238,17 +248,23 @@ def obrazac_uredi_pobiranje(pobiranje, lang):
         return (f'<h2>{i18n.t("uredi_pobiranje", lang)}</h2>'
                 f'<p class="meta">{i18n.t("uredi_napomena", lang)}</p>')
     return f"""<h2 id="uredi">{i18n.t("uredi_pobiranje", lang)}</h2>
-<form method="post" action="/upravljanje/val-uredi">
+<form class="obrazac" method="post" action="/upravljanje/val-uredi">
 <input type="hidden" name="id" value="{pobiranje["id"]}">
+<div class="obrazac-raspored">
+<div class="obrazac-stupac">
+{polja_vrsta_poslova(lang, pobiranje)}
+</div>
+<div class="obrazac-stupac">
 <label>{i18n.t("naziv", lang)}
 <input name="naziv" required value="{e(pobiranje.get("name", ""))}"></label>
 <label>{i18n.t("razine", lang)}
 <input name="razine" type="number" min="1" max="6"
  value="{pobiranje.get("levels_crawling", 1)}"></label>
 <label>{i18n.t("opis", lang)}
-<input name="opis" value="{e(pobiranje.get("description") or "")}"></label>
-{polja_vrsta_poslova(lang, pobiranje)}
-<button type="submit">{i18n.t("spremi_promjene", lang)}</button></form>"""
+<textarea name="opis" rows="3">{e(pobiranje.get("description") or "")}</textarea></label>
+</div>
+</div>
+<p class="obrazac-gumbi"><button class="gumb-primarni" type="submit">{i18n.t("spremi_promjene", lang)}</button></p></form>"""
 
 
 def obrazac_uvoz_domena(pobiranje, kategorije, lang):
@@ -256,7 +272,7 @@ def obrazac_uvoz_domena(pobiranje, kategorije, lang):
         f'<option value="{e(k["code"])}">{e(k["name_hr"])}</option>'
         for k in kategorije)
     return f"""<h2>{i18n.t("uvoz_domena", lang)}</h2>
-<form method="post" action="/upravljanje/val-uvoz" enctype="multipart/form-data">
+<form class="obrazac" method="post" action="/upravljanje/val-uvoz" enctype="multipart/form-data">
 <input type="hidden" name="id" value="{pobiranje["id"]}">
 <textarea name="domene" rows="3" cols="40"
  placeholder="{i18n.t("uvoz_domena", lang)}"></textarea>
@@ -265,7 +281,7 @@ def obrazac_uvoz_domena(pobiranje, kategorije, lang):
 <p><a href="/podaci/predlozak.csv">{i18n.t("predlozak_csv", lang)}</a> ·
 <a href="/podaci/predlozak.json">{i18n.t("predlozak_json", lang)}</a></p>
 <select name="kategorija">{opcije}</select>
-<button type="submit">{i18n.t("uvezi", lang)}</button></form>"""
+<p class="obrazac-gumbi"><button class="gumb-primarni" type="submit">{i18n.t("uvezi", lang)}</button></p></form>"""
 
 
 # ------------------------------------------------------------- pobiranja

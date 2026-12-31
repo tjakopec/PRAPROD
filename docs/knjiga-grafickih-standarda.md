@@ -57,8 +57,10 @@ i na crvenoj za velike/gumbe. Fokus vidljiv: obris 3 px crvena.
   dio s ljepljivim zaglavljem (pretraga, napredak, prekidač HR | EN,
   korisnik, odjava), podnožje s EU vidljivošću.
 - **Paneli/kartice**: bijeli, radijus 18 px, lagana sjena, padding 1,6 rem.
-- **Gumbi**: radijus 12–16 px, podebljani, min. visina dodira 44 px;
-  primarni crveni ili tamnosivi, semantički prema značenju odluke.
+- **Gumbi**: radijus 14 px, podebljani, font 1,15 rem, visina najmanje
+  3,5 rem, odvojeni; primarni (submit) crven/bijeli tekst, sekundarni
+  svijetlosiv s crvenim hoverom, opasni (brisanje) bijeli s crvenim
+  okvirom, semantički prema značenju odluke (ADR 0023).
 - **Tablice**: zaglavlje tamna siva/bijeli tekst, redovi odvojeni
   svijetlosivom crtom, statusi kao pilule u semantičkim bojama.
 - **Obrasci**: unosna polja velika (font 1,15 rem, visina najmanje
