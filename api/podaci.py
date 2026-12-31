@@ -100,20 +100,33 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         "count(DISTINCT cd.id) FILTER (WHERE cd.status='done') AS gotove, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.status='queued') AS u_redu, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.status='running') AS u_tijeku, "
-        "count(DISTINCT cd.id) FILTER (WHERE cd.status='failed') AS pale, "
-        "(SELECT count(*) FROM page p WHERE p.crawling_domain_id IN "
-        "  (SELECT id FROM crawling_domain WHERE crawling_id = c.id)) AS stranice, "
-        "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id IN "
-        "  (SELECT id FROM crawling_domain WHERE crawling_id = c.id)) AS resursi, "
-        "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id IN "
-        "  (SELECT id FROM crawling_domain WHERE crawling_id = c.id) "
-        "  AND r.is_document) AS dokumenti "
+        "count(DISTINCT cd.id) FILTER (WHERE cd.status='failed') AS pale "
         "FROM crawling c LEFT JOIN crawling_domain cd ON cd.crawling_id = c.id "
         f"WHERE {' AND '.join(uvjeti)} GROUP BY c.id ORDER BY c.startdate DESC, c.id DESC")
-    return _popis(conn, sql, parametri, page, per_page,
-                  count_sql="SELECT count(*) FROM crawling c WHERE "
-                            + " AND ".join(uvjeti),
-                  count_parametri=parametri)
+    rez = _popis(conn, sql, parametri, page, per_page,
+                 count_sql="SELECT count(*) FROM crawling c WHERE "
+                           + " AND ".join(uvjeti),
+                 count_parametri=parametri)
+    ids = [c["id"] for c in rez["items"]]
+    stranice = {r["crawling_id"]: r["n"] for r in _svi(
+        conn,
+        "SELECT cd.crawling_id, count(*) AS n FROM page p "
+        "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "WHERE cd.crawling_id = ANY(%s) GROUP BY cd.crawling_id",
+        (ids,))} if ids else {}
+    resursi = {r["crawling_id"]: r for r in _svi(
+        conn,
+        "SELECT cd.crawling_id, count(*) AS resursi, "
+        "count(*) FILTER (WHERE r.is_document) AS dokumenti "
+        "FROM page_resource r "
+        "JOIN crawling_domain cd ON cd.id = r.crawling_domain_id "
+        "WHERE cd.crawling_id = ANY(%s) GROUP BY cd.crawling_id",
+        (ids,))} if ids else {}
+    for c in rez["items"]:
+        c["stranice"] = stranice.get(c["id"], 0)
+        c["resursi"] = resursi.get(c["id"], {}).get("resursi", 0)
+        c["dokumenti"] = resursi.get(c["id"], {}).get("dokumenti", 0)
+    return rez
 
 
 def get_crawling(conn, crawling_id):
