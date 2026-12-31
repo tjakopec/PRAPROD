@@ -108,3 +108,31 @@ def test_tempo_nula_kad_nista_ne_ceka():
     assert 'if not v["ceka"]:' in sadrzaj
     assert 'v["tempo_sat"] = 0' in sadrzaj
     assert "c.job_embedding AND c.status=%s" in sadrzaj
+
+def test_ploca_parametri_tipizirani_kad_nema_pobiranja():
+    # Bez odabranog/isključenog pobiranja parametar je None; netipiziran
+    # "%s IS NULL" PostgreSQL odbija ("could not determine data type of
+    # parameter $4") pa ploča na nadzornoj ploči pokaže grešku.
+    import re
+    korijen = os.path.join(os.path.dirname(__file__), "..")
+    for put in ("tvrdnje/poslovi_ploca.py", "tvrdnje/app.py",
+                "api/upravljanje.py"):
+        sadrzaj = open(os.path.join(korijen, put)).read()
+        assert not re.search(r"%s IS (NOT )?NULL", sadrzaj), put
+        assert "%s::int IS NULL" in sadrzaj, put
+
+    class LazniKursor:
+        def __init__(self):
+            self.upiti = []
+        def execute(self, sql, parametri=()):
+            self.upiti.append((sql, parametri))
+        def fetchone(self):
+            return (0,)
+    for wave_id, iskljuci_id in ((13, None), (None, None), (None, 13)):
+        cur = LazniKursor()
+        vrste = pp._vrste_za_status(cur, "active", wave_id=wave_id,
+                                    iskljuci_id=iskljuci_id)
+        assert vrste and all(v["ceka"] == 0 for v in vrste)
+        for sql, parametri in cur.upiti:
+            assert "%s IS NULL" not in sql
+            assert sql.count("%s") == len(parametri)

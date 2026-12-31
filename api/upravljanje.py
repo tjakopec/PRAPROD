@@ -660,7 +660,7 @@ def live_status(conn, wave_id=None):
             "JOIN domain_history dh ON dh.id = cd.domain_history_id "
             "JOIN domains d ON d.id = dh.domain_id "
             "JOIN crawling c ON c.id = cd.crawling_id "
-            "WHERE cd.status = 'running' AND (%s IS NULL OR cd.crawling_id=%s) "
+            "WHERE cd.status = 'running' AND (%s::int IS NULL OR cd.crawling_id=%s) "
             "ORDER BY cd.locked_at", (wave_id, wave_id))
         stupci = [d.name for d in cur.description]
         u_tijeku = [dict(zip(stupci, r)) for r in cur.fetchall()]

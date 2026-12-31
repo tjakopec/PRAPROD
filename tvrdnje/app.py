@@ -186,7 +186,7 @@ def tvrdnje_iz_baze(pobiranje_id=None):
                 "LEFT JOIN crawling_domain cd ON cd.id = ev.crawling_domain_id "
                 "LEFT JOIN domain_category kat ON kat.id = cd.category_id "
                 "WHERE cl.status <> 'withdrawn' "
-                "AND (%s IS NULL OR cl.crawling_id = %s) "
+                "AND (%s::int IS NULL OR cl.crawling_id = %s) "
                 "ORDER BY cl.legacy_id", (pobiranje_id, pobiranje_id)).fetchall()
         return [dict(r) for r in redovi]
     except Exception:
@@ -335,7 +335,7 @@ def snapshot_svi(pobiranje_id=None):
                 "cd.crawling_id FROM praprod_snapshot s "
                 "LEFT JOIN page p ON p.id=s.page_id "
                 "LEFT JOIN crawling_domain cd ON cd.id=p.crawling_domain_id "
-                "WHERE (%s IS NULL OR cd.crawling_id=%s) "
+                "WHERE (%s::int IS NULL OR cd.crawling_id=%s) "
                 "ORDER BY s.ts DESC,s.id DESC",
                 (pobiranje_id, pobiranje_id)).fetchall()
         for r in redovi:
@@ -589,7 +589,7 @@ def snimke_sve(pobiranje_id=None):
                 "s.opis_ts,s.greska,cd.crawling_id FROM praprod_snimka s "
                 "LEFT JOIN page p ON p.id=s.page_id "
                 "LEFT JOIN crawling_domain cd ON cd.id=p.crawling_domain_id "
-                "WHERE (%s IS NULL OR cd.crawling_id=%s) "
+                "WHERE (%s::int IS NULL OR cd.crawling_id=%s) "
                 "ORDER BY s.ts DESC,s.id DESC",
                 (pobiranje_id, pobiranje_id)).fetchall()
     except Exception:
@@ -674,7 +674,7 @@ def lighthouse_sve(pobiranje_id=None):
                 "cd.crawling_id FROM praprod_lighthouse s "
                 "LEFT JOIN page p ON p.id=s.page_id "
                 "LEFT JOIN crawling_domain cd ON cd.id=p.crawling_domain_id "
-                "WHERE (%s IS NULL OR cd.crawling_id=%s) "
+                "WHERE (%s::int IS NULL OR cd.crawling_id=%s) "
                 "ORDER BY s.ts DESC,s.id DESC",
                 (pobiranje_id, pobiranje_id)).fetchall()
     except Exception:
@@ -829,7 +829,7 @@ def nove_domene_sve(pobiranje_id=None):
                 "(WHERE c.izdavatelj IS NOT NULL) AS izdavatelji "
                 "FROM praprod_nova_domena d "
                 "LEFT JOIN praprod_ct_certifikat c ON c.domena=d.domena "
-                "WHERE (%s IS NULL OR d.domena IN (SELECT dom.domainname "
+                "WHERE (%s::int IS NULL OR d.domena IN (SELECT dom.domainname "
                 "FROM crawling_domain cd JOIN domain_history dh "
                 "ON dh.id=cd.domain_history_id JOIN domains dom "
                 "ON dom.id=dh.domain_id WHERE cd.crawling_id=%s)) "
@@ -1541,9 +1541,9 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                     "coalesce(sum(html_warnings+css_warnings),0) AS upozorenja "
                     "FROM page_w3c_result r JOIN page p ON p.id=r.page_id "
                     "JOIN crawling_domain cd ON cd.id=p.crawling_domain_id "
-                    "WHERE (%s IS NULL OR cd.crawling_id=%s)",
+                    "WHERE (%s::int IS NULL OR cd.crawling_id=%s)",
                     (self._pid, self._pid)).fetchone()
-                uvjeti, parametri = ["(%s IS NULL OR p.crawling_domain_id IN "
+                uvjeti, parametri = ["(%s::int IS NULL OR p.crawling_domain_id IN "
                                      "(SELECT id FROM crawling_domain "
                                      "WHERE crawling_id=%s))"], [self._pid, self._pid]
                 if vrsta:
@@ -1612,7 +1612,7 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                     "(WHERE pq_supported) AS spremne, count(*) AS mjerenja "
                     "FROM domain_pq_tls q JOIN crawling_domain cd "
                     "ON cd.id=q.crawling_domain_id "
-                    "WHERE (%s IS NULL OR cd.crawling_id=%s)",
+                    "WHERE (%s::int IS NULL OR cd.crawling_id=%s)",
                     (self._pid, self._pid)).fetchone()
                 redovi = conn.execute(
                     "SELECT d.domainname, q.hostname, q.measured_at, "
@@ -1624,7 +1624,7 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
                     "JOIN domain_history dh ON dh.id=cd.domain_history_id "
                     "JOIN domains d ON d.id=dh.domain_id "
                     "WHERE (%s='' OR d.domainname ILIKE %s) "
-                    "AND (%s IS NULL OR cd.crawling_id=%s) "
+                    "AND (%s::int IS NULL OR cd.crawling_id=%s) "
                     "ORDER BY q.measured_at DESC LIMIT 200",
                     (q, f"%{q}%", self._pid, self._pid)).fetchall()
         except Exception as ex:

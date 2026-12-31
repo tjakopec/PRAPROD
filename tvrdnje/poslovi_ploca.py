@@ -70,15 +70,15 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
         "kljuc": "pobiranje",
         "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                            "JOIN crawling c ON c.id=cd.crawling_id "
-                           "AND c.job_crawl AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
+                           "AND c.job_crawl AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                            "WHERE cd.status IN ('queued','running')", (u)),
         "radi": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                            "JOIN crawling c ON c.id=cd.crawling_id "
-                           "AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) WHERE cd.status='running'",
+                           "AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) WHERE cd.status='running'",
                       (u)),
         "tempo_sat": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                                 "JOIN crawling c ON c.id=cd.crawling_id "
-                                "AND c.job_crawl AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) WHERE cd.status='done' "
+                                "AND c.job_crawl AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) WHERE cd.status='done' "
                                 "AND cd.enddate > now() - interval '1 hour'",
                            (u))})
     ceka_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
@@ -91,11 +91,11 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                           "p.crawling_domain_id IN (SELECT cd.id FROM "
                           "crawling_domain cd JOIN crawling c "
                           "ON c.id=cd.crawling_id WHERE c.job_embedding "
-                          "AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s)) "
+                          "AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s)) "
                           "OR pr.crawling_domain_id IN (SELECT cd.id FROM "
                           "crawling_domain cd JOIN crawling c "
                           "ON c.id=cd.crawling_id WHERE c.job_embedding "
-                          "AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s)))", (u+u))
+                          "AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s)))", (u+u))
     tempo_emb = 0
     try:
         tempo_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
@@ -107,10 +107,10 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                                "WHERE tc.embedded_at > now() - interval '1 hour' "
                                "AND (p.crawling_domain_id IN (SELECT cd.id "
                                "FROM crawling_domain cd JOIN crawling c "
-                               "ON c.id=cd.crawling_id AND c.job_embedding AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s)) "
+                               "ON c.id=cd.crawling_id AND c.job_embedding AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s)) "
                                "OR pr.crawling_domain_id IN (SELECT cd.id "
                                "FROM crawling_domain cd JOIN crawling c "
-                               "ON c.id=cd.crawling_id AND c.job_embedding AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s)))",
+                               "ON c.id=cd.crawling_id AND c.job_embedding AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s)))",
                           (u+u))
     except Exception:
         cur.connection.rollback()
@@ -127,7 +127,7 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                               "JOIN crawling_domain cd "
                               "ON cd.id=pr.crawling_domain_id "
                               "JOIN crawling c ON c.id=cd.crawling_id "
-                              "AND c.job_ocr AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
+                              "AND c.job_ocr AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                               "WHERE pr.is_document AND NOT EXISTS "
                               "(SELECT 1 FROM document_text dt WHERE "
                               "dt.page_resource_id=pr.id AND dt.status='done')",
@@ -138,7 +138,7 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                                "JOIN crawling_domain cd "
                                "ON cd.id=pr.crawling_domain_id "
                                "JOIN crawling c ON c.id=cd.crawling_id "
-                               "AND c.job_ocr AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
+                               "AND c.job_ocr AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                                "WHERE dt.extraction_method='vision-ocr' "
                                "AND dt.created_at > now() - interval '1 hour'",
                           (u))
@@ -147,7 +147,7 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                               "JOIN crawling_domain cd "
                               "ON cd.id=p.crawling_domain_id "
                               "JOIN crawling c ON c.id=cd.crawling_id "
-                              f"AND c.{stupac} AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
+                              f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                               "WHERE p.status_code=200 AND p.robots_allowed "
                               f"AND (c.{uvjet}='sve' OR p.level=1) "
                               f"AND NOT EXISTS (SELECT 1 FROM {tablica} s "
@@ -158,23 +158,23 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                                "JOIN crawling_domain cd "
                                "ON cd.id=p.crawling_domain_id "
                                "JOIN crawling c ON c.id=cd.crawling_id "
-                               f"AND c.{stupac} AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
+                               f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                                "WHERE s.ts > now() - interval '1 hour'",
                           (u))
         vrste.append({"kljuc": kljuc, "ceka": ceka, "radi": 0,
                       "tempo_sat": tempo})
     ceka_teh = _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                           "JOIN crawling c ON c.id=cd.crawling_id "
-                          "AND c.job_technologies AND c.status=%s "
+                          "AND c.job_technologies AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                           "WHERE cd.status='done' AND "
                           "(cd.technologies_checked_at IS NULL OR "
                           "cd.technologies_checked_at < cd.enddate)",
-                     (status,))
+                     (u))
     tempo_teh = _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                            "JOIN crawling c ON c.id=cd.crawling_id "
-                           "AND c.job_technologies AND c.status=%s "
+                           "AND c.job_technologies AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                            "WHERE cd.technologies_checked_at > "
-                           "now() - interval '1 hour'", (status,))
+                           "now() - interval '1 hour'", (u))
     vrste.append({"kljuc": "tehnologije", "ceka": ceka_teh, "radi": 0,
                   "tempo_sat": tempo_teh})
     vrste.append({
@@ -183,7 +183,7 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                            "JOIN crawling_domain cd "
                            "ON cd.id=p.crawling_domain_id "
                            "JOIN crawling c ON c.id=cd.crawling_id "
-                           "AND c.job_w3c AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
+                           "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                            "WHERE p.status_code=200 AND p.html_local_path IS NOT NULL "
                            "AND (c.w3c_scope='sve' OR p.level=1) "
                            "AND NOT EXISTS (SELECT 1 FROM page_w3c_result r "
@@ -194,7 +194,7 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                                 "JOIN crawling_domain cd "
                                 "ON cd.id=p.crawling_domain_id "
                                 "JOIN crawling c ON c.id=cd.crawling_id "
-                                "AND c.job_w3c AND c.status=%s AND (%s IS NULL OR c.id=%s) AND (%s IS NULL OR c.id<>%s) "
+                                "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                                 "WHERE r.checked_at > now() - interval '1 hour'",
                            (u))})
     for v in vrste:
@@ -221,8 +221,8 @@ def podaci_iz_baze(conn, wave_id=None):
         cur.execute(
             "SELECT date_trunc('hour', cd.enddate) AS sat, count(*) "
             "FROM crawling_domain cd JOIN crawling c "
-            "ON c.id=cd.crawling_id AND (%s IS NULL OR c.id=%s) "
-            "AND (%s IS NOT NULL OR c.status='active') "
+            "ON c.id=cd.crawling_id AND (%s::int IS NULL OR c.id=%s) "
+            "AND (%s::int IS NOT NULL OR c.status='active') "
             "WHERE cd.status='done' AND cd.enddate > "
             "now() - interval '24 hours' GROUP BY sat ORDER BY sat",
             (wave_id, wave_id, wave_id))
