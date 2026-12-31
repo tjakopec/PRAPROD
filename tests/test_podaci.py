@@ -207,3 +207,39 @@ def test_pobiranja_paneli_umjesto_tablice():
     assert "Disk usage" in en and "1.5 GB" in en
     prazno = ui.prikazi_pobiranja({}, "hr", _rez([]))
     assert "panel-pobiranje" not in prazno
+
+
+def test_trajanje_format():
+    # kraće od dana: samo sati i minute (primjer vlasnika)
+    assert ui.trajanje("2026-12-31 07:24", "2026-12-31 09:05") == "1:41"
+    assert ui.trajanje("2026-12-31 07:24:30", "2026-12-31 07:24:50") == "0:00"
+    assert ui.trajanje("2026-12-31 00:00", "2026-12-31 23:59") == "23:59"
+    # dan i više: dani pa sati:minute
+    assert ui.trajanje("2026-12-29 07:24", "2026-12-31 20:09") == "2d 12:45"
+    assert ui.trajanje("2026-12-30 07:24", "2026-12-31 07:24") == "1d 0:00"
+    # bez kraja / neispravno: ukupno nije poznato
+    assert ui.trajanje("2026-12-31 07:24", None) == ""
+    assert ui.trajanje(None, "2026-12-31 09:05") == ""
+    assert ui.trajanje("2026-12-31 09:05", "2026-12-31 07:24") == ""
+    assert ui.trajanje("nije datum", "2026-12-31 09:05") == ""
+
+
+def test_panel_pobiranja_trajanje_hr_en():
+    rez = _rez([{"id": 5, "name": "FFOS test #1", "description": None,
+                 "status": "done", "levels_crawling": 2,
+                 "startdate": "2026-12-31 07:24",
+                 "enddate": "2026-12-31 09:05",
+                 "domene": 1, "poddomene": 10, "stranice": 362,
+                 "dokumenti": 5, "resursi": 100, "disk_bajtova": 0,
+                 "gotove": 11, "u_redu": 0, "u_tijeku": 0, "pale": 0}])
+    hr = ui.prikazi_pobiranja({}, "hr", rez)
+    assert "Početak: 2026-12-31 07:24" in hr
+    assert "Kraj: 2026-12-31 09:05" in hr
+    assert "Trajanje: 1:41" in hr
+    en = ui.prikazi_pobiranja({}, "en", rez)
+    assert "Duration: 1:41" in en
+    # u tijeku: bez trajanja
+    rez["items"][0]["enddate"] = None
+    rez["items"][0]["status"] = "active"
+    hr = ui.prikazi_pobiranja({}, "hr", rez)
+    assert "u tijeku" in hr and "Trajanje" not in hr
