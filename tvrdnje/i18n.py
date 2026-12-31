@@ -713,6 +713,59 @@ PRIJEVODI = {
     "w3c_gresaka_broj": {"hr": "Grešaka", "en": "Errors"},
     "opseg_naslovnice": {"hr": "Samo naslovnice", "en": "Homepages only"},
     "opseg_sve": {"hr": "Sve stranice", "en": "All pages"},
+    # dodatne analize (ADR 0100)
+    "nav_graf_poveznica": {"hr": "Graf poveznica", "en": "Link graph"},
+    "poslovi_semantika": {"hr": "Semantika i licence",
+                          "en": "Semantics and licences"},
+    "poslovi_sigurnost": {"hr": "Sigurnost i privatnost",
+                          "en": "Security and privacy"},
+    "poslovi_graf": {"hr": "Graf poveznica", "en": "Link graph"},
+    "stat_semantika": {"hr": "Semantika i licence",
+                       "en": "Semantics and licences"},
+    "stat_sigurnost": {"hr": "Sigurnost i privatnost",
+                       "en": "Security and privacy"},
+    "stat_graf": {"hr": "Graf poveznica", "en": "Link graph"},
+    "stat_trece_strane": {"hr": "Treće usluge", "en": "Third-party services"},
+    "analiza_nema": {"hr": "Nema nalaza (vrsta posla nije uključena "
+                           "ili analiza još nije obavljena).",
+                     "en": "No findings (the job type is not enabled "
+                           "or the analysis has not run yet)."},
+    "semanticki_tipovi": {"hr": "Semantički tipovi i licence",
+                          "en": "Semantic types and licences"},
+    "sigurnosni_nalazi": {"hr": "Vrste sigurnosnih i privatnosnih nalaza",
+                          "en": "Security and privacy finding types"},
+    "trece_usluge": {"hr": "Treće usluge", "en": "Third-party services"},
+    "relacije_poveznica": {"hr": "Relacije poveznica",
+                           "en": "Link relations"},
+    "sifrarnik_analiza_opis": {
+        "hr": "Nova vrijednost upisuje se automatski kao čeka opis; "
+              "naziv i opis hr/en dopunjuju se ovdje.",
+        "en": "A new value is registered automatically as waiting "
+              "for a description; name and description hr/en are "
+              "completed here."},
+    "nalaza_broj": {"hr": "Nalaza", "en": "Findings"},
+    "graf_opis": {
+        "hr": "Čvor je domena/poddomena, strelica je poveznica. "
+              "Nazivi domena vide se samo u sustavu; javno samo "
+              "agregati bez naziva domena.",
+        "en": "A node is a domain/subdomain, an arrow is a link. "
+              "Domain names are visible only in the system; "
+              "publicly only aggregates without domain names."},
+    "graf_sazetak": {"hr": "Bridova / poveznica / izvora / ciljeva",
+                     "en": "Edges / links / sources / targets"},
+    "graf_top_ciljevi": {"hr": "Najčešći ciljevi poveznica",
+                         "en": "Most linked targets"},
+    "graf_top_izvori": {"hr": "Domene s najviše izlaznih poveznica",
+                        "en": "Domains with most outgoing links"},
+    "graf_bridovi": {"hr": "Bridovi grafa", "en": "Graph edges"},
+    "graf_izvor": {"hr": "Izvor", "en": "Source"},
+    "graf_cilj": {"hr": "Cilj", "en": "Target"},
+    "graf_relacija": {"hr": "Relacija", "en": "Relation"},
+    "graf_poveznica_broj": {"hr": "Poveznica", "en": "Links"},
+    "graf_nema": {"hr": "Za odabrano pobiranje još nema grafa "
+                        "poveznica (vrsta posla Graf poveznica).",
+                  "en": "There is no link graph yet for the selected "
+                        "crawling (Link graph job type)."},
     # izvozi
     "izvoz_csv": {"hr": "Izvoz CSV", "en": "Export CSV"},
     "izvoz_json": {"hr": "Izvoz JSON", "en": "Export JSON"},

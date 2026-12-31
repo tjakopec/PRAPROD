@@ -27,12 +27,16 @@ VRSTE_POSLOVA = {
     "tehnologije": "job_technologies",
     "w3c": "job_w3c",
     "postkvantna": "job_post_quantum",
+    "semantika": "job_semantics",
+    "sigurnost": "job_security_privacy",
+    "graf": "job_link_graph",
 }
 # Zadano pobiranje i tehnologije (jeftina lokalna analiza, ADR 0033);
 # skupe vrste vlasnik uključuje sam.
 ZADANE_VRSTE = {"pobiranje": True, "embedding": False, "ocr": False,
                 "snimke": False, "lighthouse": False,
-                "tehnologije": True, "w3c": False, "postkvantna": False}
+                "tehnologije": True, "w3c": False, "postkvantna": False,
+                "semantika": False, "sigurnost": False, "graf": False}
 OPSEZI = ("naslovnice", "sve")
 
 # Broj niti pobiranja (ADR 0097): koliko domena/poddomena pobiranje
@@ -457,6 +461,28 @@ _UPITI_ZAVRSETKA = {
         "WHERE q.crawling_domain_id = cd.id)",
         "SELECT max(q.measured_at) FROM domain_pq_tls q "
         "JOIN crawling_domain cd ON cd.id = q.crawling_domain_id "
+        "WHERE cd.crawling_id = %s"),
+    # Dodatne analize (ADR 0100): završena domena bez provjere vrste.
+    "semantika": (
+        "SELECT count(*) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s AND cd.status = 'done' AND "
+        "(cd.semantics_checked_at IS NULL OR "
+        "cd.semantics_checked_at < cd.enddate)",
+        "SELECT max(cd.semantics_checked_at) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s"),
+    "sigurnost": (
+        "SELECT count(*) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s AND cd.status = 'done' AND "
+        "(cd.security_checked_at IS NULL OR "
+        "cd.security_checked_at < cd.enddate)",
+        "SELECT max(cd.security_checked_at) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s"),
+    "graf": (
+        "SELECT count(*) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s AND cd.status = 'done' AND "
+        "(cd.link_graph_checked_at IS NULL OR "
+        "cd.link_graph_checked_at < cd.enddate)",
+        "SELECT max(cd.link_graph_checked_at) FROM crawling_domain cd "
         "WHERE cd.crawling_id = %s"),
 }
 
@@ -1733,3 +1759,125 @@ def upsert_w3c_error_type(conn, code, name_hr=None, name_en=None,
              {"code": code, "description_status": description_status})
     conn.commit()
     return red[0]
+
+
+# --------------------------------- šifrarnici dodatnih analiza (ADR 0100)
+# Semantički tipovi/licence, sigurnosni nalazi, treće usluge i
+# relacije poveznica: isti obrazac kao W3C šifrarnik (ADR 0095) —
+# nova vrijednost upisuje se automatski kao „čeka opis“, voditelj
+# dopunjuje naziv/opis hr/en u Šifrarnicima, promjene u log.
+SIFRARNICI_ANALIZA = {
+    "semantic_type": ("domain_semantic_finding", "semantic_type_id",
+                      ("category",)),
+    "security_finding_type": ("domain_security_finding",
+                              "finding_type_id",
+                              ("category", "severity", "solution_hr",
+                               "solution_en")),
+    "third_party_service": ("domain_third_party", "service_id",
+                            ("category", "host_pattern")),
+    "link_relation": ("domain_link_edge", "relation_id", ()),
+}
+
+
+def list_analysis_codebook(conn, tablica, search="", page=1, per_page=10):
+    if tablica not in SIFRARNICI_ANALIZA:
+        raise ValueError(f"nepoznat šifrarnik: {tablica}")
+    vezna, fk, _dodatni = SIFRARNICI_ANALIZA[tablica]
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(code ILIKE %s OR name_hr ILIKE %s "
+                      "OR name_en ILIKE %s)")
+        parametri += [f"%{search}%"] * 3
+    sql = (f"SELECT *, (SELECT count(*) FROM {vezna} v "
+           f"WHERE v.{fk} = {tablica}.id) AS nalaza "
+           f"FROM {tablica} WHERE {' AND '.join(uvjeti)} "
+           "ORDER BY (description_status = 'ceka-opis') DESC, "
+           "sort_order, nalaza DESC, code")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def upsert_analysis_codebook(conn, tablica, code, name_hr=None,
+                             name_en=None, description_hr=None,
+                             description_en=None,
+                             description_status="potpun", sort_order=0,
+                             is_active=True, actor="sustav", **dodatni):
+    if tablica not in SIFRARNICI_ANALIZA:
+        raise ValueError(f"nepoznat šifrarnik: {tablica}")
+    if description_status not in STATUSI_OPISA:
+        description_status = "ceka-opis"
+    _vezna, _fk, dopusteni = SIFRARNICI_ANALIZA[tablica]
+    polja = {"name_hr": name_hr, "name_en": name_en,
+             "description_hr": description_hr,
+             "description_en": description_en,
+             "description_status": description_status,
+             "sort_order": sort_order, "is_active": is_active}
+    for kljuc in dopusteni:
+        if kljuc in dodatni and dodatni[kljuc] is not None:
+            polja[kljuc] = dodatni[kljuc]
+    postavke = ", ".join(f"{k} = %s" for k in polja)
+    with conn.cursor() as cur:
+        cur.execute(
+            f"UPDATE {tablica} SET {postavke}, "
+            "last_seen_at = CURRENT_TIMESTAMP WHERE code = %s "
+            "RETURNING id", (*polja.values(), code))
+        red = cur.fetchone()
+        if not red:
+            raise ValueError(f"nepoznata stavka šifrarnika: {code}")
+        _log(cur, actor, "upsert", tablica, red[0],
+             {"code": code, "description_status": description_status})
+    conn.commit()
+    return red[0]
+
+
+def graf_poveznica(conn, crawling_id, search="", page=1, per_page=10):
+    """Graf poveznica odabranog pobiranja (ADR 0100): top čvorovi
+    (ulazne/izlazne poveznice) i bridovi s relacijom, straničenje
+    po 10. Nazivi domena samo u sustavu; javno samo agregati."""
+    uvjeti, parametri = ["e.crawling_id = %s"], [crawling_id]
+    if search:
+        uvjeti.append("(e.target_host ILIKE %s OR d.domainname ILIKE %s)")
+        parametri += [f"%{search}%"] * 2
+    bridovi = _popis(
+        conn,
+        "SELECT d.domainname AS izvor, e.target_host AS cilj, "
+        "e.link_count, e.is_external, r.code AS relacija, "
+        "r.name_hr AS relacija_hr, r.name_en AS relacija_en "
+        "FROM domain_link_edge e "
+        "JOIN crawling_domain cd ON cd.id = e.source_domain_id "
+        "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+        "JOIN domains d ON d.id = dh.domain_id "
+        "LEFT JOIN link_relation r ON r.id = e.relation_id "
+        f"WHERE {' AND '.join(uvjeti)} "
+        "ORDER BY e.link_count DESC, izvor, cilj",
+        parametri, page, per_page)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) AS bridova, "
+            "coalesce(sum(link_count),0) AS poveznica, "
+            "count(DISTINCT source_domain_id) AS izvora, "
+            "count(DISTINCT target_host) AS ciljeva "
+            "FROM domain_link_edge WHERE crawling_id = %s",
+            (crawling_id,))
+        sazetak = dict(zip([d.name for d in cur.description],
+                           cur.fetchone()))
+        cur.execute(
+            "SELECT target_host AS host, sum(link_count) AS poveznica, "
+            "count(DISTINCT source_domain_id) AS izvora "
+            "FROM domain_link_edge WHERE crawling_id = %s "
+            "GROUP BY target_host ORDER BY poveznica DESC LIMIT 10",
+            (crawling_id,))
+        top_ciljevi = [dict(zip([d.name for d in cur.description], r))
+                       for r in cur.fetchall()]
+        cur.execute(
+            "SELECT d.domainname AS host, sum(e.link_count) AS poveznica, "
+            "count(DISTINCT e.target_host) AS ciljeva "
+            "FROM domain_link_edge e "
+            "JOIN crawling_domain cd ON cd.id = e.source_domain_id "
+            "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+            "JOIN domains d ON d.id = dh.domain_id "
+            "WHERE e.crawling_id = %s GROUP BY d.domainname "
+            "ORDER BY poveznica DESC LIMIT 10", (crawling_id,))
+        top_izvori = [dict(zip([d.name for d in cur.description], r))
+                      for r in cur.fetchall()]
+    return {"sazetak": sazetak, "bridovi": bridovi,
+            "top_ciljevi": top_ciljevi, "top_izvori": top_izvori}

@@ -113,3 +113,14 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   nije dokaz da DKIM ne postoji. Model promjene kao zasebnog
   događaja je u backlogu (`docs/backlog.md`) nakon prvog
   uspješnog pobiranja (odluka vlasnika 2026-12-31).
+- **Dodatne analize** (ADR 0100): semantika i licence, sigurnost i
+  privatnost te graf poveznica opcije su pobiranja u vrstama
+  poslova (zadano isključene), lokalna analiza već pobranog
+  HTML-a/zaglavlja/resursa/poveznica bez novog dohvata; šifrarnici
+  hr/en, nova vrijednost automatski „čeka opis“, nalazi u
+  Statistici domene. Kolačići: samo naziv i oznake, vrijednost se
+  nikad ne pohranjuje. Bez aktivnog traženja ranjivosti i bez
+  WARC arhiviranja (dokaz hashovi i metapodaci); graf poveznica
+  nazive domena pokazuje samo u sustavu, javno samo agregati.
+  Promjena kao zaseban događaj: backlog nakon prvog uspješnog
+  pobiranja.

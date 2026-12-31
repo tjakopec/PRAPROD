@@ -1058,6 +1058,9 @@ JAVNI_TEKST = {
   "vrsta_ocr": "OCR/vision dokumenata i slika", "vrsta_snimke": "snimke naslovnica",
   "vrsta_lighthouse": "Lighthouse/WCAG", "vrsta_tehnologije": "detekcija tehnologija",
   "vrsta_w3c": "W3C valjanost HTML i CSS", "vrsta_postkvantna": "postkvantna spremnost",
+  "vrsta_semantika": "semantika i licence",
+  "vrsta_sigurnost": "sigurnost i privatnost",
+  "vrsta_graf": "graf poveznica",
   "opseg_naslovnice": "samo naslovnice", "opseg_sve": "sve stranice",
   "azurirano": "Podaci do", "bez_podataka": "Još nema dovršenog pobiranja za javni pregled.",
   "preskoci": "Preskoči na sadržaj", "vrijednost": "Broj domena",
@@ -1133,6 +1136,9 @@ JAVNI_TEKST = {
   "vrsta_ocr": "document and image OCR/vision", "vrsta_snimke": "homepage screenshots",
   "vrsta_lighthouse": "Lighthouse/WCAG", "vrsta_tehnologije": "technology detection",
   "vrsta_w3c": "W3C HTML and CSS validity", "vrsta_postkvantna": "post-quantum readiness",
+  "vrsta_semantika": "semantics and licences",
+  "vrsta_sigurnost": "security and privacy",
+  "vrsta_graf": "link graph",
   "opseg_naslovnice": "homepages only", "opseg_sve": "all pages",
   "azurirano": "Data up to", "bez_podataka": "No completed crawling for the public overview yet.",
   "preskoci": "Skip to content", "vrijednost": "Domains",
@@ -1384,7 +1390,10 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
         ("ocr", "job_ocr"), ("snimke", "job_screenshots"),
         ("lighthouse", "job_lighthouse"),
         ("tehnologije", "job_technologies"), ("w3c", "job_w3c"),
-        ("postkvantna", "job_post_quantum")) if pob.get(stupac)]
+        ("postkvantna", "job_post_quantum"),
+        ("semantika", "job_semantics"),
+        ("sigurnost", "job_security_privacy"),
+        ("graf", "job_link_graph")) if pob.get(stupac)]
     return {
         "pobiranje_meta": {"naziv": pob["name"],
                            "pocetak": datum(pob["startdate"]),
@@ -1867,6 +1876,8 @@ class Handler(BaseHTTPRequestHandler):
                   ("/postkvantna", i18n.t("nav_postkvantna", lang), ""),
                   ("/praprod-domena",
                    i18n.t("nav_praprod_domena", lang), ""),
+                  ("/graf-poveznica",
+                   i18n.t("nav_graf_poveznica", lang), ""),
                   ("/izvoz", i18n.t("nav_izvoz", lang), "")]
         if uloge.smije(slug, "rag") and not je_admin(slug):
             stavke += [("/rag", i18n.t("nav_rag", lang), "")]
@@ -2131,6 +2142,16 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
             self._posalji(self._okvir(
                 slug, i18n.t("nav_praprod_domena", lang), sadrzaj,
                 "/praprod-domena", sve, odg))
+        elif url.path == "/graf-poveznica":
+            lang = self._jezik()
+            try:
+                sadrzaj = upravljanje_ui.ekran_graf_poveznica(
+                    par, lang, self._pid)
+            except Exception as ex:
+                sadrzaj = f'<p class="greska">{e(ex)}</p>'
+            self._posalji(self._okvir(
+                slug, i18n.t("nav_graf_poveznica", lang), sadrzaj,
+                "/graf-poveznica", sve, odg))
         elif url.path == "/izvoz":
             # stručnjak izvozi samo svoje odgovore, admin sve
             c = baza()

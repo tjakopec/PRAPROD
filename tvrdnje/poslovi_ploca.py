@@ -319,6 +319,26 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                                 "AND c.job_post_quantum AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                                 "WHERE q.measured_at > now() - interval '1 hour'",
                            (u))})
+    # Dodatne analize (ADR 0100): završena domena bez provjere vrste.
+    for kljuc, stupac, provjereno in (
+            ("semantika", "job_semantics", "semantics_checked_at"),
+            ("sigurnost", "job_security_privacy", "security_checked_at"),
+            ("graf", "job_link_graph", "link_graph_checked_at")):
+        vrste.append({
+            "kljuc": kljuc,
+            "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
+                               "JOIN crawling c ON c.id=cd.crawling_id "
+                               f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                               "WHERE cd.status='done' AND "
+                               f"(cd.{provjereno} IS NULL OR "
+                               f"cd.{provjereno} < cd.enddate)", (u)),
+            "radi": 0,
+            "tempo_sat": _broj(
+                cur, "SELECT count(*) FROM crawling_domain cd "
+                     "JOIN crawling c ON c.id=cd.crawling_id "
+                     f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                     f"WHERE cd.{provjereno} > "
+                     "now() - interval '1 hour'", (u))})
     for v in vrste:
         # Procjena i tempo gledaju preostali posao (čeka + u tijeku):
         # kad ništa ne čeka, ali poslovi još rade, procjena ne smije

@@ -1,0 +1,18 @@
+[Unit]
+Description=PRAPROD trajni worker dodatnih analiza: semantika i licence, sigurnost i privatnost, graf poveznica (ADR 0100)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/praprod/praprod.env
+WorkingDirectory=/opt/praprod/repo
+ExecStart=/opt/praprod/venv/bin/python scripts/dodatne_analize.py --trajni --limit 50 --poll-seconds 30
+Restart=always
+RestartSec=10
+Nice=10
+Slice=praprod-batch.slice
+CPUWeight=20
+
+[Install]
+WantedBy=multi-user.target

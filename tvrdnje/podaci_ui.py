@@ -230,7 +230,10 @@ VRSTE = (("pobiranje", "poslovi_pobiranje", "job_crawl"),
          ("lighthouse", "poslovi_lighthouse", "job_lighthouse"),
          ("tehnologije", "poslovi_tehnologije", "job_technologies"),
          ("w3c", "poslovi_w3c", "job_w3c"),
-         ("postkvantna", "poslovi_postkvantna", "job_post_quantum"))
+         ("postkvantna", "poslovi_postkvantna", "job_post_quantum"),
+         ("semantika", "poslovi_semantika", "job_semantics"),
+         ("sigurnost", "poslovi_sigurnost", "job_security_privacy"),
+         ("graf", "poslovi_graf", "job_link_graph"))
 
 
 def _opseg_select(ime, vrijednost, lang):
@@ -999,6 +1002,47 @@ def _panel_statistike_domene(domena, lang):
     dijelovi.append(
         f"<h3>{e(i18n.t('stat_tehnologije', lang))}</h3>"
         f'<table class="detalji">{"".join(teh_redovi)}</table>')
+    # dodatne analize (ADR 0100): semantika/licence, sigurnost/
+    # privatnost s trećim uslugama i graf poveznica domene
+    for naslov_kljuc, kljuc in (("stat_semantika", "semantika"),
+                                ("stat_sigurnost", "sigurnost"),
+                                ("stat_graf", "graf")):
+        redovi = []
+        for n in domena.get(kljuc) or []:
+            naziv = (n.get("name_en") if lang == "en"
+                     else n.get("name_hr")) or n.get("code") or ""
+            opis = (n.get("description_en") if lang == "en"
+                    else n.get("description_hr")) or ""
+            rjesenje = (n.get("solution_en") if lang == "en"
+                        else n.get("solution_hr")) or ""
+            vrijednost = n.get("value") or n.get("target_host") or ""
+            if n.get("link_count") is not None:
+                vrijednost = (f"{vrijednost} · {n['link_count']}")
+            detalj = " · ".join(x for x in (
+                n.get("category"), n.get("severity"),
+                n.get("evidence")) if x)
+            redovi.append(
+                f"<tr><th>{e(naziv)}</th><td>{e(vrijednost)}"
+                + (f"<br><span class=\"meta\">{e(detalj)}</span>"
+                   if detalj else "")
+                + (f"<br>{e(opis)}" if opis else "")
+                + (f"<br><strong>{e(i18n.t('w3c_rjesenje', lang))}:"
+                   f"</strong> {e(rjesenje)}" if rjesenje else "")
+                + "</td></tr>")
+        if kljuc == "sigurnost":
+            for t in domena.get("trece_strane") or []:
+                naziv = (t.get("name_en") if lang == "en"
+                         else t.get("name_hr")) or t.get("code") or ""
+                redovi.append(
+                    f"<tr><th>{e(i18n.t('stat_trece_strane', lang))}: "
+                    f"{e(naziv)}</th><td>{e(t.get('host') or '')} · "
+                    f"{t.get('resource_count') or 0}</td></tr>")
+        if not redovi:
+            redovi = [f"<tr><td>{e(i18n.t('analiza_nema', lang))}"
+                      "</td></tr>"]
+        dijelovi.append(
+            f"<h3>{e(i18n.t(naslov_kljuc, lang))}</h3>"
+            f'<table class="detalji">{"".join(redovi)}</table>')
     return f"""<details class="panel">
 <summary><h2 style="display:inline">{i18n.t("podaci_statistika_domene", lang)}</h2></summary>
 {"".join(dijelovi)}

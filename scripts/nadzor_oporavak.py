@@ -45,6 +45,7 @@ DOPUSTENI_PREFIKSI = (
     "praprod-tehnologije",
     "praprod-statistika-domene",
     "praprod-postkvantna",
+    "praprod-dodatne-analize",
     "praprod-zavrsetak",
     "praprod-brisanje-datoteka",
     "praprod-upravljac-opterecenja",

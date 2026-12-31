@@ -716,6 +716,95 @@ def ekran_posluzitelj(par, lang, pobiranje_id=None):
     return prikaz_posluzitelja(zadnje, povijest, par, lang)
 
 
+# Šifrarnici dodatnih analiza (ADR 0100): generički odjeljak s
+# pretragom, straničenjem po 10 i obrascem uređivanja hr/en.
+_SIFRARNICI_ANALIZA_UI = (
+    ("semantic_type", "semanticki_tipovi"),
+    ("security_finding_type", "sigurnosni_nalazi"),
+    ("third_party_service", "trece_usluge"),
+    ("link_relation", "relacije_poveznica"),
+)
+
+
+def _odjeljak_sifrarnika_analize(par, lang, tablica, naslov_kljuc,
+                                 popis):
+    redovi = [
+        f'<tr><td class="mono">{e(v["code"])}</td>'
+        f'<td>{e(v.get("category") or "")}</td>'
+        f'<td>{e((v["name_hr"] if lang == "hr" else v["name_en"]) or v["name_hr"] or "")}'
+        f'<br><span class="meta">{e((v["description_hr"] if lang == "hr" else v["description_en"]) or "")}</span></td>'
+        f'<td>{e(i18n.t("opis_" + v["description_status"], lang))}</td>'
+        f'<td class="broj">{v.get("nalaza") or 0}</td>'
+        f'<td>{e(str(v["last_seen_at"] or "")[:10])}</td>'
+        f'<td>{"✓" if v["is_active"] else "—"}</td></tr>'
+        for v in popis["items"]]
+    opcije_opisa = "".join(
+        f'<option value="{st}">{e(i18n.t("opis_" + st, lang))}</option>'
+        for st in api.STATUSI_OPISA)
+    return f"""<h2>{i18n.t(naslov_kljuc, lang)}</h2>
+<p>{i18n.t("sifrarnik_analiza_opis", lang)}</p>
+{_tablica([i18n.t("kod", lang), i18n.t("teh_kategorija", lang),
+           i18n.t("naziv", lang), i18n.t("w3c_status_opisa", lang),
+           i18n.t("nalaza_broj", lang), i18n.t("zadnji_vidjen", lang),
+           i18n.t("aktivan", lang)], redovi)}
+<p class="meta">{i18n.t("ukupno_redova", lang)}: {popis["total"]}</p>
+<form method="post" action="/upravljanje/sifrarnik-analize">
+<input type="hidden" name="tablica" value="{tablica}">
+<label>{i18n.t("kod", lang)} <input name="kod" required></label>
+<label>{i18n.t("naziv", lang)} hr <input name="name_hr"></label>
+<label>{i18n.t("naziv", lang)} en <input name="name_en"></label>
+<label>{i18n.t("opis", lang)} hr <input name="description_hr"></label>
+<label>{i18n.t("opis", lang)} en <input name="description_en"></label>
+<label>{i18n.t("w3c_status_opisa", lang)} <select name="description_status">{opcije_opisa}</select></label>
+<label>{i18n.t("redoslijed", lang)} <input name="sort_order" type="number" value="0"></label>
+<label>{i18n.t("aktivan", lang)} <input name="is_active" type="checkbox" value="1" checked></label>
+<button type="submit">{i18n.t("spremi", lang)}</button></form>"""
+
+
+def ekran_graf_poveznica(par, lang, pobiranje_id=None):
+    """Program Graf poveznica (ADR 0100): top čvorovi i bridovi
+    odabranog pobiranja, pretraga i straničenje po 10. Samo sustav."""
+    with _spoji() as conn:
+        graf = api.graf_poveznica(
+            conn, pobiranje_id, search=par.get("q", ""),
+            page=int(par.get("page", 1) or 1), per_page=10)
+    saz = graf["sazetak"]
+    if not saz.get("bridova"):
+        tijelo = f'<p class="meta">{e(i18n.t("graf_nema", lang))}</p>'
+    else:
+        def top_redovi(stavke, drugi):
+            return [f'<tr><td>{e(x["host"])}</td>'
+                    f'<td class="broj">{x["poveznica"]}</td>'
+                    f'<td class="broj">{x[drugi]}</td></tr>'
+                    for x in stavke]
+        bridovi = [
+            f'<tr><td>{e(b["izvor"])}</td><td>{e(b["cilj"])}</td>'
+            f'<td>{e((b["relacija_hr"] if lang == "hr" else b["relacija_en"]) or b["relacija"] or "")}</td>'
+            f'<td class="broj">{b["link_count"]}</td></tr>'
+            for b in graf["bridovi"]["items"]]
+        tijelo = f"""<p><strong>{saz["bridova"]} / {saz["poveznica"]} /
+{saz["izvora"]} / {saz["ciljeva"]}</strong>
+<span class="meta">{e(i18n.t("graf_sazetak", lang))}</span></p>
+<h2>{i18n.t("graf_top_ciljevi", lang)}</h2>
+{_tablica([i18n.t("graf_cilj", lang), i18n.t("graf_poveznica_broj", lang),
+           i18n.t("graf_izvor", lang)], top_redovi(graf["top_ciljevi"], "izvora"))}
+<h2>{i18n.t("graf_top_izvori", lang)}</h2>
+{_tablica([i18n.t("graf_izvor", lang), i18n.t("graf_poveznica_broj", lang),
+           i18n.t("graf_cilj", lang)], top_redovi(graf["top_izvori"], "ciljeva"))}
+<h2>{i18n.t("graf_bridovi", lang)}</h2>
+<form method="get" action="/graf-poveznica" role="search">
+<label>{i18n.t("pretraga", lang)} <input name="q" value="{e(par.get("q", ""))}"></label>
+<button type="submit">{i18n.t("trazi", lang)}</button></form>
+{_tablica([i18n.t("graf_izvor", lang), i18n.t("graf_cilj", lang),
+           i18n.t("graf_relacija", lang),
+           i18n.t("graf_poveznica_broj", lang)], bridovi)}
+{_stranicenje(par, graf["bridovi"], "/graf-poveznica", lang)}"""
+    return f"""<h1>{i18n.t("nav_graf_poveznica", lang)}</h1>
+<p>{i18n.t("graf_opis", lang)}</p>
+{tijelo}"""
+
+
+
 def ekran_sifrarnici(par, lang, pobiranje_id=None):
     with _spoji() as conn:
         kategorije = api.list_categories(conn, search=par.get("q", ""),
@@ -734,6 +823,10 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
             kind=par.get("vrsta_w3c", ""), type_=par.get("tip_w3c", ""),
             description_status=par.get("opis_w3c", ""),
             page=int(par.get("page_w3c", 1) or 1), per_page=10)
+        analize_sifrarnici = {
+            tablica: api.list_analysis_codebook(
+                conn, tablica, search=par.get("q", ""), per_page=10)
+            for tablica, _naslov in _SIFRARNICI_ANALIZA_UI}
     redovi_kat = [
         f'<tr><td>{e(k["code"])}</td><td>{e(k["name_hr"])}</td>'
         f'<td>{e(k["name_en"] or "")}</td><td>{e(k["name_uk"] or "")}</td>'
@@ -951,6 +1044,9 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
 <label>{i18n.t("redoslijed", lang)} <input name="sort_order" type="number" value="0"></label>
 <label>{i18n.t("aktivan", lang)} <input name="is_active" type="checkbox" value="1" checked></label>
 <button type="submit">{i18n.t("spremi", lang)}</button></form>
+{"".join(_odjeljak_sifrarnika_analize(
+    par, lang, tablica, naslov, analize_sifrarnici[tablica])
+    for tablica, naslov in _SIFRARNICI_ANALIZA_UI)}
 <h2>{i18n.t("strucnjaci", lang)}</h2>
 {_tablica(["slug", i18n.t("naziv", lang), i18n.t("podrucje", lang), "admin",
            i18n.t("aktivan", lang)], redovi_str)}
@@ -1318,6 +1414,16 @@ def obradi_akciju(akcija, podaci, actor):
                 description_en=v("description_en") or None,
                 solution_hr=v("solution_hr") or None,
                 solution_en=v("solution_en") or None,
+                description_status=v("description_status", "potpun"),
+                sort_order=int(v("sort_order", "0") or 0),
+                is_active=v("is_active") == "1", actor=actor)
+            return "/sifrarnici"
+        if akcija == "sifrarnik-analize":
+            api.upsert_analysis_codebook(
+                conn, v("tablica"), v("kod"),
+                v("name_hr") or None, v("name_en") or None,
+                description_hr=v("description_hr") or None,
+                description_en=v("description_en") or None,
                 description_status=v("description_status", "potpun"),
                 sort_order=int(v("sort_order", "0") or 0),
                 is_active=v("is_active") == "1", actor=actor)

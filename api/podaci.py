@@ -402,6 +402,46 @@ def get_crawling_domain(conn, cd_id):
                 "ORDER BY t.category_hr, t.name", (cd_id,))
         except Exception:
             red["tehnologije"] = []
+        # dodatne analize (ADR 0100); prije migracije 031 prazno
+        for kljuc, sql in (
+            ("semantika",
+             "SELECT st.code, st.category, st.name_hr, st.name_en, "
+             "st.description_hr, st.description_en, f.value, "
+             "f.evidence, NULL AS severity, NULL AS solution_hr, "
+             "NULL AS solution_en, NULL AS target_host, "
+             "NULL AS link_count FROM domain_semantic_finding f "
+             "JOIN semantic_type st ON st.id = f.semantic_type_id "
+             "WHERE f.crawling_domain_id = %s "
+             "ORDER BY st.category, st.code, f.value"),
+            ("sigurnost",
+             "SELECT st.code, st.category, st.name_hr, st.name_en, "
+             "st.description_hr, st.description_en, f.value, "
+             "f.evidence, st.severity, st.solution_hr, "
+             "st.solution_en, NULL AS target_host, "
+             "NULL AS link_count FROM domain_security_finding f "
+             "JOIN security_finding_type st "
+             "ON st.id = f.finding_type_id "
+             "WHERE f.crawling_domain_id = %s "
+             "ORDER BY st.sort_order, st.code, f.value"),
+            ("trece_strane",
+             "SELECT s.code, s.category, s.name_hr, s.name_en, "
+             "t.host, t.resource_count FROM domain_third_party t "
+             "JOIN third_party_service s ON s.id = t.service_id "
+             "WHERE t.crawling_domain_id = %s ORDER BY s.code, t.host"),
+            ("graf",
+             "SELECT r.code, NULL AS category, r.name_hr, r.name_en, "
+             "r.description_hr, r.description_en, NULL AS value, "
+             "NULL AS evidence, NULL AS severity, "
+             "NULL AS solution_hr, NULL AS solution_en, "
+             "e.target_host, e.link_count FROM domain_link_edge e "
+             "LEFT JOIN link_relation r ON r.id = e.relation_id "
+             "WHERE e.source_domain_id = %s "
+             "ORDER BY e.link_count DESC, e.target_host LIMIT 50"),
+        ):
+            try:
+                red[kljuc] = _svi(conn, sql, (cd_id,))
+            except Exception:
+                red[kljuc] = []
         if not red["tehnologije"]:
             red["tehnologije"] = _svi(
                 conn,
