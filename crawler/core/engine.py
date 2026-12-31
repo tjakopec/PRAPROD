@@ -143,7 +143,8 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
     with conn.cursor() as cur:
         cur.execute(
             "SELECT cd.realurl, d.domainname, c.user_agent, c.levels_crawling, "
-            "cd.crawling_id, cd.domain_history_id FROM crawling_domain cd "
+            "cd.crawling_id, cd.domain_history_id, cd.priority, "
+            "cd.category_id, cd.domain_type, cd.tld FROM crawling_domain cd "
             "JOIN domain_history dh ON dh.id = cd.domain_history_id "
             "JOIN domains d ON d.id = dh.domain_id "
             "JOIN crawling c ON c.id = cd.crawling_id WHERE cd.id = %s",
@@ -151,7 +152,8 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
         red = cur.fetchone()
         if not red:
             raise RuntimeError(f"crawling_domain {crawling_domain_id} ne postoji")
-        realurl, root_domain, user_agent, max_level, crawling_id, dh_id = red
+        (realurl, root_domain, user_agent, max_level, crawling_id, dh_id,
+         priority, category_id, domain_type, tld) = red
         realurl = normalize_url(realurl or f"https://www.{root_domain}/")
         user_agent = settings.user_agent or user_agent or USER_AGENT
         cur.execute(
@@ -165,6 +167,11 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
         "crawling_domain_id": crawling_domain_id,
         "crawling_id": crawling_id,
         "domain_history_id": dh_id,
+        # Otkrivena poddomena nasljeđuje ove postavke (ADR 0039).
+        "priority": priority,
+        "category_id": category_id,
+        "domain_type": domain_type,
+        "tld": tld,
         "base_domain": urlparse(realurl).netloc,
         "root_domain": root_domain,
         "max_level": max_level,

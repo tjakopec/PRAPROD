@@ -31,7 +31,10 @@ BFS pobiranje domena iz reda poslova u bazi. Standardna biblioteka +
   (queued/running/done/failed/blocked_robots/skipped), worker uzima posao
   s `FOR UPDATE SKIP LOCKED`; zaglavljeni `running` stariji od 6 h
   ponovno se uzima. Poddomene otkrivene tijekom pobiranja idu u red kao
-  zasebni poslovi (`source='poddomena'`).
+  zasebni poslovi (`source='poddomena'`) i nasljeđuju od roditeljske
+  domene prioritet, kategoriju, tip domene i TLD; vrste poslova,
+  razine i opsezi postavljeni na pobiranju vrijede jednako za domene
+  i poddomene (ADR 0039).
 - Dnevni puls početnih stranica (`praprod_snapshot`) ostaje odvojen i
   ovaj crawler ga ne dira.
 

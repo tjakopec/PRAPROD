@@ -21,6 +21,19 @@ from utils.url_tools import (is_actual_subdomain, is_internal_link,
 _CHARSET = re.compile(rb"charset=[\"']?([\w-]+)", re.I)
 
 
+def postavke_poddomene(ctx):
+    """Postavke koje otkrivena poddomena nasljeđuje od roditeljske domene
+    istog pobiranja (ADR 0039): prioritet, kategorija, tip domene i TLD.
+    Vrste poslova postavljene su na razini pobiranja, pa poddomena dobiva
+    iste vrste, razine i opsege kao domena."""
+    return {
+        "priority": ctx.get("priority") or 0,
+        "category_id": ctx.get("category_id"),
+        "domain_type": ctx.get("domain_type") or "free_hr",
+        "tld": ctx.get("tld") or "hr",
+    }
+
+
 def _dekodiraj(sadrzaj: bytes, content_type: str) -> str:
     m = re.search(r"charset=([\w-]+)", content_type or "", re.I)
     if not m:
@@ -175,13 +188,18 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
                     "AND realurl IN (%s, %s)",
                     (ctx["crawling_id"], seed, seed + "/"))
                 if not cur.fetchone():
+                    naslijedjeno = postavke_poddomene(ctx)
                     cur.execute(
                         "INSERT INTO crawling_domain (domain_history_id, "
                         "crawling_id, realurl, is_subdomain, domain_type, tld, "
-                        "status, source, category_id) VALUES (%s,%s,%s,TRUE,"
-                        "'free_hr','hr','queued','poddomena',"
-                        "(SELECT id FROM domain_category WHERE code='nepoznata'))",
-                        (ctx["domain_history_id"], ctx["crawling_id"], seed))
+                        "status, source, priority, category_id) VALUES "
+                        "(%s,%s,%s,TRUE,%s,%s,'queued','poddomena',%s,"
+                        "COALESCE(%s::int, (SELECT id FROM domain_category "
+                        "WHERE code='nepoznata')))",
+                        (ctx["domain_history_id"], ctx["crawling_id"], seed,
+                         naslijedjeno["domain_type"], naslijedjeno["tld"],
+                         naslijedjeno["priority"],
+                         naslijedjeno["category_id"]))
                     statistika["poddomene_u_red"] += 1
                 continue
             if level >= ctx["max_level"]:
