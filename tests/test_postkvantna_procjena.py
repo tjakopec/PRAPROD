@@ -115,3 +115,74 @@ def test_prikaz_u_statistici_domene_hr_en():
         html = podaci_ui._pq_nalazi_html(domena, lang)
         assert tekst in html
         assert "X25519MLKEM768" in html
+
+
+
+def test_stranica_postkvantna_render_hr_en(monkeypatch):
+    """Regresija 502: panel slabih točaka pripada postkvantnoj
+    stranici, ne W3C stranici; stranica se mora renderirati."""
+    import inspect
+    import types
+
+    import app
+
+    assert "slabe_html" in inspect.getsource(
+        app.Handler._postkvantna_stranica)
+    assert "slabe_html" not in inspect.getsource(
+        app.Handler._w3c_stranica)
+
+    red = {"domainname": "primjer.hr", "hostname": "www.primjer.hr",
+           "measured_at": SADA, "tls_version": "TLSv1.2",
+           "cipher": "ECDHE-RSA-AES128-GCM-SHA256",
+           "pq_supported": False, "pq_groups": [],
+           "cert_issuer": "Primjer CA",
+           "cert_not_after": "2027-06-01T00:00:00+00:00",
+           "cert_signature_algorithm": "sha256WithRSAEncryption",
+           "cert_public_key_algorithm": "rsaEncryption",
+           "cert_key_size": 2048, "cert_san": ["www.primjer.hr"],
+           "error": None}
+
+    class _Kursor:
+        def __init__(self, sql):
+            self._sql = sql
+
+        def fetchone(self):
+            return {"domene": 1, "spremne": 0, "mjerenja": 1}
+
+        def fetchall(self):
+            return [red]
+
+    class _Veza:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, parametri=None):
+            return _Kursor(sql)
+
+    lazni = types.ModuleType("psycopg")
+    lazni.connect = lambda *a, **kw: _Veza()
+    lazni_rows = types.ModuleType("psycopg.rows")
+    lazni_rows.dict_row = object()
+    lazni.rows = lazni_rows
+    monkeypatch.setitem(sys.modules, "psycopg", lazni)
+    monkeypatch.setitem(sys.modules, "psycopg.rows", lazni_rows)
+
+    for lang, naslov, slabe in (
+            ("hr", "Spremnost servera domena za postkvantnu "
+                   "kriptografiju", "Najčešće slabe točke"),
+            ("en", "Domain server readiness for post-quantum "
+                   "cryptography", "Most common weak points")):
+        handler = app.Handler.__new__(app.Handler)
+        handler._jezik = lambda lang=lang: lang
+        handler._pid = None
+        handler._pobiranja = []
+        poslano = []
+        handler._posalji = lambda tijelo, *a, **kw: poslano.append(tijelo)
+        handler._postkvantna_stranica("tjakopec", [], {}, {})
+        assert len(poslano) == 1
+        assert naslov in poslano[0]
+        assert slabe in poslano[0]
+        assert "primjer.hr" in poslano[0]

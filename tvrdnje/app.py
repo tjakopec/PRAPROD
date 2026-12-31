@@ -2203,20 +2203,6 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
             return "".join(
                 f'<option value="{v}"{" selected" if v == odabrano else ""}>'
                 f'{v or i18n.t("sve", lang)}</option>' for v in vrijednosti)
-        pq_agregat = postkvantna_procjena.agregat(redovi, lang)
-        slabe_html = ""
-        if pq_agregat["slabe_tocke"]:
-            stavke = "".join(
-                f'<li>{e(postkvantna_procjena.NALAZI[x["kod"]][2 if lang == "hr" else 3][0].format(x=""))}: '
-                f'<strong>{x["n"]}</strong></li>'
-                for x in pq_agregat["slabe_tocke"][:10])
-            ocjene_tekst = ", ".join(
-                f'{e(postkvantna_procjena.OCJENE[k][lang])}: {v}'
-                for k, v in pq_agregat["ocjene"].items())
-            slabe_html = (f'<section class="panel"><h3>'
-                          f'{e(i18n.t("pq_slabe_tocke", lang))}</h3>'
-                          f'<p>{e(i18n.t("pq_ocjene", lang))}: '
-                          f'{e(ocjene_tekst)}</p><ul>{stavke}</ul></section>')
         kartice = "".join(
             f'<div class="kartica-stat"><div class="veliki">{e(str(v))}</div>'
             f'<div class="naziv">{e(n)}</div></div>'
@@ -2281,6 +2267,20 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
                     (q, f"%{q}%", self._pid, self._pid)).fetchall()
         except Exception as ex:
             greska = str(ex)
+        pq_agregat = postkvantna_procjena.agregat(redovi, lang)
+        slabe_html = ""
+        if pq_agregat["slabe_tocke"]:
+            stavke = "".join(
+                f'<li>{e(postkvantna_procjena.NALAZI[x["kod"]][2 if lang == "hr" else 3][0].format(x=""))}: '
+                f'<strong>{x["n"]}</strong></li>'
+                for x in pq_agregat["slabe_tocke"][:10])
+            ocjene_tekst = ", ".join(
+                f'{e(postkvantna_procjena.OCJENE[k][lang])}: {v}'
+                for k, v in pq_agregat["ocjene"].items())
+            slabe_html = (f'<section class="panel"><h3>'
+                          f'{e(i18n.t("pq_slabe_tocke", lang))}</h3>'
+                          f'<p>{e(i18n.t("pq_ocjene", lang))}: '
+                          f'{e(ocjene_tekst)}</p><ul>{stavke}</ul></section>')
         kartice = "".join(
             f'<div class="kartica-stat"><div class="veliki">{e(str(v))}</div>'
             f'<div class="naziv">{e(n)}</div></div>'
