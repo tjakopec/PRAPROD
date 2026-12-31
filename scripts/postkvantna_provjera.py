@@ -204,6 +204,8 @@ def main(argv=None):
                 "SELECT cd.id, cd.realurl, d.domainname FROM crawling_domain cd "
                 "JOIN domain_history dh ON dh.id = cd.domain_history_id "
                 "JOIN domains d ON d.id = dh.domain_id "
+                "JOIN crawling c ON c.id = cd.crawling_id "
+                "AND c.status NOT IN ('paused','draft') "
                 f"WHERE {' AND '.join(uvjeti)} ORDER BY cd.id", parametri)
             poslovi = cur.fetchall()
         rezultati = []
