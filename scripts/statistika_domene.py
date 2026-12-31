@@ -1,0 +1,395 @@
+"""Statistika domene iz crawling_domain (ADR 0038).
+
+Trajni worker puni HTTP telemetriju, DNS i WHOIS podatke domena
+završenih poslova pobiranja (done/failed/blocked_robots/skipped).
+Pauzirano i nacrt pobiranje se ne obrađuje, završeno smije dovršiti
+(ADR 0022). Oznaka domain_stats_checked_at sprječava vrtenje; noviji
+enddate domene traži novu provjeru. Samo standardna biblioteka:
+urllib (HTTP), socket DNS upiti i WHOIS na portu 43.
+Pokretanje: python scripts/statistika_domene.py --trajni [--limit N]
+Okruženje: DATABASE_URL.
+"""
+import argparse, json, os, re, socket, struct, time
+import urllib.error, urllib.parse, urllib.request
+from datetime import datetime, timezone
+
+DB = os.environ.get("DATABASE_URL", "dbname=praprod_db user=praprod host=127.0.0.1")
+DNS_POSLUZITELJ = os.environ.get("PRAprod_DNS", "1.1.1.1")
+
+
+def host_domene(domainname, realurl, is_subdomain):
+    if is_subdomain and realurl:
+        host = urllib.parse.urlparse(realurl).hostname
+        if host:
+            return host.removeprefix("www.")
+    return (domainname or "").strip().lower().removeprefix("www.")
+
+
+def tld_i_tip(host):
+    if host.endswith(".com.hr"):
+        return "com.hr", "com_hr"
+    if host.endswith(".from.hr"):
+        return "from.hr", "from_hr"
+    if host.endswith(".hr"):
+        return "hr", "free_hr"
+    dijelovi = host.rsplit(".", 1)
+    return (dijelovi[1] if len(dijelovi) == 2 else "unknown"), "unknown"
+
+
+# --------------------------------------------------------------- DNS
+TIPOVI = {"A": 1, "NS": 2, "MX": 15, "TXT": 16, "AAAA": 28, "DS": 43,
+          "RRSIG": 46, "DNSKEY": 48}
+
+
+def _ime_u_paket(ime):
+    return b"".join(bytes([len(d)]) + d.encode() for d in ime.split(".") if d) + b"\x00"
+
+
+def _procitaj_ime(paket, poz):
+    dijelovi, skok, vidjeno = [], None, 0
+    while poz < len(paket):
+        duljina = paket[poz]
+        if duljina == 0:
+            poz += 1
+            break
+        if duljina & 0xC0 == 0xC0:
+            if skok is None:
+                skok = poz + 2
+            poz = struct.unpack(">H", paket[poz:poz + 2])[0] & 0x3FFF
+            vidjeno += 1
+            if vidjeno > 20:
+                break
+            continue
+        dijelovi.append(paket[poz + 1:poz + 1 + duljina].decode("utf-8", "replace"))
+        poz += 1 + duljina
+    return ".".join(dijelovi), (skok if skok is not None else poz)
+
+
+def dns_upit(ime, tip, posuzitelj=None, timeout=3.0):
+    """Minimalni DNS upit (UDP); vraća popis tekstualnih vrijednosti."""
+    posuzitelj = posuzitelj or DNS_POSLUZITELJ
+    upit = struct.pack(">HHHHHH", 0x5052, 0x0100, 1, 0, 0, 0)
+    upit += _ime_u_paket(ime) + struct.pack(">HH", TIPOVI[tip], 1)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(timeout)
+        s.sendto(upit, (posuzitelj, 53))
+        paket, _ = s.recvfrom(65535)
+    if len(paket) < 12:
+        return []
+    _, _, qd, an, _, _ = struct.unpack(">HHHHHH", paket[:12])
+    poz = 12
+    for _ in range(qd):
+        _, poz = _procitaj_ime(paket, poz)
+        poz += 4
+    rez = []
+    for _ in range(an):
+        _, poz = _procitaj_ime(paket, poz)
+        if poz + 10 > len(paket):
+            break
+        rtip, _, _, rdlen = struct.unpack(">HHIH", paket[poz:poz + 10])
+        poz += 10
+        rdata = paket[poz:poz + rdlen]
+        if rtip == TIPOVI[tip]:
+            if tip == "A" and rdlen == 4:
+                rez.append(socket.inet_ntoa(rdata))
+            elif tip == "AAAA" and rdlen == 16:
+                rez.append(socket.inet_ntop(socket.AF_INET6, rdata))
+            elif tip in ("NS",):
+                rez.append(_procitaj_ime(paket, poz)[0])
+            elif tip == "MX" and rdlen > 2:
+                pref = struct.unpack(">H", rdata[:2])[0]
+                rez.append(f"{pref} {_procitaj_ime(paket, poz + 2)[0]}")
+            elif tip == "TXT":
+                dijelovi, i = [], 0
+                while i < rdlen:
+                    n = rdata[i]
+                    dijelovi.append(rdata[i + 1:i + 1 + n].decode("utf-8", "replace"))
+                    i += 1 + n
+                rez.append("".join(dijelovi))
+            else:
+                rez.append(rdata.hex())
+        poz += rdlen
+    return rez
+
+
+def dns_podaci(host):
+    def sigurno(ime, tip):
+        try:
+            return dns_upit(ime, tip)
+        except Exception:
+            return []
+    txt = sigurno(host, "TXT")
+    dmarc = [t for t in sigurno(f"_dmarc.{host}", "TXT")
+             if t.lower().startswith("v=dmarc1")]
+    ips = sigurno(host, "A") + sigurno(host, "AAAA")
+    return {
+        "ns_records": sigurno(host, "NS"),
+        "mx_records": sorted(sigurno(host, "MX")),
+        "txt_records": txt,
+        "spf_record": next((t for t in txt if t.lower().startswith("v=spf1")), None),
+        "dmarc_record": dmarc[0] if dmarc else None,
+        "dnssec_enabled": bool(sigurno(host, "DS") or sigurno(host, "DNSKEY")),
+        "resolved_ips": ips,
+    }
+
+
+# --------------------------------------------------------------- WHOIS
+def whois_tekst(host, timeout=10.0):
+    if host.endswith(".hr"):
+        posuzitelj = "whois.dns.hr"
+    else:
+        posuzitelj = "whois.iana.org"
+    with socket.create_connection((posuzitelj, 43), timeout=timeout) as s:
+        s.sendall((host + "\r\n").encode())
+        dijelovi = []
+        while True:
+            blok = s.recv(8192)
+            if not blok:
+                break
+            dijelovi.append(blok)
+    return b"".join(dijelovi).decode("utf-8", "replace"), posuzitelj
+
+
+def _datum(tekst):
+    if not tekst:
+        return None
+    tekst = tekst.strip().replace("Z", "+00:00")
+    for oblik in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%d %H:%M:%S%z", "%Y-%m-%d"):
+        try:
+            d = datetime.strptime(tekst, oblik)
+            return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def parsiraj_whois(tekst, posuzitelj):
+    polja, ns = {}, []
+    for redak in tekst.splitlines():
+        if ":" not in redak or redak.startswith("%"):
+            continue
+        kljuc, vrijednost = redak.split(":", 1)
+        kljuc, vrijednost = kljuc.strip().lower(), vrijednost.strip()
+        if kljuc in ("name server", "nserver"):
+            ns.append(vrijednost.split()[0].rstrip("."))
+        elif vrijednost and kljuc not in polja:
+            polja[kljuc] = vrijednost
+    ime = polja.get("registrant name") or polja.get("registrant")
+    adresa = ", ".join(x for x in (polja.get("registrant street"),
+                                   polja.get("registrant postal code"),
+                                   polja.get("registrant city"),
+                                   polja.get("registrant country")) if x) or None
+    nisko = (ime or "").lower()
+    if any(x in nisko for x in ("d.o.o", "j.d.o.o", "obrt", "d.d.", "fakultet",
+                                "sveučilište", "škola", "skola", "grad ",
+                                "općina", "ministarstvo", "institut")):
+        tip = "pravna osoba"
+    elif any(x in nisko for x in ("udruga", "savez", "klub")):
+        tip = "udruga"
+    elif ime:
+        tip = "fizička osoba"
+    else:
+        tip = None
+    stvaranje = _datum(polja.get("creation date") or polja.get("created"))
+    return {
+        "registered_at_carnet": stvaranje.date() if stvaranje else None,
+        "registrant_type": tip,
+        "whois_server": polja.get("registrar whois server") or posuzitelj,
+        "registrar_url": polja.get("registrar url"),
+        "whois_updated_at": _datum(polja.get("updated date")),
+        "whois_expiration_at": _datum(
+            polja.get("registrar registration expiration date")
+            or polja.get("registry expiry date") or polja.get("expires")),
+        "registrant_name": ime,
+        "registrant_address": adresa,
+        "name_servers": ns,
+        "whois_full_dump_jsonb": json.dumps(
+            {"polja": polja, "name_servers": ns, "tekst": tekst},
+            ensure_ascii=False),
+    }
+
+
+def whois_podaci(host):
+    try:
+        tekst, posuzitelj = whois_tekst(host)
+        return parsiraj_whois(tekst, posuzitelj)
+    except Exception:
+        return None
+
+
+# --------------------------------------------------------------- HTTP
+class _Preusmjeravanje(urllib.request.HTTPRedirectHandler):
+    def __init__(self):
+        self.lanac = []
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.lanac.append(f"{code} -> {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def http_podaci(host, user_agent="PRAPROD"):
+    rez = {"realurl": None, "status_code": None, "status_reason": None,
+           "response_time_ms": None, "detected_encoding": None,
+           "content_length_bytes": None, "redirect_chain": [],
+           "server_header": None, "content_type_header": None,
+           "response_headers_jsonb": "{}", "cookies_jsonb": "[]",
+           "remarks": None}
+    rukovatelj = _Preusmjeravanje()
+    otvarac = urllib.request.build_opener(rukovatelj)
+    zahtjev = urllib.request.Request(
+        f"https://{host}/", headers={"User-Agent": user_agent or "PRAPROD"})
+    pocetak = time.monotonic()
+    try:
+        with otvarac.open(zahtjev, timeout=15) as odgovor:
+            tijelo = odgovor.read(2_000_000)
+            zaglavlja = dict(odgovor.headers.items())
+            kolacici = [{"name": v.split("=", 1)[0].strip(),
+                         "value": v.split("=", 1)[1].split(";")[0]
+                         if "=" in v else ""}
+                        for k, v in odgovor.headers.items()
+                        if k.lower() == "set-cookie"]
+            tip = zaglavlja.get("Content-Type", "")
+            kodiranje = None
+            m = re.search(r"charset=([\w-]+)", tip, re.I)
+            if m:
+                kodiranje = m.group(1)
+            rez.update({
+                "realurl": odgovor.geturl(), "status_code": odgovor.status,
+                "status_reason": odgovor.reason,
+                "response_time_ms": round((time.monotonic() - pocetak) * 1000, 2),
+                "detected_encoding": kodiranje,
+                "content_length_bytes": len(tijelo),
+                "redirect_chain": rukovatelj.lanac,
+                "server_header": zaglavlja.get("Server"),
+                "content_type_header": tip or None,
+                "response_headers_jsonb": json.dumps(zaglavlja, ensure_ascii=False),
+                "cookies_jsonb": json.dumps(kolacici, ensure_ascii=False),
+                "remarks": f"Status Code: {odgovor.status}"})
+    except urllib.error.HTTPError as greska:
+        zaglavlja = dict(greska.headers.items()) if greska.headers else {}
+        rez.update({"realurl": greska.geturl(), "status_code": greska.code,
+                    "status_reason": greska.reason,
+                    "response_time_ms": round((time.monotonic() - pocetak) * 1000, 2),
+                    "redirect_chain": rukovatelj.lanac,
+                    "server_header": zaglavlja.get("Server"),
+                    "content_type_header": zaglavlja.get("Content-Type"),
+                    "response_headers_jsonb": json.dumps(zaglavlja, ensure_ascii=False),
+                    "remarks": f"Status Code: {greska.code}"})
+    except Exception as greska:
+        rez["remarks"] = f"Greška: {str(greska)[:200]}"
+    return rez
+
+
+# --------------------------------------------------------------- worker
+def mete(conn, limit=0):
+    sql = """SELECT cd.id, cd.crawling_id, d.domainname, cd.realurl,
+                    cd.is_subdomain, c.user_agent
+             FROM crawling_domain cd
+             JOIN crawling c ON c.id = cd.crawling_id
+                  AND c.status NOT IN ('paused','draft')
+             JOIN domain_history dh ON dh.id = cd.domain_history_id
+             JOIN domains d ON d.id = dh.domain_id
+             WHERE cd.status IN ('done','failed','blocked_robots','skipped')
+               AND (cd.domain_stats_checked_at IS NULL
+                    OR cd.domain_stats_checked_at < cd.enddate)
+             ORDER BY cd.id"""
+    if limit:
+        sql += f" LIMIT {int(limit)}"
+    return conn.execute(sql).fetchall()
+
+
+def pobiranje_obradivo(conn, crawling_id):
+    red = conn.execute("SELECT status FROM crawling WHERE id = %s",
+                       (crawling_id,)).fetchone()
+    return bool(red and red["status"] not in ("paused", "draft"))
+
+
+def obradi_domenu(conn, meta):
+    host = host_domene(meta["domainname"], meta["realurl"], meta["is_subdomain"])
+    tld, tip = tld_i_tip(host)
+    http = http_podaci(host, meta.get("user_agent"))
+    dns = dns_podaci(host)
+    whois = whois_podaci(host) or {}
+    ipv4 = next((ip for ip in dns["resolved_ips"] if ":" not in ip), None)
+    ipv6 = next((ip for ip in dns["resolved_ips"] if ":" in ip), None)
+    conn.execute(
+        """UPDATE crawling_domain SET
+             realurl = COALESCE(realurl, %s),
+             remarks = COALESCE(remarks, %s),
+             domain_type = %s, tld = %s,
+             status_code = %s, status_reason = %s, response_time_ms = %s,
+             detected_encoding = %s, content_length_bytes = %s,
+             redirect_chain = %s, server_header = %s,
+             content_type_header = %s, response_headers_jsonb = %s::jsonb,
+             cookies_jsonb = %s::jsonb, ipv4_address = %s, ipv6_address = %s,
+             registered_at_carnet = %s, registrant_type = %s,
+             whois_server = %s, registrar_url = %s, whois_updated_at = %s,
+             whois_expiration_at = %s, registrant_name = %s,
+             registrant_address = %s, name_servers = %s,
+             whois_full_dump_jsonb = %s::jsonb,
+             ns_records = %s, mx_records = %s, txt_records = %s,
+             spf_record = %s, dmarc_record = %s, dnssec_enabled = %s,
+             resolved_ips = %s, domain_stats_checked_at = CURRENT_TIMESTAMP
+           WHERE id = %s""",
+        (http["realurl"], http["remarks"], tip, tld,
+         http["status_code"], http["status_reason"], http["response_time_ms"],
+         http["detected_encoding"], http["content_length_bytes"],
+         http["redirect_chain"], http["server_header"],
+         http["content_type_header"], http["response_headers_jsonb"],
+         http["cookies_jsonb"], ipv4, ipv6,
+         whois.get("registered_at_carnet"), whois.get("registrant_type"),
+         whois.get("whois_server"), whois.get("registrar_url"),
+         whois.get("whois_updated_at"), whois.get("whois_expiration_at"),
+         whois.get("registrant_name"), whois.get("registrant_address"),
+         whois.get("name_servers") or [],
+         whois.get("whois_full_dump_jsonb") or "{}",
+         dns["ns_records"], dns["mx_records"], dns["txt_records"],
+         dns["spf_record"], dns["dmarc_record"], dns["dnssec_enabled"],
+         dns["resolved_ips"], meta["id"]))
+    return host
+
+
+def obradi_batch(limit=20):
+    import psycopg
+    from psycopg.rows import dict_row
+    obradjeno = 0
+    with psycopg.connect(DB, row_factory=dict_row) as conn:
+        for meta in mete(conn, limit):
+            if not pobiranje_obradivo(conn, meta["crawling_id"]):
+                continue
+            host = obradi_domenu(conn, meta)
+            conn.commit()
+            obradjeno += 1
+            print(f"domena {meta['id']} {host}: statistika upisana", flush=True)
+    return obradjeno
+
+
+def run_trajan(limit=20, poll_s=30, max_ciklusa=None, spavaj=time.sleep,
+               obradi=None):
+    obradi = obradi or (lambda: obradi_batch(limit))
+    ukupno = ciklusi = 0
+    while max_ciklusa is None or ciklusi < max_ciklusa:
+        ciklusi += 1
+        obradjeno = obradi() or 0
+        ukupno += obradjeno
+        if limit and obradjeno >= limit:
+            continue
+        if max_ciklusa is None or ciklusi < max_ciklusa:
+            spavaj(poll_s)
+    return ukupno
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Statistika domene po pobiranju")
+    ap.add_argument("--limit", type=int, default=20)
+    ap.add_argument("--trajni", action="store_true")
+    ap.add_argument("--poll-seconds", type=int, default=30)
+    args = ap.parse_args()
+    if args.trajni:
+        run_trajan(limit=args.limit, poll_s=args.poll_seconds)
+    else:
+        print(f"obrađeno domena: {obradi_batch(args.limit)}")
+
+
+if __name__ == "__main__":
+    main()

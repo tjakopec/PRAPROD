@@ -5,6 +5,7 @@ paneli) -> stranica (snimka lijevo, detalji desno). Svaki zaslon ima
 pretraživanje i straničenje po 10. Samo prijavljeni; hr/en.
 """
 import html
+import json
 import os
 import sys
 import urllib.parse
@@ -461,6 +462,102 @@ def _w3c_tekst(stranica, lang):
             f'{i18n.t("w3c_upozorenja", lang)}')
 
 
+def _stat_vrijednost(v, lang):
+    if v is None or v == "" or v == [] or v == {}:
+        return "—"
+    if isinstance(v, bool):
+        return i18n.t("stat_da" if v else "stat_ne", lang)
+    if isinstance(v, (list, tuple)):
+        return "<br>".join(e(x) for x in v)
+    if isinstance(v, dict):
+        return "<br>".join(f"{e(k)}: {e(x)}" for k, x in v.items())
+    if isinstance(v, str) and v[:1] in "{[":
+        try:
+            return _stat_vrijednost(json.loads(v), lang)
+        except ValueError:
+            pass
+    return e(datum(v, lang) if "T" in str(v)[:20] and ":" in str(v) else v)
+
+
+def _panel_statistike_domene(domena, lang):
+    """Svi podaci crawling_domain u zatvorenom show/hide panelu (ADR 0038)."""
+    grupe = [
+        ("stat_posao", [
+            ("stat_id", domena.get("id")),
+            ("stat_domena", domena.get("domainname")),
+            ("podaci_pobiranje", domena.get("pobiranje")),
+            ("stat_realurl", domena.get("realurl")),
+            ("stat_status", domena.get("status")),
+            ("stat_izvor", domena.get("source")),
+            ("stat_kategorija", domena.get("kategorija")),
+            ("stat_prioritet", domena.get("priority")),
+            ("stat_pokusaji", domena.get("attempts")),
+            ("stat_zakljucao", domena.get("locked_by")),
+            ("stat_zakljucano", domena.get("locked_at")),
+            ("podaci_pocetak", domena.get("startdate")),
+            ("podaci_kraj", domena.get("enddate")),
+            ("stat_zadnja_greska", domena.get("last_error")),
+            ("stat_napomene", domena.get("remarks")),
+            ("stat_tip_domene", domena.get("domain_type")),
+            ("stat_tld", domena.get("tld")),
+            ("stat_poddomena", domena.get("is_subdomain")),
+            ("stat_stvoreno", domena.get("created_at")),
+            ("stat_provjereno", domena.get("domain_stats_checked_at")),
+            ("stat_tehnologije_provjereno",
+             domena.get("technologies_checked_at")),
+        ]),
+        ("stat_http", [
+            ("stat_status_kod", domena.get("status_code")),
+            ("stat_status_razlog", domena.get("status_reason")),
+            ("stat_odziv", domena.get("response_time_ms")),
+            ("stat_kodiranje", domena.get("detected_encoding")),
+            ("stat_velicina", velicina(domena.get("content_length_bytes"), lang)
+             if domena.get("content_length_bytes") is not None else None),
+            ("stat_preusmjeravanja", domena.get("redirect_chain")),
+            ("stat_server", domena.get("server_header")),
+            ("stat_content_type", domena.get("content_type_header")),
+            ("stat_zaglavlja", domena.get("response_headers_jsonb")),
+            ("stat_kolacici", domena.get("cookies_jsonb")),
+            ("stat_ipv4", domena.get("ipv4_address")),
+            ("stat_ipv6", domena.get("ipv6_address")),
+        ]),
+        ("stat_whois", [
+            ("stat_registrirano", domena.get("registered_at_carnet")),
+            ("stat_tip_registranta", domena.get("registrant_type")),
+            ("stat_registrant", domena.get("registrant_name")),
+            ("stat_adresa", domena.get("registrant_address")),
+            ("stat_whois_server", domena.get("whois_server")),
+            ("stat_registrar_url", domena.get("registrar_url")),
+            ("stat_whois_azurirano", domena.get("whois_updated_at")),
+            ("stat_whois_istice", domena.get("whois_expiration_at")),
+            ("stat_name_servers", domena.get("name_servers")),
+            ("stat_whois_dump", domena.get("whois_full_dump_jsonb")),
+        ]),
+        ("stat_dns", [
+            ("stat_ns", domena.get("ns_records")),
+            ("stat_mx", domena.get("mx_records")),
+            ("stat_txt", domena.get("txt_records")),
+            ("stat_spf", domena.get("spf_record")),
+            ("stat_dmarc", domena.get("dmarc_record")),
+            ("stat_dnssec", domena.get("dnssec_enabled")),
+            ("stat_ip_adrese", domena.get("resolved_ips")),
+        ]),
+    ]
+    dijelovi = []
+    for naslov, polja in grupe:
+        redovi = "".join(
+            f"<tr><th>{e(i18n.t(kljuc, lang))}</th>"
+            f"<td>{_stat_vrijednost(vrijednost, lang)}</td></tr>"
+            for kljuc, vrijednost in polja)
+        dijelovi.append(
+            f"<h3>{e(i18n.t(naslov, lang))}</h3>"
+            f'<table class="detalji">{redovi}</table>')
+    return f"""<details class="panel">
+<summary><h2 style="display:inline">{i18n.t("podaci_statistika_domene", lang)}</h2></summary>
+{"".join(dijelovi)}
+</details>"""
+
+
 def prikazi_domenu(par, lang, domena, stranice, poddomene):
     putanja = f'/podaci/domena/{domena["id"]}'
     redovi_stranica = []
@@ -518,6 +615,7 @@ def prikazi_domenu(par, lang, domena, stranice, poddomene):
                   (i18n.t("podaci_poddomene", lang), poddomene["total"]),
                   (i18n.t("podaci_dokumenti", lang), domena["dokumenti"]),
                   (i18n.t("podaci_resursi", lang), domena["resursi"])])}
+{_panel_statistike_domene(domena, lang)}
 <div class="raspored-stupac">{panel_stranice}{panel_poddomene}</div>"""
 
 

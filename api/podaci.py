@@ -215,9 +215,8 @@ def list_crawling_domains(conn, crawling_id, search="", status="",
 def get_crawling_domain(conn, cd_id):
     red = _jedan(
         conn,
-        "SELECT cd.id, cd.crawling_id, c.name AS pobiranje, d.domainname, "
-        "cd.realurl, cd.is_subdomain, cd.status, cd.source, cd.startdate, "
-        "cd.enddate, cd.status_code, cd.server_header, cd.last_error, "
+        "SELECT cd.*, c.name AS pobiranje, d.domainname, "
+        "kat.code AS kategorija, "
         "(SELECT count(*) FROM page p WHERE p.crawling_domain_id = cd.id) AS stranice, "
         "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id = cd.id "
         " AND r.is_document) AS dokumenti, "
@@ -226,7 +225,9 @@ def get_crawling_domain(conn, cd_id):
         "FROM crawling_domain cd "
         "JOIN crawling c ON c.id = cd.crawling_id "
         "JOIN domain_history dh ON dh.id = cd.domain_history_id "
-        "JOIN domains d ON d.id = dh.domain_id WHERE cd.id = %s", (cd_id,))
+        "JOIN domains d ON d.id = dh.domain_id "
+        "LEFT JOIN domain_category kat ON kat.id = cd.category_id "
+        "WHERE cd.id = %s", (cd_id,))
     if red:
         red["host"] = prikazni_host(red["domainname"], red["realurl"],
                                     red["is_subdomain"])

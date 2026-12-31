@@ -1,0 +1,17 @@
+[Unit]
+Description=PRAPROD trajni worker statistike domene (aktivna pobiranja, ADR 0038)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/praprod/praprod.env
+WorkingDirectory=/opt/praprod/repo
+ExecStart=/opt/praprod/venv/bin/python scripts/statistika_domene.py --trajni --limit 20 --poll-seconds 30
+Restart=always
+RestartSec=10
+Nice=10
+CPUWeight=20
+
+[Install]
+WantedBy=multi-user.target
