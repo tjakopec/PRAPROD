@@ -162,11 +162,35 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         "  GROUP BY cd.crawling_id, s.datoteka"
         ") t GROUP BY crawling_id",
         (ids, ids, ids))} if ids else {}
+    # Lokacije poslužitelja za kartu na panelu pobiranja (ADR 0060):
+    # geolokacija je jednom po IP-u (ADR 0059), ovdje se grupira po
+    # koordinatama; "posluzitelja" = različitih IP adresa na lokaciji,
+    # "domena" = zapisa domena/poddomena koji na nju pokazuju.
+    lokacije = {}
+    if ids:
+        for r in _svi(
+                conn,
+                "SELECT cd.crawling_id, geo.latitude, geo.longitude, "
+                "geo.city_name, geo.country_code, geo.country_name, "
+                "count(DISTINCT geo.ip_address) AS posluzitelja, "
+                "count(DISTINCT cd.id) AS domena "
+                "FROM crawling_domain cd "
+                "JOIN ip_geolocation geo ON geo.ip_address = "
+                "COALESCE(cd.ipv4_address, cd.ipv6_address) "
+                "WHERE cd.crawling_id = ANY(%s) "
+                "AND geo.latitude IS NOT NULL "
+                "AND geo.longitude IS NOT NULL "
+                "GROUP BY cd.crawling_id, geo.latitude, geo.longitude, "
+                "geo.city_name, geo.country_code, geo.country_name "
+                "ORDER BY posluzitelja DESC, domena DESC",
+                (ids,)):
+            lokacije.setdefault(r["crawling_id"], []).append(r)
     for c in rez["items"]:
         c["stranice"] = stranice.get(c["id"], 0)
         c["resursi"] = resursi.get(c["id"], {}).get("resursi", 0)
         c["dokumenti"] = resursi.get(c["id"], {}).get("dokumenti", 0)
         c["disk_bajtova"] = int(disk.get(c["id"], 0) or 0)
+        c["lokacije"] = lokacije.get(c["id"], [])
     return rez
 
 

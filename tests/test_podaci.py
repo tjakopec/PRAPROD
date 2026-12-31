@@ -283,3 +283,39 @@ def test_domene_i_poddomene_broje_se_odvojeno():
     sql = " ".join(upiti)
     assert "FILTER (WHERE NOT cd.is_subdomain) AS domene" in sql
     assert "FILTER (WHERE cd.is_subdomain) AS poddomene" in sql
+
+
+def test_karta_posluzitelja_skrivena_hr_en():
+    # ADR 0060: show/hide panel ispod statistike, na početku skriven,
+    # točke obojane prema broju poslužitelja na lokaciji.
+    rez = _rez([{"id": 16, "name": "Sva HR sveučilišta", "description": None,
+                 "status": "active", "levels_crawling": 2,
+                 "startdate": "2026-12-31 09:21", "enddate": None,
+                 "domene": 9, "poddomene": 40, "stranice": 500,
+                 "dokumenti": 10, "resursi": 100, "disk_bajtova": 0,
+                 "gotove": 9, "u_redu": 40, "u_tijeku": 0, "pale": 0,
+                 "lokacije": [
+                     {"latitude": "45.79240", "longitude": "15.96940",
+                      "city_name": "Zagreb", "country_code": "HR",
+                      "country_name": "Croatia", "posluzitelja": 12,
+                      "domena": 30},
+                     {"latitude": "45.32710", "longitude": "14.44220",
+                      "city_name": "Rijeka", "country_code": "HR",
+                      "country_name": "Croatia", "posluzitelja": 2,
+                      "domena": 3}]}])
+    hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 10:21")
+    # skrivena na početku: details bez open, ispod statistike
+    assert '<details class="panel karta-panel">' in hr
+    assert '<details class="panel karta-panel" open>' not in hr
+    assert hr.index("panel-statistika") < hr.index("karta-panel")
+    assert "Karta poslužitelja" in hr and "Zagreb" in hr
+    assert "12 poslužitelja" in hr and "manje" in hr and "više" in hr
+    # najviše poslužitelja = najtamnija boja, manje = svjetlija
+    assert "#8f161c" in hr and "#e88a8d" in hr
+    en = ui.prikazi_pobiranja({}, "en", rez, sada="2026-12-31 10:21")
+    assert "Server map" in en and "12 servers" in en
+    # bez lokacija: poruka, i dalje skriven panel
+    rez["items"][0]["lokacije"] = []
+    hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 10:21")
+    assert "Još nema geolokacija" in hr
+    assert '<details class="panel karta-panel">' in hr

@@ -6,6 +6,7 @@ pretraživanje i straničenje po 10. Samo prijavljeni; hr/en.
 """
 import datetime
 import html
+import math
 import json
 import os
 import sys
@@ -358,6 +359,140 @@ def obrazac_uvoz_domena(pobiranje, kategorije, lang):
 
 
 # ------------------------------------------------------------- pobiranja
+# Boje točaka karte prema broju poslužitelja na lokaciji (ADR 0060):
+# svjetlija = manje, tamnija crvena (Knjiga standarda) = više.
+_KARTA_BOJE = ("#e88a8d", "#d94f54", "#cc2229", "#8f161c")
+
+
+def _karta_boja(broj_posluzitelja, najvise):
+    udio = broj_posluzitelja / najvise if najvise else 0
+    if udio <= 0.25:
+        return _KARTA_BOJE[0]
+    if udio <= 0.5:
+        return _KARTA_BOJE[1]
+    if udio <= 0.75:
+        return _KARTA_BOJE[2]
+    return _KARTA_BOJE[3]
+
+
+def _karta_posluzitelja(c, lang):
+    """Show/hide panel ispod statistike pobiranja, na početku skriven
+    (bez ``open``): karta s točkama na lon/lat lokacijama poslužitelja,
+    boja i veličina prema broju poslužitelja na lokaciji (ADR 0060).
+    SVG bez vanjskih pločica (lokalni sadržaj, CSP)."""
+    naslov = i18n.t("karta_posluzitelja", lang)
+    lokacije = []
+    for lok in c.get("lokacije") or []:
+        try:
+            lat = float(lok["latitude"])
+            lon = float(lok["longitude"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        lokacije.append({**lok, "lat": lat, "lon": lon,
+                         "posluzitelja": int(lok.get("posluzitelja") or 0),
+                         "domena": int(lok.get("domena") or 0)})
+    if not lokacije:
+        sadrzaj = f'<p class="meta">{i18n.t("karta_nema_lokacija", lang)}</p>'
+        return (f'<details class="panel karta-panel"><summary>{naslov}'
+                f'</summary>{sadrzaj}</details>')
+    sirina, visina, rub = 640, 400, 36
+    lon_min = min(l["lon"] for l in lokacije)
+    lon_max = max(l["lon"] for l in lokacije)
+    lat_min = min(l["lat"] for l in lokacije)
+    lat_max = max(l["lat"] for l in lokacije)
+    # okvir oko lokacija s malo zraka; najmanji raspon da jedna
+    # lokacija ne ispuni cijelu kartu
+    raspon_lon = max(lon_max - lon_min, 4.0)
+    raspon_lat = max(lat_max - lat_min, 3.0)
+    sredina_lon = (lon_min + lon_max) / 2
+    sredina_lat = (lat_min + lat_max) / 2
+    lon_min = max(-180.0, sredina_lon - raspon_lon * 0.65)
+    lon_max = min(180.0, sredina_lon + raspon_lon * 0.65)
+    lat_min = max(-85.0, sredina_lat - raspon_lat * 0.65)
+    lat_max = min(85.0, sredina_lat + raspon_lat * 0.65)
+
+    def x(lon):
+        return rub + (lon - lon_min) / (lon_max - lon_min) * (sirina - 2 * rub)
+
+    def y(lat):
+        return visina - rub - (lat - lat_min) / (lat_max - lat_min) \
+            * (visina - 2 * rub)
+
+    def korak(raspon):
+        for k in (0.5, 1, 2, 5, 10, 20, 30, 60):
+            if raspon / k <= 7:
+                return k
+        return 60
+
+    mreza = []
+    k = korak(lon_max - lon_min)
+    vrijednost = math.ceil(lon_min / k) * k
+    while vrijednost <= lon_max:
+        mreza.append(
+            f'<line x1="{x(vrijednost):.1f}" y1="{rub}" '
+            f'x2="{x(vrijednost):.1f}" y2="{visina - rub}" '
+            f'class="karta-mreza"/>'
+            f'<text x="{x(vrijednost):.1f}" y="{visina - rub + 18}" '
+            f'class="karta-oznaka" text-anchor="middle">'
+            f'{vrijednost:g}°</text>')
+        vrijednost += k
+    k = korak(lat_max - lat_min)
+    vrijednost = math.ceil(lat_min / k) * k
+    while vrijednost <= lat_max:
+        mreza.append(
+            f'<line x1="{rub}" y1="{y(vrijednost):.1f}" '
+            f'x2="{sirina - rub}" y2="{y(vrijednost):.1f}" '
+            f'class="karta-mreza"/>'
+            f'<text x="{rub - 6}" y="{y(vrijednost) + 4:.1f}" '
+            f'class="karta-oznaka" text-anchor="end">{vrijednost:g}°</text>')
+        vrijednost += k
+    najvise = max(l["posluzitelja"] for l in lokacije) or 1
+    tocke = []
+    for lok in sorted(lokacije, key=lambda l: l["posluzitelja"]):
+        mjesto = ", ".join(str(v) for v in (lok.get("city_name"),
+                                            lok.get("country_code")) if v)
+        opis = (f'{mjesto} — {broj(lok["posluzitelja"], lang)} '
+                f'{i18n.t("karta_posluzitelja_broj", lang)}, '
+                f'{broj(lok["domena"], lang)} '
+                f'{i18n.t("karta_domena_broj", lang)} '
+                f'({lok["lat"]:.5f}, {lok["lon"]:.5f})')
+        polumjer = 7 + 13 * math.sqrt(lok["posluzitelja"] / najvise)
+        tocke.append(
+            f'<circle cx="{x(lok["lon"]):.1f}" cy="{y(lok["lat"]):.1f}" '
+            f'r="{polumjer:.1f}" fill="{_karta_boja(lok["posluzitelja"], najvise)}" '
+            f'fill-opacity="0.85" stroke="#fff" stroke-width="2">'
+            f'<title>{e(opis)}</title></circle>')
+    legenda = "".join(
+        f'<span class="karta-tocka" style="background:{boja}"></span>'
+        for boja in _KARTA_BOJE)
+    redovi = []
+    for lok in sorted(lokacije,
+                      key=lambda l: (-l["posluzitelja"], -l["domena"])):
+        mjesto = ", ".join(str(v) for v in (lok.get("city_name"),
+                                            lok.get("country_name")
+                                            or lok.get("country_code")) if v)
+        redovi.append(
+            f'<li><span class="karta-tocka" '
+            f'style="background:{_karta_boja(lok["posluzitelja"], najvise)}">'
+            f'</span>{e(mjesto or "—")} '
+            f'<span class="meta">({lok["lat"]:.5f}, {lok["lon"]:.5f})</span>'
+            f'<strong>{broj(lok["posluzitelja"], lang)} '
+            f'{i18n.t("karta_posluzitelja_broj", lang)}</strong></li>')
+    return f"""<details class="panel karta-panel">
+<summary>{naslov}</summary>
+<p class="meta">{i18n.t("karta_opis", lang)}</p>
+<svg class="karta" viewBox="0 0 {sirina} {visina}" role="img"
+ aria-label="{e(naslov)}">
+<rect x="{rub}" y="{rub}" width="{sirina - 2 * rub}"
+ height="{visina - 2 * rub}" class="karta-pozadina"/>
+{''.join(mreza)}{''.join(tocke)}
+</svg>
+<p class="karta-legenda">{i18n.t("karta_manje", lang)} {legenda}
+{i18n.t("karta_vise", lang)}</p>
+<ul class="karta-lokacije">{''.join(redovi)}</ul>
+</details>"""
+
+
 def _panel_pobiranja(c, lang, sada=None):
     """Jedan panel pobiranja: zaglavlje, statistika, napredak, akcije."""
     if c.get("enddate"):
@@ -409,6 +544,7 @@ def _panel_pobiranja(c, lang, sada=None):
 {kraj_html}</p>
 {vrste_html}
 <div class="panel-statistika">{statistika}</div>
+{_karta_posluzitelja(c, lang)}
 <div class="napredak" role="progressbar" aria-valuenow="{postotak}"
  aria-valuemin="0" aria-valuemax="100"><div style="width:{postotak}%"></div></div>
 <p class="meta">{broj(c["gotove"], lang)} {i18n.t("podaci_gotove", lang)} ·

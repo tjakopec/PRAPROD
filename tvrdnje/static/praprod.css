@@ -171,6 +171,20 @@ border:1px solid #d9dadb}
 aside .eu-vidljivost img{min-width:0}
 footer .eu-vidljivost{max-width:760px}
 .graf{width:100%;height:auto}.svg-tekst{font-size:13px;fill:#26282a}
+.karta-panel{padding:1rem 1.2rem;background:#f7f7f7;box-shadow:none}
+.karta-panel>summary{cursor:pointer;font-weight:700;font-size:1.1rem}
+.karta-panel[open]>summary{margin-bottom:.6rem}
+.karta{width:100%;height:auto;display:block}
+.karta-pozadina{fill:#eef1f4;stroke:#c9cbcc}
+.karta-mreza{stroke:#d9dadb;stroke-width:1}
+.karta-oznaka{font-size:12px;fill:#6b6e70}
+.karta-tocka{display:inline-block;width:.9rem;height:.9rem;border-radius:50%;
+margin:0 .25rem;vertical-align:-.1rem}
+.karta-legenda{color:#6b6e70;margin:.4rem 0}
+.karta-lokacije{list-style:none;margin:.4rem 0 0;padding:0}
+.karta-lokacije li{display:flex;align-items:center;gap:.4rem;padding:.3rem 0;
+border-top:1px solid #e8e9ea}
+.karta-lokacije strong{margin-left:auto;text-align:right;white-space:nowrap}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .preskoci{position:absolute;left:-9999px}.preskoci:focus{left:1rem;top:1rem;
 background:#fff;padding:.6rem 1rem;z-index:9}
