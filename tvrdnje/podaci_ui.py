@@ -15,8 +15,10 @@ import urllib.parse
 
 try:
     import i18n
+    import postkvantna_procjena
 except ImportError:
     from tvrdnje import i18n
+    from tvrdnje import postkvantna_procjena
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from api import podaci as api  # noqa: E402
@@ -788,6 +790,24 @@ def _pq_polja(domena, lang):
     ]
 
 
+def _pq_nalazi_html(domena, lang):
+    """Ocjena + razlozi/slabe točke postkvantne spremnosti (ADR 0087):
+    svaki nalaz s razinom, zašto je slaba točka, što napraviti i
+    izvorom (NSA/NIST/ENISA), hr/en."""
+    p = postkvantna_procjena.procjeni(domena, lang)
+    stavke = "".join(
+        f'<li><strong>[{e(n["razina_tekst"])}] {e(n["naslov"])}</strong>'
+        f'<br>{e(i18n.t("pq_zasto", lang))}: {e(n["zasto"])}'
+        f'<br>{e(i18n.t("pq_sto", lang))}: {e(n["sto"])}'
+        f'<br><span class="meta">{e(i18n.t("pq_izvor", lang))}: '
+        f'{e(n["izvor"])}</span></li>'
+        for n in p["nalazi"])
+    return (f'<p><strong>{e(i18n.t("pq_ocjena", lang))}: '
+            f'{e(p["ocjena_tekst"])}</strong></p>'
+            f'<h4>{e(i18n.t("pq_nalazi", lang))}</h4>'
+            f'<ul>{stavke}</ul>')
+
+
 def _cloud_polja(domena, lang):
     """Oznaka cloud sustava na domeni (ADR 0070): sustav iz
     šifrarnika (s domene ili s IP-a), izvor detekcije i napomena
@@ -938,6 +958,8 @@ def _panel_statistike_domene(domena, lang):
             dijelovi.append(
                 f'<p class="meta">'
                 f'{e(i18n.t("stat_cloud_napomena", lang))}</p>')
+        if naslov == "stat_postkvantna":
+            dijelovi.append(_pq_nalazi_html(domena, lang))
     dijelovi.append(
         f"<h3>{e(i18n.t('stat_tehnologije', lang))}</h3>"
         f'<table class="detalji">{"".join(teh_redovi)}</table>')

@@ -46,10 +46,12 @@ try:
     import poslovi_ploca
     import podaci_ui
     import uloge
+    import postkvantna_procjena
 except ImportError:  # pokretanje iz korijena repozitorija (testovi)
     from tvrdnje import (saml_prijava, ldap_prijava, branding, i18n,
                          upravljanje_ui,
-                         poslovi_ploca, podaci_ui, uloge)
+                         poslovi_ploca, podaci_ui, uloge,
+                         postkvantna_procjena)
 
 # Stil sucelja je vanjska datoteka (ADR 0025); hash u poveznici znaci
 # da promjena sadrzaja automatski daje novi URL, pa cache smije biti dug.
@@ -1012,6 +1014,7 @@ JAVNI_TEKST = {
   "tls_opis": "Zadnje mjerenje po domeni i poddomeni, samo gdje je mjerenje provedeno.",
   "pq": "Postkvantna spremnost", "pq_mjereno": "Izmjereno poslužitelja",
   "pq_podrzano": "Podržava postkvantnu grupu",
+  "pq_ocjene": "Ocjene domena", "pq_slabe": "Najčešće slabe točke",
   "w3c": "W3C valjanost", "w3c_provjereno": "Provjereno stranica",
   "w3c_html": "HTML bez grešaka", "w3c_css": "CSS bez grešaka",
   "lh": "Lighthouse i WCAG",
@@ -1084,6 +1087,7 @@ JAVNI_TEKST = {
   "tls_opis": "Latest measurement per domain and subdomain, only where a measurement was made.",
   "pq": "Post-quantum readiness", "pq_mjereno": "Servers measured",
   "pq_podrzano": "Supports a post-quantum group",
+  "pq_ocjene": "Domain grades", "pq_slabe": "Most common weak points",
   "w3c": "W3C validity", "w3c_provjereno": "Pages checked",
   "w3c_html": "HTML without errors", "w3c_css": "CSS without errors",
   "lh": "Lighthouse and WCAG",
@@ -1322,15 +1326,16 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                 " LEFT JOIN document_text dt ON dt.page_resource_id=pr.id"
                 " WHERE cd.crawling_id=%s AND cd.alias_of_id IS NULL",
                 pobiranje_id)
-            pq_st = jedan(
-                "SELECT count(*) AS mjereno,"
-                " count(*) FILTER (WHERE pq_supported) AS podrzano FROM ("
-                " SELECT DISTINCT ON (cd.id) pq.pq_supported"
+            pq_redovi = svi(
+                "SELECT DISTINCT ON (cd.id) pq.*"
                 " FROM crawling_domain cd"
                 " JOIN domain_pq_tls pq ON pq.crawling_domain_id=cd.id"
                 " WHERE cd.crawling_id=%s AND cd.alias_of_id IS NULL"
-                " ORDER BY cd.id, pq.measured_at DESC) zadnje",
-                pobiranje_id)
+                " ORDER BY cd.id, pq.measured_at DESC", pobiranje_id)
+            pq_st = {"mjereno": len(pq_redovi),
+                     "podrzano": sum(1 for r in pq_redovi
+                                     if r.get("pq_supported"))}
+            pq_agregat = postkvantna_procjena.agregat(pq_redovi)
             w3c_st = jedan(
                 "SELECT count(*) AS provjereno,"
                 " count(*) FILTER (WHERE html_errors=0) AS html_valjano,"
@@ -1375,7 +1380,9 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                                       "lighthouse": pob.get("lighthouse_scope"),
                                       "w3c": pob.get("w3c_scope")}},
         "resursi": dodatno["resursi"], "dokumenti": dodatno["dokumenti"],
-        "pq": {"mjereno": pq_st["mjereno"], "podrzano": pq_st["podrzano"]},
+        "pq": {"mjereno": pq_st["mjereno"], "podrzano": pq_st["podrzano"],
+               "ocjene": pq_agregat["ocjene"],
+               "slabe_tocke": pq_agregat["slabe_tocke"]},
         "w3c": {"provjereno": w3c_st["provjereno"],
                 "html_valjano": w3c_st["html_valjano"],
                 "css_valjano": w3c_st["css_valjano"]},
@@ -1612,10 +1619,23 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
     pq = podaci.get("pq") or {}
     pq_html = ""
     if pq.get("mjereno"):
+        ocjene_tekst = ", ".join(
+            f'{e(postkvantna_procjena.OCJENE[k][lang])}: '
+            f'<strong>{broj(v)}</strong>'
+            for k, v in (pq.get("ocjene") or {}).items())
+        slabe_tekst = "".join(
+            f'<li>{e(postkvantna_procjena.NALAZI[s["kod"]][2 if lang == "hr" else 3][0].format(x=""))}: '
+            f'<strong>{broj(s["n"])}</strong></li>'
+            for s in (pq.get("slabe_tocke") or [])[:8])
         pq_html = (f'<section class="panel javni-panel"><h3>{e(t["pq"])}</h3>'
                    f'<p>{e(t["pq_mjereno"])}: <strong>{broj(pq["mjereno"])}</strong><br>'
                    f'{e(t["pq_podrzano"])}: <strong>{broj(pq["podrzano"])}</strong> '
-                   f'({pct(pq["podrzano"], pq["mjereno"])} %)</p></section>')
+                   f'({pct(pq["podrzano"], pq["mjereno"])} %)</p>'
+                   + (f'<p>{e(t["pq_ocjene"])}: {ocjene_tekst}</p>'
+                      if ocjene_tekst else "")
+                   + (f'<p>{e(t["pq_slabe"])}:</p><ul>{slabe_tekst}</ul>'
+                      if slabe_tekst else "")
+                   + '</section>')
     w3c = podaci.get("w3c") or {}
     w3c_html = ""
     if w3c.get("provjereno"):
@@ -2183,6 +2203,20 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
             return "".join(
                 f'<option value="{v}"{" selected" if v == odabrano else ""}>'
                 f'{v or i18n.t("sve", lang)}</option>' for v in vrijednosti)
+        pq_agregat = postkvantna_procjena.agregat(redovi, lang)
+        slabe_html = ""
+        if pq_agregat["slabe_tocke"]:
+            stavke = "".join(
+                f'<li>{e(postkvantna_procjena.NALAZI[x["kod"]][2 if lang == "hr" else 3][0].format(x=""))}: '
+                f'<strong>{x["n"]}</strong></li>'
+                for x in pq_agregat["slabe_tocke"][:10])
+            ocjene_tekst = ", ".join(
+                f'{e(postkvantna_procjena.OCJENE[k][lang])}: {v}'
+                for k, v in pq_agregat["ocjene"].items())
+            slabe_html = (f'<section class="panel"><h3>'
+                          f'{e(i18n.t("pq_slabe_tocke", lang))}</h3>'
+                          f'<p>{e(i18n.t("pq_ocjene", lang))}: '
+                          f'{e(ocjene_tekst)}</p><ul>{stavke}</ul></section>')
         kartice = "".join(
             f'<div class="kartica-stat"><div class="veliki">{e(str(v))}</div>'
             f'<div class="naziv">{e(n)}</div></div>'
@@ -2237,7 +2271,7 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
                     "q.tls_version, q.cipher, q.pq_supported, q.pq_groups, "
                     "q.cert_issuer, q.cert_not_after, "
                     "q.cert_signature_algorithm, q.cert_public_key_algorithm, "
-                    "q.cert_key_size, q.error FROM domain_pq_tls q "
+                    "q.cert_key_size, q.cert_san, q.error FROM domain_pq_tls q "
                     "JOIN crawling_domain cd ON cd.id=q.crawling_domain_id "
                     "JOIN domain_history dh ON dh.id=cd.domain_history_id "
                     "JOIN domains d ON d.id=dh.domain_id "
@@ -2256,7 +2290,8 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
         tablica = "".join(
             f"<tr><td>{e(r['domainname'])}<br><span class=meta>{e(r['hostname'])}</span></td>"
             f"<td>{e(r['tls_version'] or '')}<br><span class=meta>{e(r['cipher'] or '')}</span></td>"
-            f"<td>{i18n.t('pq_podrzano', lang) if r['pq_supported'] else i18n.t('pq_nije', lang)}"
+            f"<td>{e(postkvantna_procjena.procjeni(r, lang)['ocjena_tekst'])}<br>"
+            f"{i18n.t('pq_podrzano', lang) if r['pq_supported'] else i18n.t('pq_nije', lang)}"
             f"<br><span class=meta>{e(', '.join(r['pq_groups'] or []))}</span></td>"
             f"<td>{e(r['cert_public_key_algorithm'] or '')} {e(str(r['cert_key_size'] or ''))}"
             f"<br><span class=meta>{e(r['cert_signature_algorithm'] or '')} · "
@@ -2264,7 +2299,7 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
             f"<td>{e(str(r['measured_at'])[:16])}</td></tr>" for r in redovi)
         sadrzaj = f"""<h1>{i18n.t('pq_naslov', lang)}</h1>
 {f'<p class="greska">{e(greska)}</p>' if greska else ''}
-<div class="kartice">{kartice}</div>
+<div class="kartice">{kartice}</div>{slabe_html}
 <form class="filtri" method="get" action="/postkvantna">
 <input type="search" name="q" value="{e(q)}" placeholder="{i18n.t('nav_domene', lang)}">
 <button type="submit">{i18n.t('pretraga_oznaka', lang)}</button></form>
