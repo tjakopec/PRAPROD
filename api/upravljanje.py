@@ -681,8 +681,52 @@ def list_documents(conn, search="", job_id=None, page=1, per_page=20):
     return _popis(conn, sql, parametri, page, per_page)
 
 
-def search_chunks_vector(conn, embedding, limit=20):
-    """RAG vektorska pretraga: kosinusna udaljenost (pgvector HNSW)."""
+def _chunk_pripada(pobiranje_uvjet):
+    """Chunk pripada pobiranju preko stranice ili dokumenta (resursa)."""
+    return ("(p.crawling_domain_id IN (SELECT cd.id FROM crawling_domain cd "
+            f"WHERE {pobiranje_uvjet}) "
+            "OR pr.crawling_domain_id IN (SELECT cd.id FROM crawling_domain cd "
+            f"WHERE {pobiranje_uvjet}))")
+
+
+def rag_pobiranja(conn):
+    """Pobiranja dostupna za RAG (ADR 0028): samo završena (done) i to
+    samo kad su svi embedding poslovi tog pobiranja završeni, tj. nijedan
+    njegov chunk više nema embedding IS NULL, a barem jedan ga ima."""
+    def postoji(uvjet_embeddinga):
+        return ("EXISTS (SELECT 1 FROM text_chunk tc "
+                "LEFT JOIN page p ON p.id = tc.page_id "
+                "LEFT JOIN document_text dt ON dt.id = tc.document_text_id "
+                "LEFT JOIN page_resource pr ON pr.id = dt.page_resource_id "
+                f"WHERE {uvjet_embeddinga} AND "
+                + _chunk_pripada("cd.crawling_id = c.id") + ")")
+    sql = ("SELECT c.id, c.name, c.enddate FROM crawling c "
+           "WHERE c.status = 'done' AND "
+           + postoji("tc.embedding IS NOT NULL")
+           + " AND NOT " + postoji("tc.embedding IS NULL")
+           + " ORDER BY c.enddate DESC NULLS LAST, c.id DESC")
+    with conn.cursor() as cur:
+        cur.execute(sql)
+        stupci = [d.name for d in cur.description]
+        return [dict(zip(stupci, r)) for r in cur.fetchall()]
+
+
+def _rag_idjevi(conn, crawling_id=None):
+    """Idjevi pobiranja po kojima RAG smije pretraživati: sva dostupna
+    (ADR 0028) ili samo odabrano, ako je dostupno."""
+    dostupna = [r["id"] for r in rag_pobiranja(conn)]
+    if crawling_id:
+        return [i for i in dostupna if i == int(crawling_id)]
+    return dostupna
+
+
+def search_chunks_vector(conn, embedding, limit=20, crawling_id=None):
+    """RAG vektorska pretraga: kosinusna udaljenost (pgvector HNSW).
+    Samo završena pobiranja sa završenim embeddingom (ADR 0028);
+    crawling_id sužava na jedno takvo pobiranje."""
+    idjevi = _rag_idjevi(conn, crawling_id)
+    if not idjevi:
+        return []
     literal = "[" + ",".join(repr(float(x)) for x in embedding) + "]"
     sql = (
         "SELECT tc.id, tc.page_id, tc.document_text_id, tc.chunk_index, "
@@ -693,23 +737,34 @@ def search_chunks_vector(conn, embedding, limit=20):
         "LEFT JOIN page p ON p.id = tc.page_id "
         "LEFT JOIN document_text dt ON dt.id = tc.document_text_id "
         "LEFT JOIN page_resource pr ON pr.id = dt.page_resource_id "
-        "WHERE tc.embedding IS NOT NULL "
-        "ORDER BY tc.embedding <=> %s::vector LIMIT %s")
+        "WHERE tc.embedding IS NOT NULL AND "
+        + _chunk_pripada("cd.crawling_id = ANY(%s)")
+        + " ORDER BY tc.embedding <=> %s::vector LIMIT %s")
     with conn.cursor() as cur:
-        cur.execute(sql, (literal, literal, int(limit)))
+        cur.execute(sql, (literal, idjevi, idjevi, literal, int(limit)))
         stupci = [d.name for d in cur.description]
         return [dict(zip(stupci, r)) for r in cur.fetchall()]
 
 
-def search_chunks(conn, query, page=1, per_page=20):
-    """RAG tekstualna pretraga chunkova (rezerva uz vektorsku)."""
+def search_chunks(conn, query, page=1, per_page=20, crawling_id=None):
+    """RAG tekstualna pretraga chunkova (rezerva uz vektorsku), s istim
+    ograničenjem na završena pobiranja sa završenim embeddingom (ADR 0028)."""
+    idjevi = _rag_idjevi(conn, crawling_id)
+    if not idjevi:
+        page, per_page = _stranica(page, per_page)
+        return _rezultat([], 0, page, per_page)
     sql = (
         "SELECT tc.id, tc.page_id, tc.document_text_id, tc.chunk_index, "
         "left(tc.chunk_text, 500) AS isjecak, tc.embedding_model, "
-        "p.url AS page_url FROM text_chunk tc "
+        "p.url AS page_url, pr.resource_url AS document_url "
+        "FROM text_chunk tc "
         "LEFT JOIN page p ON p.id = tc.page_id "
-        "WHERE tc.chunk_text ILIKE %s ORDER BY tc.id DESC")
-    return _popis(conn, sql, [f"%{query}%"], page, per_page)
+        "LEFT JOIN document_text dt ON dt.id = tc.document_text_id "
+        "LEFT JOIN page_resource pr ON pr.id = dt.page_resource_id "
+        "WHERE tc.chunk_text ILIKE %s AND "
+        + _chunk_pripada("cd.crawling_id = ANY(%s)")
+        + " ORDER BY tc.id DESC")
+    return _popis(conn, sql, [f"%{query}%", idjevi, idjevi], page, per_page)
 
 
 # ---------------------------------------------------------------- tvrdnje

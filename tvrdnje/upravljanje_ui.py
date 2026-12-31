@@ -274,31 +274,48 @@ def _embedding_upita(upit):
 
 
 def ekran_rag(par, lang):
+    """RAG pretraga (ADR 0028): opcija sva pobiranja ili jedno, a
+    dostupna su samo završena pobiranja sa završenim embeddingom."""
     upit = par.get("q", "").strip()
-    rezultati, nacin = [], ""
-    if upit:
-        with _spoji() as conn:
+    odabrano = par.get("pobiranje", "").strip()
+    rezultati, nacin, poruka = [], "", ""
+    with _spoji() as conn:
+        pobiranja = api.rag_pobiranja(conn)
+        dostupna = {str(r["id"]) for r in pobiranja}
+        if upit and pobiranja and (not odabrano or odabrano in dostupna):
+            crawling_id = int(odabrano) if odabrano else None
             try:
                 rezultati = api.search_chunks_vector(
-                    conn, _embedding_upita(upit), limit=20)
+                    conn, _embedding_upita(upit), limit=20,
+                    crawling_id=crawling_id)
                 nacin = "bge-m3 vector"
             except Exception:
-                rezultati = api.search_chunks(conn, upit)["items"]
+                rezultati = api.search_chunks(
+                    conn, upit, crawling_id=crawling_id)["items"]
                 nacin = "tekst / text"
+        elif upit and odabrano and odabrano not in dostupna:
+            poruka = i18n.t("rag_nije_dostupno", lang)
+    if not pobiranja:
+        poruka = i18n.t("rag_nema_pobiranja", lang)
     redovi = []
     for r in rezultati:
         veza = r.get("page_url") or r.get("document_url") or ""
         slicnost = (f'{r["slicnost"]:.3f}' if r.get("slicnost") is not None else "")
         redovi.append(
             f'<tr><td>{e(r["isjecak"])}<br><span class="meta">'
-            f'<a href="{e(veza)}">{e(veza)}</a></span></td>'
+            f'<a href="{e(veza)}" target="_blank" rel="noopener">{e(veza)}</a></span></td>'
             f'<td>{slicnost}</td></tr>')
     tijelo = (_tablica([i18n.t("nav_rag", lang), i18n.t("slicnost", lang)], redovi)
               if redovi else
-              (f'<p>{i18n.t("nema_rezultata", lang)}</p>' if upit else ""))
+              (f'<p>{e(poruka or i18n.t("nema_rezultata", lang))}</p>'
+               if upit or poruka else ""))
+    opcije = [("", i18n.t("rag_sva_pobiranja", lang))] + [
+        (str(r["id"]), r["name"]) for r in pobiranja]
     return f"""<h1>{i18n.t("nav_rag", lang)}</h1>
 <p class="meta">{i18n.t("rag_upit", lang)}{" · " + e(nacin) if nacin else ""}</p>
-{_filtri("/rag", [("q", i18n.t("pretraga_oznaka", lang), upit, None)], lang)}
+<p class="meta">{i18n.t("rag_opseg", lang)}</p>
+{_filtri("/rag", [("q", i18n.t("pretraga_oznaka", lang), upit, None),
+                  ("pobiranje", i18n.t("rag_pobiranje", lang), odabrano, opcije)], lang)}
 {tijelo}"""
 
 
