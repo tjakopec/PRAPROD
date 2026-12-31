@@ -126,13 +126,22 @@ PRIJEVODI = {
               "nedostaje mjerenje bilo kojeg aktivnog kriterija "
               "izostavlja se iz poretka. Lokacija iza cloud sustava "
               "je nepoznata, pa se i takva domena izostavlja dok je "
-              "kriterij lokacije aktivan.",
+              "kriterij lokacije aktivan. Domena bez standardne "
+              "postkvantne (ML-KEM) razmjene ključa ili s drugom "
+              "kritičnom TLS slabom točkom ne može ukupno dobiti "
+              "više od 80 bodova (samo zastarjela draft grupa: 85), "
+              "pa ostali kriteriji ne mogu nadoknaditi nespremnost.",
         "en": "Each criterion is worth 0–100 points and the total is "
               "the weighted average by criterion weights. A domain "
               "missing a measurement for any active criterion is "
               "omitted from the ranking. Location behind a cloud "
               "system is unknown, so such a domain is also omitted "
-              "while the location criterion is active."},
+              "while the location criterion is active. A domain "
+              "without standard post-quantum (ML-KEM) key exchange, "
+              "or with another critical TLS weak point, cannot score "
+              "more than 80 points in total (obsolete draft group "
+              "only: 85), so other criteria cannot compensate for "
+              "not being ready."},
     "praprod_domena_izostavljeno": {
         "hr": "Kandidata: {ukupno} · u poretku: {poredak} · "
               "izostavljeno zbog nepotpunih mjerenja: {izostavljeno}",
@@ -153,6 +162,17 @@ PRIJEVODI = {
         "en": "Location points: Croatia / Europe / rest of the world"},
     "praprod_domena_spremi": {
         "hr": "Spremi težine", "en": "Save weights"},
+    "praprod_domena_pq_spremna": {
+        "hr": "postkvantno spremna", "en": "post-quantum ready"},
+    "praprod_domena_pq_djelomicno": {
+        "hr": "postkvantno djelomično (draft)",
+        "en": "post-quantum partial (draft)"},
+    "praprod_domena_pq_nije": {
+        "hr": "nije postkvantno spremna",
+        "en": "not post-quantum ready"},
+    "praprod_domena_ograda": {
+        "hr": "ograda {ograda:g} (bez ograde {bez:.2f})",
+        "en": "cap {ograda:g} (uncapped {bez:.2f})"},
     "praprod_domena_samo_voditelj": {
         "hr": "Težine i kriterije mijenja voditelj projekta.",
         "en": "Weights and criteria are changed by the project lead."},

@@ -214,3 +214,56 @@ class _ConnCtx(_Conn):
 
     def __exit__(self, *a):
         return False
+
+
+def test_nije_postkvantno_spremna_ne_moze_na_postolje():
+    """Regresija 2026-12-31: 2025radovi.cuc.carnet.hr bila je 3. u
+    Top 100 (87,30) iako nije postkvantno spremna — TLS kriterij
+    45/100, ostali gotovo savršeni. Sada kriterij vrijedi 35, a
+    ukupna ocjena ograničena je na 80 (ADR 0096)."""
+    kriteriji = _kriteriji()
+    sada = datetime.datetime(2026, 12, 31,
+                             tzinfo=datetime.timezone.utc)
+    nespremna = _domena(
+        "2025radovi.cuc.carnet.hr", pq_groups=[],
+        response_time_ms=49, lh_performance=95, lh_accessibility=100,
+        lh_best_practices=92, lh_seo=91, w3c_html_warnings=1,
+        tehnologija_broj=4, tehnologija_kategorija=4)
+    spremna = _domena("spremna.hr", lh_performance=87,
+                      lh_accessibility=86, lh_best_practices=96,
+                      lh_seo=95, w3c_html_errors=6)
+    top, izostavljeno, _ = nagrada.poredak(
+        [nespremna, spremna], kriteriji, sada=sada)
+    assert izostavljeno == 0
+    assert top[0]["host"] == "spremna.hr"
+    red = top[1]
+    assert red["ocjene"]["tls_postkvantna"] == 35
+    assert red["pq_stanje"] == "nije"
+    assert red["ograda"] == 80
+    assert red["ukupno"] == 80
+    assert red["ukupno_bez_ograde"] > 85
+
+
+def test_draft_ograda_85_i_kriticno_80():
+    kriteriji = _kriteriji()
+    sada = datetime.datetime(2026, 12, 31,
+                             tzinfo=datetime.timezone.utc)
+    draft = _domena("draft.hr", pq_groups=["X25519Kyber768Draft00"])
+    istekao = _domena(
+        "istekao.hr",
+        pq_cert_not_after=datetime.datetime(
+            2026, 1, 1, tzinfo=datetime.timezone.utc))
+    top, _, _ = nagrada.poredak([draft, istekao], kriteriji, sada=sada)
+    po_hostu = {r["host"]: r for r in top}
+    assert po_hostu["draft.hr"]["pq_stanje"] == "djelomicno"
+    assert po_hostu["draft.hr"]["ukupno"] == 85
+    # Istečeni certifikat kritičan je i uz ML-KEM grupu.
+    assert po_hostu["istekao.hr"]["pq_stanje"] == "spremna"
+    assert po_hostu["istekao.hr"]["ukupno"] == 80
+    # Deaktiviran TLS kriterij: voditelj je ogradu isključio.
+    for k in kriteriji:
+        if k["code"] == "tls_postkvantna":
+            k["is_active"] = False
+    top, _, _ = nagrada.poredak(
+        [_domena("bezpq.hr", pq_groups=[])], kriteriji, sada=sada)
+    assert top[0]["ograda"] is None and top[0]["ukupno"] > 90

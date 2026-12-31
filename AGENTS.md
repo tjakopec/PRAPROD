@@ -84,7 +84,9 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   sadržaja; težine i bodovi lokacije (Hrvatska > Europa > svijet) u
   bazi (`award_criterion`), uređuje voditelj; domena bez mjerenja
   aktivnog kriterija izostavlja se iz poretka. Zasad samo sustav,
-  ne javno.
+  ne javno. Bez standardne ML-KEM razmjene (ili uz drugu kritičnu
+  TLS slabu točku) ukupna ocjena najviše 80, samo draft grupa 85
+  (ADR 0096) — ostali kriteriji ne nadoknađuju nespremnost.
 - **W3C šifrarnik grešaka** (ADR 0095): svaka greška validatora
   pripada vrsti u `w3c_error_type` (normalizirani predložak poruke,
   naziv + opis kada se događa + najčešće rješenje hr/en, edukativna

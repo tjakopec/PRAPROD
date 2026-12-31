@@ -10,7 +10,18 @@ pobijediti potpuna. Spojeni aliasi (alias_of_id) ne dupliciraju se.
 Lokacija iza cloud sustava nepoznata je (anycast IP nije lokacija
 poslužitelja, ADR 0070), pa se takva domena izostavlja dok je kriterij
 lokacije aktivan.
+
+Kritična TLS/postkvantna slaba točka (ADR 0096) ograničava ukupnu
+ocjenu: bez standardne ML-KEM razmjene ključa najviše 80, samo sa
+zastarjelom draft grupom najviše 85. Bez te ograde domena koja nije
+postkvantno spremna mogla je biti treća samo na ostalim kriterijima
+(2025radovi.cuc.carnet.hr, Top 100, 2026-12-31: TLS kriterij 45/100,
+ostali kriteriji gotovo savršeni, ukupno 87,30).
 """
+# Gornje granice ukupne ocjene uz kritičnu TLS/postkvantnu slabu
+# točku (ADR 0096); vrijede dok je kriterij tls_postkvantna aktivan.
+OGRADA_NIJE_SPREMNA = 80.0
+OGRADA_DRAFT = 85.0
 import datetime
 import json
 import math
@@ -104,27 +115,29 @@ def _ocjena_tls(red, sada=None):
     if isinstance(grupe, str):
         grupe = [g.strip() for g in grupe.split(",") if g.strip()]
     bodovi = 0.0
-    # Razmjena ključa: standardni hibridni ML-KEM je cilj (ADR 0087).
+    # Razmjena ključa nosi kriterij: standardni hibridni ML-KEM je
+    # cilj (ADR 0087/0096). Bez njega kriterij vrijedi najviše 35
+    # (TLS 1.3 + jak cipher + klasični certifikat), ne 45 kao prije.
     if "X25519MLKEM768" in grupe:
-        bodovi += 50
+        bodovi += 60
     elif "X25519Kyber768Draft00" in grupe:
-        bodovi += 25
+        bodovi += 30
     # TLS verzija.
     if "1.3" in tls:
-        bodovi += 20
+        bodovi += 15
     elif "1.2" in tls:
-        bodovi += 10
+        bodovi += 7
     # Simetrični cipher.
     c = cipher.upper()
     if any(s in c for s in ("3DES", "DES-CBC", "RC4", "NULL",
                             "EXPORT", "MD5")):
         pass
     elif "AES_128" in c or "AES128" in c:
-        bodovi += 8
-    elif "AES_256" in c or "AES256" in c or "CHACHA20" in c:
-        bodovi += 15
-    else:
         bodovi += 5
+    elif "AES_256" in c or "AES256" in c or "CHACHA20" in c:
+        bodovi += 10
+    else:
+        bodovi += 3
     # Certifikat: potpis, veličina ključa, valjanost.
     potpis = (f"{red.get('pq_cert_signature_algorithm') or ''} "
               f"{red.get('pq_cert_public_key_algorithm') or ''}").lower()
@@ -268,6 +281,77 @@ def _config(kriteriji, kod):
     return {}
 
 
+def _grupe(red):
+    grupe = red.get("pq_groups") or []
+    if isinstance(grupe, str):
+        grupe = [g.strip() for g in grupe.split(",") if g.strip()]
+    return grupe
+
+
+def pq_stanje(red):
+    """spremna / djelomicno (samo draft) / nije / None bez mjerenja.
+
+    Isti uvjet kao ocjena u postkvantna_procjena (ADR 0087):
+    spremna je samo standardna X25519MLKEM768 grupa.
+    """
+    grupe = _grupe(red)
+    if "X25519MLKEM768" in grupe:
+        return "spremna"
+    if "X25519Kyber768Draft00" in grupe:
+        return "djelomicno"
+    if red.get("pq_measured_at") and red.get("pq_tls_version"):
+        return "nije"
+    return None
+
+
+def _ograda_ukupno(red, sada=None):
+    """Gornja granica ukupne ocjene ili None (ADR 0096).
+
+    Kritično (ograda 80): nema standardne ML-KEM razmjene, slab
+    cipher, TLS stariji od 1.2, DSA/SHA-1/MD5 certifikat, RSA ključ
+    ispod 2048 bitova, istekao certifikat. Samo draft grupa bez
+    ostalih kritičnih nalaza: ograda 85.
+    """
+    stanje = pq_stanje(red)
+    if stanje is None:
+        return None
+    tls = str(red.get("pq_tls_version") or "")
+    cipher = str(red.get("pq_cipher") or "").upper()
+    potpis = (f"{red.get('pq_cert_signature_algorithm') or ''} "
+              f"{red.get('pq_cert_public_key_algorithm') or ''}").lower()
+    kriticno = stanje == "nije"
+    if tls and "1.3" not in tls and "1.2" not in tls:
+        kriticno = True
+    if any(s in cipher for s in ("3DES", "DES-CBC", "RC4", "NULL",
+                                  "EXPORT", "MD5")):
+        kriticno = True
+    if ("dsa" in potpis and "ecdsa" not in potpis
+            and "ml-dsa" not in potpis) or \
+            any(s in potpis for s in ("sha1", "sha-1", "md5")):
+        kriticno = True
+    vel = _broj(red.get("pq_cert_key_size"))
+    if vel is not None and "rsa" in potpis and vel < 2048:
+        kriticno = True
+    istice = red.get("pq_cert_not_after")
+    if isinstance(istice, str):
+        try:
+            istice = datetime.datetime.fromisoformat(
+                istice.replace("Z", "+00:00"))
+        except ValueError:
+            istice = None
+    if istice is not None:
+        sada = sada or datetime.datetime.now(datetime.timezone.utc)
+        if istice.tzinfo is None:
+            istice = istice.replace(tzinfo=datetime.timezone.utc)
+        if istice < sada:
+            kriticno = True
+    if kriticno:
+        return OGRADA_NIJE_SPREMNA
+    if stanje == "djelomicno":
+        return OGRADA_DRAFT
+    return None
+
+
 def poredak(redovi, kriteriji, granica=10, sada=None):
     """Top `granica` domena; nepotpune se izostavljaju.
 
@@ -290,8 +374,18 @@ def poredak(redovi, kriteriji, granica=10, sada=None):
         ukupno = sum(ocjene[k["code"]]
                      * max(0.0, _broj(k.get("weight")) or 0.0)
                      for k in aktivni) / ukupna_tezina
+        # Ograda za kritičnu TLS/postkvantnu slabu točku (ADR 0096);
+        # deaktiviran kriterij znači da voditelj ogradu ne želi.
+        ograda = _ograda_ukupno(red, sada=sada) if any(
+            k["code"] == "tls_postkvantna" for k in aktivni) else None
+        bez_ograde = round(ukupno, 2)
+        if ograda is not None:
+            ukupno = min(ukupno, ograda)
         ocijenjene.append({**red, "ocjene": ocjene,
-                           "ukupno": round(ukupno, 2)})
+                           "ukupno": round(ukupno, 2),
+                           "ukupno_bez_ograde": bez_ograde,
+                           "ograda": ograda,
+                           "pq_stanje": pq_stanje(red)})
     ocijenjene.sort(key=lambda r: (-r["ukupno"],
                                    str(r.get("host") or "")))
     return ocijenjene[:granica], izostavljeno, len(redovi)

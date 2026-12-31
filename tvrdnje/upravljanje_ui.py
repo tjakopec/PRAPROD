@@ -1107,11 +1107,25 @@ def ekran_praprod_domena(par, lang, pobiranje_id=None, voditelj=False):
             f'<br><span class="meta">'
             f'{e(_nagrada_detalj(k["code"], red, lang))}</span></td>'
             for k in aktivni)
+        # Oznaka postkvantne spremnosti uz domenu i ograda ukupne
+        # ocjene (ADR 0096), da poredak ne izgleda proturječno
+        # stranici Postkvantna spremnost.
+        stanje = red.get("pq_stanje")
+        oznaka = (f'<br><span class="meta">'
+                  f'{e(i18n.t("praprod_domena_pq_" + stanje, lang))}'
+                  f'</span>' if stanje else "")
+        ograda = ""
+        if red.get("ograda") is not None and \
+                red.get("ukupno_bez_ograde", 0) > red["ukupno"]:
+            ograda = (f'<br><span class="meta">'
+                      f'{e(i18n.t("praprod_domena_ograda", lang).format(ograda=red["ograda"], bez=red["ukupno_bez_ograde"]))}'
+                      f'</span>')
         redovi.append(
             f'<tr><td class="broj">{mjesto}</td>'
             f'<td><a href="/podaci/domena/{red["crawling_domain_id"]}">'
-            f'{e(red["host"])}</a></td>'
-            f'<td class="broj"><strong>{red["ukupno"]:.2f}</strong></td>'
+            f'{e(red["host"])}</a>{oznaka}</td>'
+            f'<td class="broj"><strong>{red["ukupno"]:.2f}</strong>'
+            f'{ograda}</td>'
             f'{celije}</tr>')
     tablica = _tablica(zaglavlja, redovi) if redovi else \
         f'<p>{i18n.t("praprod_domena_nema", lang)}</p>'
