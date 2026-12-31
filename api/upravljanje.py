@@ -337,6 +337,30 @@ def set_wave_status(conn, wave_id, status, actor="sustav"):
 STATUSI_BRISANJA = ("draft", "paused", "done")
 
 
+PODACI_DIR = os.environ.get("PODACI_DIR", "/opt/praprod/podaci")
+SNIMKE_DIR = os.environ.get("SNIMKE_DIR", "/opt/praprod/snimke")
+
+
+def putanja_za_brisanje(putanja):
+    """Puna putanja datoteke za brisanje ili None ako nije sigurna.
+
+    HTML/resursi zapisani su apsolutno ispod PODACI_DIR, a snimke
+    relativno (npr. "2026-12-31/stranica-1.jpg") ispod SNIMKE_DIR.
+    Prije su relativne snimke preskakane pa su ostajale na disku.
+    """
+    if not putanja:
+        return None
+    # relativna putanja uvijek je snimka ispod SNIMKE_DIR
+    baze = (PODACI_DIR, SNIMKE_DIR) if os.path.isabs(putanja) \
+        else (SNIMKE_DIR,)
+    for baza in baze:
+        baza_real = os.path.realpath(baza)
+        puna = os.path.realpath(os.path.join(baza_real, putanja))
+        if puna.startswith(baza_real + os.sep):
+            return puna
+    return None
+
+
 def provjeri_brisanje(status, naziv, potvrda):
     """Aktivno pobiranje ne može se brisati; potvrda je točan naziv."""
     if status not in STATUSI_BRISANJA:
@@ -465,9 +489,10 @@ def delete_wave(conn, wave_id, potvrda, actor="sustav"):
     conn.commit()
     obrisanih_datoteka = 0
     for putanja in putanje - preostale:
-        if putanja.startswith("/opt/praprod/podaci/"):
+        puna = putanja_za_brisanje(putanja)
+        if puna:
             try:
-                os.remove(putanja)
+                os.remove(puna)
                 obrisanih_datoteka += 1
             except FileNotFoundError:
                 pass

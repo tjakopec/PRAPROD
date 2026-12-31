@@ -15,6 +15,8 @@ from utils.dokumenti import dekodiraj_tekst, popravi_mojibake
 from utils.dohvat import dohvati, sha256, spremi_content_addressed
 from utils.html_tools import parse_html
 from utils.http_tools import parse_http_date
+from utils.aliasi import (aliasi_iz_pocetne, cisti_host,
+                          je_kandidat_za_provjeru, potvrdjen_alias)
 from utils.url_tools import (is_actual_subdomain, is_internal_link,
                              je_datoteka, normalize_url)
 
@@ -32,6 +34,92 @@ def postavke_poddomene(ctx):
         "domain_type": ctx.get("domain_type") or "free_hr",
         "tld": ctx.get("tld") or "hr",
     }
+
+
+def _stvori_poddomenu(cur, ctx, host, statistika):
+    """Otkrivena poddomena (i poddomena aliasa) ulazi u red istog
+    pobiranja s naslijeđenim postavkama (ADR 0039/0040)."""
+    seed = f"https://{host}"
+    cur.execute(
+        "SELECT id FROM crawling_domain WHERE crawling_id = %s "
+        "AND realurl IN (%s, %s, %s, %s)",
+        (ctx["crawling_id"], seed, seed + "/",
+         f"http://{host}", f"http://{host}/"))
+    if cur.fetchone():
+        return False
+    naslijedjeno = postavke_poddomene(ctx)
+    cur.execute(
+        "INSERT INTO crawling_domain (domain_history_id, "
+        "crawling_id, realurl, is_subdomain, domain_type, tld, "
+        "status, source, priority, category_id) VALUES "
+        "(%s,%s,%s,TRUE,%s,%s,'queued','poddomena',%s,"
+        "COALESCE(%s::int, (SELECT id FROM domain_category "
+        "WHERE code='nepoznata')))",
+        (ctx["domain_history_id"], ctx["crawling_id"], seed,
+         naslijedjeno["domain_type"], naslijedjeno["tld"],
+         naslijedjeno["priority"], naslijedjeno["category_id"]))
+    statistika["poddomene_u_red"] += 1
+    return True
+
+
+def _zabiljezi_alias(cur, ctx, alias, izvor, canonical_url, statistika):
+    """Zabilježi alias domene i promoviraj već viđene vanjske
+    poveznice na njegove poddomene u poslove istog pobiranja."""
+    if alias in ctx.setdefault("aliasi", set()):
+        return False
+    ctx["aliasi"].add(alias)
+    cur.execute(
+        "INSERT INTO crawling_domain_alias (crawling_id, "
+        "crawling_domain_id, alias_domain, izvor, canonical_url) "
+        "VALUES (%s,%s,%s,%s,%s) ON CONFLICT (crawling_id, alias_domain) "
+        "DO NOTHING",
+        (ctx["crawling_id"], ctx["crawling_domain_id"], alias, izvor,
+         canonical_url))
+    statistika["aliasi"] = statistika.get("aliasi", 0) + 1
+    cur.execute(
+        "SELECT DISTINCT el.external_domain FROM external_link el "
+        "JOIN page pg ON pg.id = el.page_id "
+        "WHERE pg.crawling_domain_id = %s AND el.external_domain LIKE %s",
+        (ctx["crawling_domain_id"], "%." + alias))
+    for (host,) in cur.fetchall():
+        host = cisti_host(host)
+        if host != alias and host.endswith("." + alias):
+            _stvori_poddomenu(cur, ctx, host, statistika)
+    return True
+
+
+def _provjeri_kandidata_aliasa(conn, cur, ctx, host, statistika):
+    """Korijenska .hr poveznica (www.ffos.hr): dohvati je jednom po
+    pobiranju i potvrdi alias konačnim URL-om, canonicalom ili
+    hashom sadržaja početne stranice (ADR 0040)."""
+    provjereni = ctx.setdefault("alias_kandidati_provjereni", set())
+    if host in provjereni:
+        return host in ctx.get("aliasi", set())
+    provjereni.add(host)
+    url = f"https://www.{host}/"
+    if not ctx["etika"].smije_pobirati(url):
+        return False
+    ctx["etika"].cekaj_red(url)
+    try:
+        odg = dohvati(url, ctx["user_agent"], ctx["settings"].timeout_s,
+                      ctx["settings"].max_file_bytes)
+    except Exception:
+        return False
+    canonical = ""
+    if odg.sadrzaj and "text/html" in odg.content_type.lower():
+        canonical = parse_html(
+            _dekodiraj(odg.sadrzaj, odg.content_type)).canonical
+        if canonical:
+            canonical = normalize_url(urljoin(odg.final_url or url, canonical))
+    if potvrdjen_alias(ctx["root_domain"], ctx["base_domain"],
+                       odg.final_url, canonical,
+                       sha256(odg.sadrzaj) if odg.sadrzaj else None,
+                       ctx.get("otisak_pocetne")):
+        _zabiljezi_alias(cur, ctx, host, "preusmjeravanje",
+                         canonical or odg.final_url, statistika)
+        conn.commit()
+        return True
+    return False
 
 
 def _dekodiraj(sadrzaj: bytes, content_type: str) -> str:
@@ -105,16 +193,28 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
             statistika["disk_novi_bajtovi"] += len(odg.sadrzaj)
 
     parsirano = parse_html(html)
+    if level == 1:
+        ctx["otisak_pocetne"] = otisak
+        canonical = (normalize_url(urljoin(final_url, parsirano.canonical))
+                     if parsirano.canonical else "")
+        for alias, izvor in aliasi_iz_pocetne(
+                ctx["root_domain"], ctx["base_domain"], final_url,
+                canonical).items():
+            _zabiljezi_alias(cur, ctx, alias, izvor,
+                             canonical or final_url, statistika)
     tekst = anonimiziraj(parsirano.text)
     naslov = anonimiziraj(parsirano.title) or None
     opis = anonimiziraj(parsirano.meta_description) or None
     izmijenjeno = parse_http_date(odg.headers)
 
-    # Duplikat sadržaja u istom valu: zabilježi, ne širi stablo
+    # Duplikat sadržaja u istom pobiranju (i preko aliasa/poddomene):
+    # isti hash ili isti konačni URL ne pobire se dvaput (ADR 0040)
     cur.execute(
-        "SELECT id FROM page WHERE crawling_domain_id = %s "
-        "AND page_hash_sha256 = %s AND is_crawled = TRUE AND id <> %s LIMIT 1",
-        (cd_id, otisak, page_id))
+        "SELECT pg.id FROM page pg JOIN crawling_domain cd "
+        "ON cd.id = pg.crawling_domain_id WHERE cd.crawling_id = %s "
+        "AND (pg.page_hash_sha256 = %s OR pg.final_url = %s) "
+        "AND pg.is_crawled = TRUE AND pg.id <> %s LIMIT 1",
+        (ctx["crawling_id"], otisak, final_url, page_id))
     duplikat = cur.fetchone()
 
     cur.execute(
@@ -179,28 +279,21 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
                 conn.commit()
             continue
 
-        if is_internal_link(parsed.netloc, ctx["base_domain"], ctx["root_domain"]):
+        aliasi = ctx.get("aliasi", set())
+        if not is_internal_link(parsed.netloc, ctx["base_domain"],
+                                ctx["root_domain"], aliasi):
+            kandidat = cisti_host(parsed.netloc)
+            if je_kandidat_za_provjeru(kandidat, ctx["root_domain"],
+                                       ctx["base_domain"], aliasi):
+                _provjeri_kandidata_aliasa(conn, cur, ctx, kandidat,
+                                           statistika)
+                aliasi = ctx.get("aliasi", set())
+        if is_internal_link(parsed.netloc, ctx["base_domain"],
+                            ctx["root_domain"], aliasi):
             if is_actual_subdomain(parsed.netloc, ctx["base_domain"],
-                                   ctx["root_domain"]):
-                seed = f"{parsed.scheme}://{parsed.netloc}"
-                cur.execute(
-                    "SELECT id FROM crawling_domain WHERE crawling_id = %s "
-                    "AND realurl IN (%s, %s)",
-                    (ctx["crawling_id"], seed, seed + "/"))
-                if not cur.fetchone():
-                    naslijedjeno = postavke_poddomene(ctx)
-                    cur.execute(
-                        "INSERT INTO crawling_domain (domain_history_id, "
-                        "crawling_id, realurl, is_subdomain, domain_type, tld, "
-                        "status, source, priority, category_id) VALUES "
-                        "(%s,%s,%s,TRUE,%s,%s,'queued','poddomena',%s,"
-                        "COALESCE(%s::int, (SELECT id FROM domain_category "
-                        "WHERE code='nepoznata')))",
-                        (ctx["domain_history_id"], ctx["crawling_id"], seed,
-                         naslijedjeno["domain_type"], naslijedjeno["tld"],
-                         naslijedjeno["priority"],
-                         naslijedjeno["category_id"]))
-                    statistika["poddomene_u_red"] += 1
+                                   ctx["root_domain"], aliasi):
+                _stvori_poddomenu(cur, ctx, cisti_host(parsed.netloc),
+                                  statistika)
                 continue
             if level >= ctx["max_level"]:
                 continue  # stranice izvan razine se ne pobiraju (dokumenti da)

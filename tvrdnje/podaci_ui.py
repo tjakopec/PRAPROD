@@ -501,6 +501,7 @@ def _panel_statistike_domene(domena, lang):
             ("stat_tip_domene", domena.get("domain_type")),
             ("stat_tld", domena.get("tld")),
             ("stat_poddomena", domena.get("is_subdomain")),
+            ("stat_aliasi", ", ".join(domena.get("aliasi") or []) or None),
             ("stat_stvoreno", domena.get("created_at")),
             ("stat_provjereno", domena.get("domain_stats_checked_at")),
             ("stat_tehnologije_provjereno",

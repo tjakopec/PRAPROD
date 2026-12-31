@@ -213,6 +213,7 @@ PRIJEVODI = {
     "podaci_dokumenti": {"hr": "Dokumenti", "en": "Documents"},
     "podaci_resursi": {"hr": "Resursi", "en": "Resources"},
     "podaci_disk": {"hr": "Zauzeće diska", "en": "Disk usage"},
+    "stat_aliasi": {"hr": "Aliasi domene", "en": "Domain aliases"},
     "podaci_statistika_domene": {"hr": "Statistika domene", "en": "Domain statistics"},
     "stat_posao": {"hr": "Posao pobiranja", "en": "Crawling job"},
     "stat_http": {"hr": "HTTP telemetrija", "en": "HTTP telemetry"},

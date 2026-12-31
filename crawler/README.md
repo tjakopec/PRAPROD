@@ -35,6 +35,11 @@ BFS pobiranje domena iz reda poslova u bazi. Standardna biblioteka +
   domene prioritet, kategoriju, tip domene i TLD; vrste poslova,
   razine i opsezi postavljeni na pobiranju vrijede jednako za domene
   i poddomene (ADR 0039).
+- Aliasi domene (ADR 0040): otkrivaju se automatski preusmjeravanjem
+  i canonical poveznicom početne stranice te provjerom korijenske
+  .hr poveznice (npr. ffos.hr uz ffos.unios.hr); poddomene aliasa
+  ulaze u isto pobiranje, više aliasa je dopušteno, a isti sadržaj
+  ne pobire se dvaput (konačni URL + hash preko cijelog pobiranja).
 - Dnevni puls početnih stranica (`praprod_snapshot`) ostaje odvojen i
   ovaj crawler ga ne dira.
 

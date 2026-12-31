@@ -16,6 +16,7 @@ NOVA_STATISTIKA = {
     "stranice": 0, "stranice_ok": 0, "resursi": 0, "resursi_dedup": 0,
     "dokumenti": 0, "dokumenti_tekst": 0, "chunkovi": 0,
     "vanjske_poveznice": 0, "robots_blokirano": 0, "poddomene_u_red": 0,
+    "aliasi": 0,
     "greske": 0, "disk_novi_bajtovi": 0,
 }
 
@@ -156,6 +157,12 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
          priority, category_id, domain_type, tld) = red
         realurl = normalize_url(realurl or f"https://www.{root_domain}/")
         user_agent = settings.user_agent or user_agent or USER_AGENT
+        # Aliasi cijelog pobiranja (ADR 0040): poddomena aliasa
+        # otkriva i sestrinske poddomene istog aliasa.
+        cur.execute(
+            "SELECT alias_domain FROM crawling_domain_alias "
+            "WHERE crawling_id = %s", (crawling_id,))
+        aliasi = {red[0] for red in cur.fetchall()}
         cur.execute(
             "INSERT INTO page (crawling_domain_id, url, parent_id, level, "
             "is_crawled) VALUES (%s,%s,NULL,1,FALSE) "
@@ -173,6 +180,7 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
         "domain_type": domain_type,
         "tld": tld,
         "base_domain": urlparse(realurl).netloc,
+        "aliasi": aliasi,
         "root_domain": root_domain,
         "max_level": max_level,
         "etika": EtikaPobiranja(min_razmak_s=settings.rate_limit_s,

@@ -52,16 +52,20 @@ def _cisti(host: str) -> str:
     return host[4:] if host.startswith("www.") else host
 
 
-def is_internal_link(link_domain, base_domain, root_domain):
-    """Interno: isti host kao početna stranica ili (pod)domena korijenske domene."""
+def is_internal_link(link_domain, base_domain, root_domain, aliasi=()):
+    """Interno: isti host kao početna stranica, (pod)domena korijenske
+    domene ili alias domene i njegove poddomene (ADR 0040)."""
     link = _cisti(link_domain)
     base = _cisti(base_domain)
     root = _cisti(root_domain)
-    return (link == base or link.endswith("." + base) or
-            link == root or link.endswith("." + root))
+    if (link == base or link.endswith("." + base) or
+            link == root or link.endswith("." + root)):
+        return True
+    return any(link == alias or link.endswith("." + alias)
+               for alias in aliasi)
 
 
-def is_actual_subdomain(link_domain, base_domain, root_domain):
+def is_actual_subdomain(link_domain, base_domain, root_domain, aliasi=()):
     """Stvarna poddomena (npr. knjiznica.ffos.hr) ide u red kao zasebna domena;
     korijenski alias (ffos.hr, www.ffos.hr) i host početne stranice ne."""
     link = _cisti(link_domain)
@@ -69,6 +73,10 @@ def is_actual_subdomain(link_domain, base_domain, root_domain):
     root = _cisti(root_domain)
     if link == root or link == base:
         return False
+    if link in aliasi:
+        return False  # sam alias je ista domena, ne poddomena
     # poddomena hosta početne stranice (npr. www.ffos.unios.hr -> x.ffos.unios.hr)
-    # također je zasebna domena, osim ako je sama početna stranica tamo
-    return link.endswith("." + root) or link.endswith("." + base)
+    # također je zasebna domena, osim ako je sama početna stranica tamo;
+    # isto vrijedi za poddomene aliasa (naklada.ffos.hr)
+    return (link.endswith("." + root) or link.endswith("." + base) or
+            any(link.endswith("." + alias) for alias in aliasi))

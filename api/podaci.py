@@ -198,7 +198,10 @@ def list_crawling_domains(conn, crawling_id, search="", status="",
         "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id = cd.id "
         " AND r.is_document) AS dokumenti, "
         "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id = cd.id) "
-        "AS resursi "
+        "AS resursi, "
+        "COALESCE((SELECT array_agg(a.alias_domain ORDER BY a.alias_domain) "
+        "FROM crawling_domain_alias a WHERE a.crawling_id = cd.crawling_id), "
+        "'{}') AS aliasi "
         "FROM crawling_domain cd "
         "JOIN domain_history dh ON dh.id = cd.domain_history_id "
         "JOIN domains d ON d.id = dh.domain_id "
@@ -221,7 +224,10 @@ def get_crawling_domain(conn, cd_id):
         "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id = cd.id "
         " AND r.is_document) AS dokumenti, "
         "(SELECT count(*) FROM page_resource r WHERE r.crawling_domain_id = cd.id) "
-        "AS resursi "
+        "AS resursi, "
+        "COALESCE((SELECT array_agg(a.alias_domain ORDER BY a.alias_domain) "
+        "FROM crawling_domain_alias a WHERE a.crawling_id = cd.crawling_id), "
+        "'{}') AS aliasi "
         "FROM crawling_domain cd "
         "JOIN crawling c ON c.id = cd.crawling_id "
         "JOIN domain_history dh ON dh.id = cd.domain_history_id "
@@ -238,7 +244,9 @@ def get_crawling_domain(conn, cd_id):
 def _poddomene_sql():
     """Pronađene poddomene domene: poslovi poddomena istog pobiranja +
     vanjske poveznice i hostovi stranica ispod roditeljske domene.
-    Parametri: crawling_id, roditelj, cd_id, roditelj, cd_id, roditelj."""
+    Parametri: crawling_id, cd_id, cd_id, uzorci roditelja i aliasa
+    (%.ffos.unios.hr, %.ffos.hr) — poddomene aliasa prikazuju se uz
+    domenu (ADR 0040)."""
     return (
         "SELECT host, "
         "(array_agg(cd_id ORDER BY prioritet, cd_id))[1] AS crawling_domain_id, "
@@ -260,12 +268,13 @@ def _poddomene_sql():
         "         '^www\\.',''), NULL, NULL, count(*), 9 "
         "  FROM page p WHERE p.crawling_domain_id = %s "
         "  GROUP BY 1"
-        ") s WHERE host LIKE '%%.' || %s GROUP BY host")
+        ") s WHERE host LIKE ANY(%s) GROUP BY host")
 
 
 def list_subdomains(conn, domena, search="", page=1, per_page=PO_STRANICI):
-    roditelj = domena["host"]
-    parametri = [domena["crawling_id"], domena["id"], domena["id"], roditelj]
+    roditelji = [domena["host"]] + list(domena.get("aliasi") or [])
+    parametri = [domena["crawling_id"], domena["id"], domena["id"],
+                 [f"%.{r}" for r in roditelji]]
     sql = _poddomene_sql()
     if search:
         sql = f"SELECT * FROM ({sql}) t WHERE host ILIKE %s"
@@ -280,9 +289,10 @@ def list_subdomains(conn, domena, search="", page=1, per_page=PO_STRANICI):
 
 def count_subdomains(conn, domena):
     with conn.cursor() as cur:
+        roditelji = [domena["host"]] + list(domena.get("aliasi") or [])
         cur.execute(f"SELECT count(*) FROM ({_poddomene_sql()}) t",
                     (domena["crawling_id"], domena["id"], domena["id"],
-                     domena["host"]))
+                     [f"%.{r}" for r in roditelji]))
         return cur.fetchone()[0]
 
 
