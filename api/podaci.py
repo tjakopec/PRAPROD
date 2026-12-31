@@ -98,7 +98,11 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         "c.job_lighthouse, c.job_technologies, c.job_w3c, c.job_post_quantum, c.screenshot_scope, "
         "c.lighthouse_scope, c.w3c_scope, "
         "c.startdate, c.enddate, "
-        "count(DISTINCT cd.id) AS domene, "
+        # Domene i poddomene odvojeno (ADR 0055): domene su samo
+        # početne domene pobiranja, poddomene ukupno pronađene
+        # poddomene bez domena (jedna domena + 25 poddomena = 1 i 25).
+        "count(DISTINCT cd.id) FILTER (WHERE NOT cd.is_subdomain) "
+        "AS domene, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.is_subdomain) AS poddomene, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.status='done') AS gotove, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.status='queued') AS u_redu, "
