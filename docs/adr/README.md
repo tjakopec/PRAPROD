@@ -47,3 +47,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0085 Statistika pobiranja u jednom hide/show panelu "Statistika", inicijalno zatvorenom
 - 0086 OCR optimizacija: deduplikacija po hashu, mrtvi hostovi završno nedostupno, vision spori red
 - 0087 Postkvantna spremnost: ocjena, razlozi i slabe točke s koracima što napraviti (NSA/NIST/ENISA), hr/en
+- 0088 HTTP statusi dokumenata završni nalaz; MIME tip i šifrarnik tipova dokumenata, novi format čeka podršku

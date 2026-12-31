@@ -428,6 +428,28 @@ PRIJEVODI = {
         "hr": "PRAPROD koristi IP2Location LITE bazu za geolokaciju IP-a.",
         "en": "PRAPROD uses the IP2Location LITE database for IP geolocation."},
     "cloud_sustavi": {"hr": "Cloud sustavi", "en": "Cloud systems"},
+    "tipovi_dokumenata": {"hr": "Tipovi dokumenata",
+                          "en": "Document types"},
+    "tipovi_dokumenata_opis": {
+        "hr": "MIME tip dokumenta, čime se obrađuje i ima li podršku. "
+              "Novi format čeka podršku dok mu se ne doda obrada; tada "
+              "se dokumenti tog tipa vraćaju u red.",
+        "en": "Document MIME type, what processes it and whether it "
+              "is supported. A new format waits for support until "
+              "processing is added; its documents then return to "
+              "the queue."},
+    "mime_tip": {"hr": "MIME tip", "en": "MIME type"},
+    "ekstenzije": {"hr": "Ekstenzije", "en": "Extensions"},
+    "obradjivac": {"hr": "Obrađuje se", "en": "Processed by"},
+    "status_podrske": {"hr": "Podrška", "en": "Support"},
+    "podrska_podrzan": {"hr": "podržan", "en": "supported"},
+    "podrska_djelomicno": {"hr": "djelomično", "en": "partial"},
+    "podrska_ceka-podrsku": {"hr": "čeka podršku",
+                             "en": "waiting for support"},
+    "podrska_nepodrzan": {"hr": "nepodržan", "en": "unsupported"},
+    "sve_podrske": {"hr": "Sve podrške", "en": "All support states"},
+    "dokumenata_broj": {"hr": "Dokumenata", "en": "Documents"},
+    "zadnji_vidjen": {"hr": "Zadnji viđen", "en": "Last seen"},
     "tehnologije_sifrarnik": {"hr": "Tehnologije",
                               "en": "Technologies"},
     "stat_tehnologije": {"hr": "Tehnologije naslovnice",

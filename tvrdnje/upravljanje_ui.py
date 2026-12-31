@@ -724,6 +724,10 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
         strucnjaci = api.list_experts(conn, per_page=100)["items"]
         tehnologije = api.list_technologies(
             conn, search=par.get("q", ""), per_page=100)["items"]
+        tipovi = api.list_document_types(
+            conn, search=par.get("q", ""),
+            support_status=par.get("podrska", ""),
+            page=int(par.get("page_tip", 1) or 1), per_page=10)
     redovi_kat = [
         f'<tr><td>{e(k["code"])}</td><td>{e(k["name_hr"])}</td>'
         f'<td>{e(k["name_en"] or "")}</td><td>{e(k["name_uk"] or "")}</td>'
@@ -750,6 +754,50 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
         f'<td>{"✓" if t["is_active"] else "—"}</td>'
         f'<td>{t.get("domena") or 0}</td></tr>'
         for t in tehnologije]
+    def podrska_tekst(status):
+        return i18n.t(f"podrska_{status}", lang)
+    redovi_tip = [
+        f'<tr><td class="mono">{e(t["mime_type"])}</td>'
+        f'<td>{e(t["extensions"] or "")}</td>'
+        f'<td>{e(t["name_hr"] if lang == "hr" else t["name_en"] or t["name_hr"] or "")}</td>'
+        f'<td>{e(t["category"] or "")}</td>'
+        f'<td>{e(t["processor"] or "")}</td>'
+        f'<td>{e(podrska_tekst(t["support_status"]))}</td>'
+        f'<td class="broj">{t.get("dokumenata") or 0}</td>'
+        f'<td>{e(str(t["last_seen_at"] or "")[:10])}</td>'
+        f'<td>{"✓" if t["is_active"] else "—"}</td></tr>'
+        for t in tipovi["items"]]
+    opcije_podrske = "".join(
+        f'<option value="{st}"'
+        f'{" selected" if par.get("podrska") == st else ""}>'
+        f'{e(podrska_tekst(st))}</option>'
+        for st in api.STATUSI_PODRSKE)
+    opcije_kategorije = "".join(
+        f'<option value="{k}">{k}</option>' for k in api.KATEGORIJE_TIPA)
+    # Straničenje tipova dokumenata po 10 (page_tip, da ne dira
+    # ostale odjeljke šifrarnika).
+    if tipovi["pages"] > 1:
+        def veza_tip(n, oznaka):
+            pp = dict(par); pp["page_tip"] = str(n)
+            return (f'<a href="/sifrarnici?'
+                    f'{urllib.parse.urlencode(pp)}">{oznaka}</a>')
+        dijelovi_tip = []
+        if tipovi["page"] > 1:
+            dijelovi_tip.append(veza_tip(
+                tipovi["page"] - 1, i18n.t("prethodna", lang)))
+        dijelovi_tip.append(
+            f'{i18n.t("stranica_od", lang)} {tipovi["page"]}/'
+            f'{tipovi["pages"]} ({i18n.t("ukupno_redova", lang)} '
+            f'{tipovi["total"]})')
+        if tipovi["page"] < tipovi["pages"]:
+            dijelovi_tip.append(veza_tip(
+                tipovi["page"] + 1, i18n.t("sljedeca", lang)))
+        stranicenje_tip = ('<p class="stranicenje">'
+                           + " · ".join(dijelovi_tip) + "</p>")
+    else:
+        stranicenje_tip = (f'<p class="meta">'
+                           f'{i18n.t("ukupno_redova", lang)}: '
+                           f'{tipovi["total"]}</p>')
     return f"""<h1>{i18n.t("nav_sifrarnici", lang)}</h1>
 <h2>{i18n.t("kategorije", lang)}</h2>
 {_tablica([i18n.t("kod", lang), "hr", "en", "uk", i18n.t("redoslijed", lang),
@@ -787,6 +835,33 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
 <label>{i18n.t("teh_kategorija", lang)} hr <input name="category_hr"></label>
 <label>{i18n.t("teh_kategorija", lang)} en <input name="category_en"></label>
 <label>web <input name="website"></label>
+<label>{i18n.t("aktivan", lang)} <input name="is_active" type="checkbox" value="1" checked></label>
+<button type="submit">{i18n.t("spremi", lang)}</button></form>
+<h2>{i18n.t("tipovi_dokumenata", lang)}</h2>
+<p>{i18n.t("tipovi_dokumenata_opis", lang)}</p>
+<form method="get" action="/sifrarnici" role="search">
+<label>{i18n.t("pretraga", lang)} <input name="q" value="{e(par.get("q", ""))}"></label>
+<label>{i18n.t("status_podrske", lang)} <select name="podrska">
+<option value="">{i18n.t("sve_podrske", lang)}</option>{opcije_podrske}</select></label>
+<button type="submit">{i18n.t("trazi", lang)}</button></form>
+{_tablica([i18n.t("mime_tip", lang), i18n.t("ekstenzije", lang),
+           i18n.t("naziv", lang), i18n.t("teh_kategorija", lang),
+           i18n.t("obradjivac", lang), i18n.t("status_podrske", lang),
+           i18n.t("dokumenata_broj", lang),
+           i18n.t("zadnji_vidjen", lang), i18n.t("aktivan", lang)],
+          redovi_tip)}
+{stranicenje_tip}
+<form method="post" action="/upravljanje/tip-dokumenta">
+<label>{i18n.t("mime_tip", lang)} <input name="mime_type" required placeholder="application/pdf"></label>
+<label>{i18n.t("ekstenzije", lang)} <input name="extensions"></label>
+<label>hr <input name="name_hr"></label>
+<label>en <input name="name_en"></label>
+<label>{i18n.t("teh_kategorija", lang)} <select name="category">{opcije_kategorije}</select></label>
+<label>{i18n.t("obradjivac", lang)} <input name="processor"></label>
+<label>{i18n.t("status_podrske", lang)} <select name="support_status">{opcije_podrske}</select></label>
+<label>{i18n.t("opis", lang)} hr <input name="description_hr"></label>
+<label>{i18n.t("opis", lang)} en <input name="description_en"></label>
+<label>{i18n.t("redoslijed", lang)} <input name="sort_order" type="number" value="0"></label>
 <label>{i18n.t("aktivan", lang)} <input name="is_active" type="checkbox" value="1" checked></label>
 <button type="submit">{i18n.t("spremi", lang)}</button></form>
 <h2>{i18n.t("strucnjaci", lang)}</h2>
@@ -985,6 +1060,18 @@ def obradi_akciju(akcija, podaci, actor):
                 category_hr=v("category_hr") or None,
                 category_en=v("category_en") or None,
                 website=v("website") or None,
+                is_active=v("is_active") == "1", actor=actor)
+            return "/sifrarnici"
+        if akcija == "tip-dokumenta":
+            api.upsert_document_type(
+                conn, v("mime_type"), v("name_hr") or None,
+                v("name_en") or None, extensions=v("extensions") or None,
+                category=v("category", "ostalo"),
+                processor=v("processor") or None,
+                support_status=v("support_status", "ceka-podrsku"),
+                description_hr=v("description_hr") or None,
+                description_en=v("description_en") or None,
+                sort_order=int(v("sort_order", "0") or 0),
                 is_active=v("is_active") == "1", actor=actor)
             return "/sifrarnici"
         if akcija == "strucnjak":

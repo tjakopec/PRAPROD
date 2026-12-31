@@ -50,6 +50,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "crawler"))
 
 from utils.anonimizator import anonimiziraj  # noqa: E402
 from utils.dokumenti import chunkovi, izvuci_tekst  # noqa: E402
+from utils.tipovi_dokumenata import (  # noqa: E402
+    POZNATI, cisti_mime, ekstenzija_za_mime, prepoznaj_mime)
 
 OLLAMA = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 MODELI = ["deepseek-ocr:3b", "qwen3-vl:8b"]
@@ -298,17 +300,38 @@ def _u_pdf(sadrzaj, ext):
             return None, f"libreoffice {ext}: {e}"
 
 
-def trajno_nedostupno(greska):
-    """Je li greška preuzimanja trajna (dokumenta više nema)?
+def razred_http_statusa(status_code):
+    """Zašto dokument nije dostupan, prema HTTP statusu (ADR 0088)."""
+    if status_code in (404, 410):
+        return "mrežna trulež"
+    if status_code in (401, 403):
+        return "pravo pristupa"
+    if status_code and status_code >= 500:
+        return "greška poslužitelja"
+    return "nedostupno na poslužitelju"
 
-    404/410 i nepostojeći host neće se popraviti ponavljanjem za
-    24 h; takav resurs dobiva završni status "nedostupno" i ne
-    broji se kao greška na ploči (ADR 0076). Timeout, 5xx, 429 i
-    SSL ostaju prolazne greške s ponavljanjem.
-    """
+
+def http_status_greske(greska):
     import urllib.error
     if isinstance(greska, urllib.error.HTTPError):
-        return greska.code in (404, 410)
+        return greska.code
+    return None
+
+
+def trajno_nedostupno(greska):
+    """Je li greška preuzimanja trajna za ovo pobiranje?
+
+    Odluka vlasnika (ADR 0088): dokument koji je povezan, a pri
+    dohvaćanju vrati HTTP status greške (500, 403, 404, ...), dobiva
+    zabilježen taj status i time je za ovo pobiranje završen —
+    status se zapiše i ide se dalje, bez ponavljanja za 24 h i bez
+    brojanja kao OCR greška. Razlog može biti mrežna trulež, pravo
+    pristupa ili greška poslužitelja; u svakom slučaju zapisano je
+    što je poslužitelj odgovorio. Mrtav host isto je završan.
+    Timeout i SSL ostaju prolazne greške s ponavljanjem.
+    """
+    if http_status_greske(greska) is not None:
+        return True
     tekst = str(greska).lower()
     # Mrtav host (npr. arhiva.fthm.hr, 174 dokumenta) neće oživjeti
     # ponavljanjem za 24 h unutar istog pobiranja (ADR 0086).
@@ -457,13 +480,52 @@ def postojeci_tekst(conn, otisak, pr_id):
         return cur.fetchone()
 
 
-def oznaci_pokusaj(conn, pr_id, status, greska=None):
-    """Zabilježi OCR pokušaj: red, tempo ploče i ponavljanje (ADR 0042)."""
+def zabiljezi_tip_dokumenta(conn, pr_id, mime):
+    """Upis stvarnog MIME tipa i veze na šifrarnik (ADR 0088).
+
+    Novi format automatski ulazi u šifrarnik kao 'ceka-podrsku' dok
+    mu se ne doda podrška (pravilo u AGENTS.md); poznati tip dobiva
+    početne podatke o obradi. Vraća status podrške ili None.
+    """
+    mime = cisti_mime(mime)
+    if not mime:
+        return None
+    poznat = POZNATI.get(mime)
+    if poznat:
+        exts, hr, en, kategorija, obradjivac, podrska = poznat
+    else:
+        exts = hr = en = obradjivac = None
+        kategorija, podrska = "ostalo", "ceka-podrsku"
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO document_type (mime_type, extensions, name_hr, "
+            "name_en, category, processor, support_status) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (mime_type) DO UPDATE SET "
+            "last_seen_at = CURRENT_TIMESTAMP RETURNING id, support_status",
+            (mime, exts, hr, en, kategorija, obradjivac, podrska))
+        tip_id, podrska = cur.fetchone()
+        cur.execute(
+            "UPDATE page_resource SET detected_mime_type = %s, "
+            "document_type_id = %s WHERE id = %s", (mime, tip_id, pr_id))
+    conn.commit()
+    return podrska
+
+
+def oznaci_pokusaj(conn, pr_id, status, greska=None, status_code=None):
+    """Zabilježi OCR pokušaj: red, tempo ploče i ponavljanje (ADR 0042).
+
+    HTTP status greške zapisuje se na resurs (ADR 0088): status je
+    nalaz pobiranja (mrežna trulež / pravo pristupa / greška
+    poslužitelja), ne OCR greška.
+    """
     with conn.cursor() as cur:
         cur.execute(
             "UPDATE page_resource SET ocr_checked_at = CURRENT_TIMESTAMP, "
-            "ocr_status = %s, ocr_error = %s WHERE id = %s",
-            (status, str(greska)[:500] if greska else None, pr_id))
+            "ocr_status = %s, ocr_error = %s, "
+            "status_code = coalesce(%s, status_code) WHERE id = %s",
+            (status, str(greska)[:500] if greska else None,
+             status_code, pr_id))
     conn.commit()
 
 
@@ -562,6 +624,12 @@ def tvrdnja_za_dokument(conn, pr_id, url, dt_id):
 
 
 def obradi_jedan(red, data_dir, preuzmi_nedostajuce, bez_vision=False):
+    """Obrada jednog resursa.
+
+    Vraća (pr_id, url, tekst, alat, stranica, status, local_path,
+    razlog, mime, http_status). MIME je stvarni tip iz sadržaja
+    (ADR 0088), http_status status greške poslužitelja ako ga je bilo.
+    """
     pr_id, url, local_path, _mime = red[:4]
     ext = ekstenzija(url, local_path or "")
     if local_path and os.path.exists(local_path):
@@ -569,45 +637,64 @@ def obradi_jedan(red, data_dir, preuzmi_nedostajuce, bez_vision=False):
             sadrzaj = f.read()
     elif preuzmi_nedostajuce:
         status_code = red[6] if len(red) > 6 else None
-        if status_code in (404, 410):
-            # Crawler je već zabilježio da dokumenta nema; ne
-            # preuzimati ponovno (ADR 0086).
+        if status_code and status_code >= 400:
+            # Crawler je već zabilježio HTTP status greške; status
+            # je nalaz i ide se dalje, bez ponovnog preuzimanja
+            # (ADR 0088, prije samo 404/410).
             return (pr_id, url, None, "", 0, "nedostupno",
-                    local_path, f"HTTP {status_code} (crawler)")
+                    local_path,
+                    f"HTTP {status_code} "
+                    f"({razred_http_statusa(status_code)}, crawler)",
+                    None, status_code)
         try:
             sadrzaj = preuzmi(url)
         except Exception as e:
             if trajno_nedostupno(e):
+                kod = http_status_greske(e)
+                razlog = (f"HTTP {kod} ({razred_http_statusa(kod)})"
+                          if kod else str(e))
                 return (pr_id, url, None, "", 0, "nedostupno",
-                        local_path, str(e))
+                        local_path, razlog, None, kod)
             raise
         local_path = spremi_datoteku(sadrzaj, ext, data_dir)
     else:
         return pr_id, url, None, "", 0, "nema-datoteke", local_path
+    # Stvarni MIME iz sadržaja: deklarirani tip i ekstenzija često
+    # lažu (npr. PDF koji je zapravo HTML greška poslužitelja).
+    mime = prepoznaj_mime(sadrzaj, _mime, ext)
+    stvarna_ext = ekstenzija_za_mime(mime)
+    if stvarna_ext and stvarna_ext != ext:
+        ext = stvarna_ext
     # SVG je vektorski tekst, ne slika za OCR (ADR 0076).
-    if ext == "svg" or (_mime or "").startswith("image/svg"):
+    if ext == "svg" or (mime or "").startswith("image/svg"):
         tekst = svg_tekst(sadrzaj)
         if len(tekst) > MIN_ZNAKOVA:
             return (pr_id, url, tekst, "ekstrakcija:svg-tekst", 1,
-                    "ok", local_path)
-        return pr_id, url, None, "", 1, "bez-teksta", local_path
+                    "ok", local_path, None, mime, None)
+        return (pr_id, url, None, "", 1, "bez-teksta", local_path,
+                None, mime, None)
     # prvo klasična ekstrakcija (npr. dokument tek preuzet, a ima tekst)
     tekst, alat, _verzija, broj, status, _greska = izvuci_tekst(sadrzaj, ext)
     if status == "done" and tekst and len(tekst.strip()) > MIN_ZNAKOVA:
-        return pr_id, url, tekst, alat, broj or 1, "ok", local_path
+        return (pr_id, url, tekst, alat, broj or 1, "ok", local_path,
+                None, mime, None)
     stranice, razlog = renderiraj(sadrzaj, ext)
     if not stranice:
-        # Nepodržan format se neće popraviti ponavljanjem za 24 h.
-        status = ("bez-teksta" if (razlog or "").startswith(
+        # Nepodržan format: upisan je u šifrarnik kao ceka-podrsku
+        # i ne vrti se u krug; kad podrška dođe, vraća se u red
+        # (ADR 0088). Ostalo je prolazno renderiranje.
+        status = ("ceka-podrsku" if (razlog or "").startswith(
             "nepodržana ekstenzija") else "ne-moze-renderirati")
-        return (pr_id, url, None, "", 0, status, local_path, razlog)
+        return (pr_id, url, None, "", 0, status, local_path, razlog,
+                mime, None)
     tekstovi, alati = ocr_sve_stranice(stranice, bez_vision)
     if not tekstovi:
-        return pr_id, url, None, "", len(stranice), "bez-teksta", local_path
+        return (pr_id, url, None, "", len(stranice), "bez-teksta",
+                local_path, None, mime, None)
     # alat dokumenta: najčešći alat među stranicama
     alat = max(set(alati), key=alati.count)
     return (pr_id, url, "\n\n".join(tekstovi), alat, len(stranice),
-            "ok", local_path)
+            "ok", local_path, None, mime, None)
 
 
 
@@ -660,7 +747,17 @@ def _obradi_redove(conn, redovi, args, data_dir, statistika):
         (pr_id, url, tekst, alat, stranica, status,
          local_path) = rezultat[:7]
         razlog = rezultat[7] if len(rezultat) > 7 else None
+        mime = rezultat[8] if len(rezultat) > 8 else None
+        http_status = rezultat[9] if len(rezultat) > 9 else None
         try:
+            if mime:
+                try:
+                    zabiljezi_tip_dokumenta(conn, pr_id, mime)
+                except Exception as e:
+                    # Šifrarnik ne smije srušiti upis rezultata.
+                    conn.rollback()
+                    print(f"{pr_id} tip-dokumenta-greska {e}",
+                          flush=True)
             if local_path:
                 # Veličina i hash su metapodaci (ADR 0043);
                 # ponovno preuzeta datoteka više nije obrisana.
@@ -684,7 +781,8 @@ def _obradi_redove(conn, redovi, args, data_dir, statistika):
             if status != "ok":
                 statistika[status.replace("-", "_")] = \
                     statistika.get(status.replace("-", "_"), 0) + 1
-                oznaci_pokusaj(conn, pr_id, status, razlog)
+                oznaci_pokusaj(conn, pr_id, status, razlog,
+                               status_code=http_status)
                 print(f"{pr_id} {status} {razlog or ''} "
                       f"{url[:100]}", flush=True)
                 return status, "", alat, stranica, razlog
@@ -730,7 +828,9 @@ def _obradi_redove(conn, redovi, args, data_dir, statistika):
                     print(f"{pr_id} {status} {e} {url[:100]}",
                           flush=True)
                     try:
-                        oznaci_pokusaj(conn, pr_id, status, e)
+                        oznaci_pokusaj(
+                            conn, pr_id, status, e,
+                            status_code=http_status_greske(e))
                     except Exception:
                         conn.rollback()
                     rezultati[pr_id] = (status, "", "", 0, str(e))

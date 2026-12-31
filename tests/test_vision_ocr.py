@@ -107,7 +107,9 @@ def test_trajno_nedostupno_404_dns():
         urllib.error.HTTPError("u", 404, "Not Found", None, None))
     assert vision.trajno_nedostupno(
         urllib.error.HTTPError("u", 410, "Gone", None, None))
-    assert not vision.trajno_nedostupno(
+    # ADR 0088: svaki HTTP status greške je završan nalaz za ovo
+    # pobiranje (status se zapiše i ide se dalje), i 503.
+    assert vision.trajno_nedostupno(
         urllib.error.HTTPError("u", 503, "Unavailable", None, None))
     assert vision.trajno_nedostupno(Exception(
         "<urlopen error [Errno -2] Name or service not known>"))
@@ -213,7 +215,7 @@ def test_batch_dedup_hash_kopira_rezultat(monkeypatch):
         vision, "upisi",
         lambda conn, pr, tekst, alat, str_: upisano.append(pr) or (pr, 1))
     monkeypatch.setattr(vision, "oznaci_pokusaj",
-                        lambda conn, pr, status, greska=None: None)
+                        lambda conn, pr, status, greska=None, **kw: None)
     statistika = _statistika()
     vision._obradi_redove(object(), redovi, _args_batch(), "/tmp",
                           statistika)
@@ -239,7 +241,7 @@ def test_batch_mrtav_host_sljedbenici_nedostupno(monkeypatch):
     oznaceno = {}
     monkeypatch.setattr(
         vision, "oznaci_pokusaj",
-        lambda conn, pr, status, greska=None: oznaceno.__setitem__(
+        lambda conn, pr, status, greska=None, **kw: oznaceno.__setitem__(
             pr, status))
     statistika = _statistika()
     vision._obradi_redove(object(), redovi, _args_batch(), "/tmp",

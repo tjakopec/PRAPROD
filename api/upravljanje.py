@@ -1208,6 +1208,88 @@ def upsert_technology(conn, code, name, category_hr=None,
     return {"id": tehnologija_id, "code": code}
 
 
+# ------------------------------------------------------ tipovi dokumenata
+# Šifrarnik tipova dokumenata (ADR 0088): MIME tip, čime se obrađuje
+# i status podrške. Novi format ulazi kao 'ceka-podrsku'; kad mu se
+# podrška doda (status 'podrzan'), pali dokumenti tog tipa vraćaju
+# se u OCR red da sljedeći put prođu.
+STATUSI_PODRSKE = ("podrzan", "djelomicno", "ceka-podrsku", "nepodrzan")
+KATEGORIJE_TIPA = ("dokument", "slika", "arhiva", "ostalo")
+
+
+def list_document_types(conn, search="", support_status="", page=1,
+                        per_page=10):
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(mime_type ILIKE %s OR name_hr ILIKE %s "
+                      "OR name_en ILIKE %s OR extensions ILIKE %s "
+                      "OR processor ILIKE %s)")
+        parametri += [f"%{search}%"] * 5
+    if support_status in STATUSI_PODRSKE:
+        uvjeti.append("support_status = %s")
+        parametri.append(support_status)
+    sql = ("SELECT id, mime_type, extensions, name_hr, name_en, "
+           "description_hr, description_en, category, processor, "
+           "support_status, first_seen_at, last_seen_at, sort_order, "
+           "is_active, (SELECT count(*) FROM page_resource pr "
+           "WHERE pr.document_type_id = document_type.id) AS dokumenata "
+           "FROM document_type "
+           f"WHERE {' AND '.join(uvjeti)} "
+           "ORDER BY (support_status = 'ceka-podrsku') DESC, "
+           "sort_order, mime_type")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def upsert_document_type(conn, mime_type, name_hr=None, name_en=None,
+                         extensions=None, category="ostalo",
+                         processor=None, support_status="ceka-podrsku",
+                         description_hr=None, description_en=None,
+                         sort_order=0, is_active=True, actor="sustav"):
+    mime_type = (mime_type or "").split(";")[0].strip().lower()
+    if not mime_type or "/" not in mime_type:
+        raise ValueError("MIME tip mora biti oblika vrsta/podvrsta")
+    if support_status not in STATUSI_PODRSKE:
+        support_status = "ceka-podrsku"
+    if category not in KATEGORIJE_TIPA:
+        category = "ostalo"
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO document_type (mime_type, extensions, name_hr, "
+            "name_en, description_hr, description_en, category, "
+            "processor, support_status, sort_order, is_active) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (mime_type) DO UPDATE SET "
+            "extensions = EXCLUDED.extensions, "
+            "name_hr = EXCLUDED.name_hr, name_en = EXCLUDED.name_en, "
+            "description_hr = EXCLUDED.description_hr, "
+            "description_en = EXCLUDED.description_en, "
+            "category = EXCLUDED.category, "
+            "processor = EXCLUDED.processor, "
+            "support_status = EXCLUDED.support_status, "
+            "sort_order = EXCLUDED.sort_order, "
+            "is_active = EXCLUDED.is_active, "
+            "last_seen_at = CURRENT_TIMESTAMP RETURNING id",
+            (mime_type, extensions, name_hr, name_en, description_hr,
+             description_en, category, processor, support_status,
+             sort_order, is_active))
+        tip_id = cur.fetchone()[0]
+        vraceno = 0
+        if support_status in ("podrzan", "djelomicno"):
+            # Podrška je dodana: dokumenti koji su pali na ovom
+            # formatu vraćaju se u red (ADR 0088).
+            cur.execute(
+                "UPDATE page_resource SET ocr_checked_at = NULL, "
+                "ocr_status = NULL, ocr_error = NULL "
+                "WHERE document_type_id = %s "
+                "AND ocr_status = 'ceka-podrsku'", (tip_id,))
+            vraceno = cur.rowcount
+        _log(cur, actor, "upsert", "document_type", tip_id,
+             {"mime_type": mime_type, "support_status": support_status,
+              "vraceno_u_red": vraceno})
+    conn.commit()
+    return {"id": tip_id, "mime_type": mime_type, "vraceno_u_red": vraceno}
+
+
 def list_experts(conn, search="", page=1, per_page=50):
     uvjeti, parametri = ["TRUE"], []
     if search:

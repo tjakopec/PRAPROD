@@ -51,3 +51,17 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
 - **Drugi projekti vlasnika** se u ovom repozitoriju i dokumentaciji
   ne spominju po imenu; odluke se obrazlažu generički.
 - Završen posao = konkretno što vlasnik treba testirati, s brojkama.
+- **Novi format dokumenta** (ADR 0088): svaki format na koji sustav
+  naiđe upisuje se u šifrarnik tipova dokumenata (`document_type`,
+  MIME tip + čime se obrađuje) kao „čeka podršku“. Zatim se podrška
+  instalira/dodaje na ffosaiju reproducibilno (ops skripta, bez
+  tajni), upisuje se obrađivač i status „podržan“, dodaje testni
+  uzorak i pali dokumenti tog tipa vraćaju se u red da sljedeći put
+  prođu. Ako format stvarno ne može proći (šifriran, oštećen,
+  vlasnički bez čitača), razlog se zapiše hr/en u šifrarnik i status
+  je „nepodržan“, bez vrtenja u krug ponavljanja.
+- **HTTP status dokumenta** (ADR 0088): dokument koji je povezan, a
+  pri dohvaćanju vrati HTTP status greške, dobiva zabilježen taj
+  status (mrežna trulež / pravo pristupa / greška poslužitelja) i
+  time je za to pobiranje završen — status se zapiše i ide se dalje,
+  bez ponavljanja za 24 h i bez brojanja kao OCR greška.
