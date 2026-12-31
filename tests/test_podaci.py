@@ -48,10 +48,10 @@ def test_pobiranja_hr_en_i_statistika():
     hr = ui.prikazi_pobiranja({}, "hr", rez)
     assert "Podaci u bazi" in hr and "Uzorak 2026" in hr
     assert "/podaci/pobiranje/4" in hr and "2.230" in hr
-    assert "u tijeku" in hr and "Sljedeća" in hr
+    assert "Traje:" in hr and "u tijeku" not in hr and "Sljedeća" in hr
     en = ui.prikazi_pobiranja({}, "en", rez)
     assert "Data in the database" in en and "2,230" in en
-    assert "in progress" in en
+    assert "Running for:" in en and "in progress" not in en
 
 
 def test_domene_s_nulama():
@@ -238,8 +238,15 @@ def test_panel_pobiranja_trajanje_hr_en():
     assert "Trajanje: 1:41" in hr
     en = ui.prikazi_pobiranja({}, "en", rez)
     assert "Duration: 1:41" in en
-    # u tijeku: bez trajanja
+    # u tijeku: umjesto "u tijeku" koliko dugo do sada radi (ADR 0054)
     rez["items"][0]["enddate"] = None
     rez["items"][0]["status"] = "active"
-    hr = ui.prikazi_pobiranja({}, "hr", rez)
-    assert "u tijeku" in hr and "Trajanje" not in hr
+    hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 08:01")
+    assert "Traje: 0:37" in hr and "u tijeku" not in hr
+    assert "Kraj:" not in hr and "Trajanje:" not in hr
+    en = ui.prikazi_pobiranja({}, "en", rez, sada="2027-01-02 20:09")
+    assert "Running for: 2d 12:45" in en and "in progress" not in en
+    # pauzirano/nacrt bez kraja: i dalje "u tijeku"
+    rez["items"][0]["status"] = "paused"
+    hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 08:01")
+    assert "Kraj: u tijeku" in hr and "Traje:" not in hr
