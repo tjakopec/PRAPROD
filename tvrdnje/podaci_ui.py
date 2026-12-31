@@ -459,7 +459,10 @@ def _karta_leaflet(lokacije, lang):
 </div></div>
 <p class="karta-legenda">{i18n.t("karta_manje", lang)} {legenda}
 {i18n.t("karta_vise", lang)}</p>
-<ul class="karta-lokacije">{''.join(redovi)}</ul>"""
+<ul class="karta-lokacije">{''.join(redovi)}</ul>
+<p class="meta"><a href="https://www.ip2location.com" target="_blank"
+ rel="noopener">{i18n.t("karta_geo_izvor", lang)}</a>
+ (CC BY-SA 4.0)</p>"""
 
 
 def _karta_posluzitelja(c, lang):

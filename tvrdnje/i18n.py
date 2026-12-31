@@ -357,6 +357,9 @@ PRIJEVODI = {
     "karta_opis": {
         "hr": "Boja i veličina točke: broj poslužitelja na lokaciji.",
         "en": "Dot colour and size: number of servers at the location."},
+    "karta_geo_izvor": {
+        "hr": "PRAPROD koristi IP2Location LITE bazu za geolokaciju IP-a.",
+        "en": "PRAPROD uses the IP2Location LITE database for IP geolocation."},
     "stat_registrirano": {"hr": "Registrirano (CARNET)", "en": "Registered (CARNET)"},
     "stat_tip_registranta": {"hr": "Tip registranta", "en": "Registrant type"},
     "stat_registrant": {"hr": "Registrant", "en": "Registrant"},

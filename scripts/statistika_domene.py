@@ -15,29 +15,37 @@ from datetime import datetime, timezone
 
 DB = os.environ.get("DATABASE_URL", "dbname=praprod_db user=praprod host=127.0.0.1")
 DNS_POSLUZITELJ = os.environ.get("PRAprod_DNS", "1.1.1.1")
-# Geolokacija IP-a (ADR 0059): lokalna DB-IP City Lite .mmdb baza
-# (CC BY 4.0, ops/preuzmi-geo-bazu.sh), jednom po IP-u u
-# ip_geolocation — puno domena dijeli isti IP.
-GEO_BAZA = os.environ.get("PRAPROD_GEO_BAZA",
-                          "/opt/praprod/geo/dbip-city-lite.mmdb")
-_geo_citac = None
-_geo_pokusano = False
+# Geolokacija IP-a (ADR 0059/0067): lokalna IP2Location LITE DB11
+# .mmdb baza (CC BY-SA 4.0, ops/preuzmi-geo-bazu.sh) kao primarni
+# izvor; DB-IP City Lite ostaje pričuva kad DB11 nema zapis. DB-IP
+# je cijeli CARNet prostor vezao uz Zagreb (ffos Osijek i unidu
+# Dubrovnik prikazani kao Zagreb), DB11 daje točan grad. Jednom po
+# IP-u u ip_geolocation — puno domena dijeli isti IP.
+GEO_BAZA = os.environ.get(
+    "PRAPROD_GEO_BAZA",
+    "/opt/praprod/geo/IP2LOCATION-LITE-DB11.mmdb")
+GEO_PRICUVA = os.environ.get("PRAPROD_GEO_PRICUVA",
+                             "/opt/praprod/geo/dbip-city-lite.mmdb")
+GEO_IZVOR = "IP2Location LITE DB11"
+GEO_IZVOR_PRICUVA = "DB-IP City Lite (pričuva)"
+_geo_citaci = {}
+_geo_pokusano = set()
 
 
-def geo_citac():
-    global _geo_citac, _geo_pokusano
-    if not _geo_pokusano:
-        _geo_pokusano = True
+def geo_citac(putanja=None):
+    putanja = putanja or GEO_BAZA
+    if putanja not in _geo_pokusano:
+        _geo_pokusano.add(putanja)
         try:
             import maxminddb
-            _geo_citac = maxminddb.open_database(GEO_BAZA)
+            _geo_citaci[putanja] = maxminddb.open_database(putanja)
         except Exception as greska:  # nema baze/paketa: geo se preskace
-            print(f"geo baza nedostupna ({GEO_BAZA}): {greska}", flush=True)
-    return _geo_citac
+            print(f"geo baza nedostupna ({putanja}): {greska}", flush=True)
+    return _geo_citaci.get(putanja)
 
 
 def geo_iz_zapisa(zapis):
-    """DB-IP/MaxMind zapis -> polja ip_geolocation (ili None)."""
+    """IP2Location/DB-IP MMDB zapis -> polja ip_geolocation (ili None)."""
     if not zapis:
         return None
     lokacija = zapis.get("location") or {}
@@ -55,22 +63,36 @@ def geo_iz_zapisa(zapis):
     }
 
 
-def upisi_geolokaciju(conn, ip):
-    """Jednom po IP-u: vec poznat IP se ne dira (dijele ga domene)."""
+def _geo_lookup(ip):
+    """(geo, izvor): IP2Location DB11 primarno, DB-IP pričuva."""
+    for putanja, izvor in ((GEO_BAZA, GEO_IZVOR),
+                           (GEO_PRICUVA, GEO_IZVOR_PRICUVA)):
+        citac = geo_citac(putanja)
+        if citac is None:
+            continue
+        try:
+            geo = geo_iz_zapisa(citac.get(str(ip)))
+        except Exception:
+            geo = None
+        if geo is not None:
+            return geo, izvor
+    return None, GEO_IZVOR
+
+
+def upisi_geolokaciju(conn, ip, osvjezi=False):
+    """Jednom po IP-u (dijele ga domene). osvjezi=True ponovno
+    razrješava i postojeći zapis (zamjena izvora ADR 0067)."""
     if not ip:
         return False
-    postoji = conn.execute(
-        "SELECT 1 FROM ip_geolocation WHERE ip_address = %s::inet",
-        (str(ip),)).fetchone()
-    if postoji:
+    if not osvjezi:
+        postoji = conn.execute(
+            "SELECT 1 FROM ip_geolocation WHERE ip_address = %s::inet",
+            (str(ip),)).fetchone()
+        if postoji:
+            return False
+    if geo_citac() is None and geo_citac(GEO_PRICUVA) is None:
         return False
-    citac = geo_citac()
-    if citac is None:
-        return False
-    try:
-        geo = geo_iz_zapisa(citac.get(str(ip)))
-    except Exception:
-        geo = None
+    geo, izvor = _geo_lookup(ip)
     if geo is None:
         # nepoznat IP: zabiljezi pokusaj da se ne vrti svaki ciklus
         geo = {"latitude": None, "longitude": None, "country_code": None,
@@ -78,16 +100,25 @@ def upisi_geolokaciju(conn, ip):
     conn.execute(
         """INSERT INTO ip_geolocation
              (ip_address, latitude, longitude, country_code, country_name,
-              city_name, time_zone)
-           VALUES (%s::inet, %s, %s, %s, %s, %s, %s)
-           ON CONFLICT (ip_address) DO NOTHING""",
+              city_name, time_zone, source, checked_at)
+           VALUES (%s::inet, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+           ON CONFLICT (ip_address) DO UPDATE SET
+             latitude = EXCLUDED.latitude,
+             longitude = EXCLUDED.longitude,
+             country_code = EXCLUDED.country_code,
+             country_name = EXCLUDED.country_name,
+             city_name = EXCLUDED.city_name,
+             time_zone = EXCLUDED.time_zone,
+             source = EXCLUDED.source,
+             checked_at = EXCLUDED.checked_at""",
         (str(ip), geo["latitude"], geo["longitude"], geo["country_code"],
-         geo["country_name"], geo["city_name"], geo["time_zone"]))
+         geo["country_name"], geo["city_name"], geo["time_zone"], izvor))
     return True
 
 
 def dopuni_geolokacije(conn, limit=200):
-    """Postojeci IP-ovi domena (ne pauzirano/nacrt) bez geo zapisa."""
+    """IP-ovi domena (ne pauzirano/nacrt) bez geo zapisa, sa starim
+    DB-IP izvorom (prije ADR 0067) ili zapisom starijim od 30 dana."""
     redovi = conn.execute(
         """SELECT DISTINCT ip FROM (
              SELECT cd.ipv4_address AS ip FROM crawling_domain cd
@@ -99,12 +130,22 @@ def dopuni_geolokacije(conn, limit=200):
              JOIN crawling c ON c.id = cd.crawling_id
                   AND c.status NOT IN ('paused','draft')
              WHERE cd.ipv6_address IS NOT NULL) s
-           WHERE NOT EXISTS (SELECT 1 FROM ip_geolocation g
-                             WHERE g.ip_address = s.ip)
+           LEFT JOIN ip_geolocation g ON g.ip_address = s.ip
+           WHERE g.ip_address IS NULL
+              OR g.source = 'DB-IP City Lite'
+              OR g.checked_at < CURRENT_TIMESTAMP - interval '30 days'
            LIMIT %s""", (int(limit),)).fetchall()
     return sum(1 for red in redovi
-               if upisi_geolokaciju(conn, red["ip"]))
+               if upisi_geolokaciju(conn, red["ip"], osvjezi=True))
 
+
+def osvjezi_sve_geolokacije(conn, limit=100000):
+    """Ponovno razriješi sve postojeće IP-ove (zamjena izvora)."""
+    redovi = conn.execute(
+        "SELECT ip_address AS ip FROM ip_geolocation LIMIT %s",
+        (int(limit),)).fetchall()
+    return sum(1 for red in redovi
+               if upisi_geolokaciju(conn, red["ip"], osvjezi=True))
 
 def host_domene(domainname, realurl, is_subdomain):
     if is_subdomain and realurl:

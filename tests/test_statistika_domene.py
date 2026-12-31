@@ -243,4 +243,67 @@ def test_geo_tablica_jednom_po_ipu():
     skripta = open(os.path.join(KORIJEN, "scripts",
                                 "statistika_domene.py"),
                    encoding="utf-8").read()
-    assert "ON CONFLICT (ip_address) DO NOTHING" in skripta
+    assert "ON CONFLICT (ip_address) DO UPDATE" in skripta
+    assert "IP2LOCATION-LITE-DB11" in skripta
+
+
+def test_geo_ip2location_primarno_dbip_pricuva(monkeypatch):
+    zapisi = {
+        stat.GEO_BAZA: {"161.53.204.20": {
+            "location": {"latitude": 45.551072, "longitude": 18.694223,
+                         "time_zone": "Europe/Zagreb"},
+            "country": {"iso_code": "HR", "names": {"en": "Croatia"}},
+            "city": {"names": {"en": "Osijek"}}}},
+        stat.GEO_PRICUVA: {"161.53.204.20": {
+            "location": {"latitude": 45.7925, "longitude": 15.9694,
+                         "time_zone": "Europe/Zagreb"},
+            "country": {"iso_code": "HR", "names": {"en": "Croatia"}},
+            "city": {"names": {"en": "Zagreb"}}},
+            "10.0.0.1": {
+            "location": {"latitude": 45.8, "longitude": 15.97,
+                         "time_zone": "Europe/Zagreb"},
+            "country": {"iso_code": "HR", "names": {"en": "Croatia"}},
+            "city": {"names": {"en": "Zagreb"}}}}}
+
+    class Citac:
+        def __init__(self, putanja):
+            self.putanja = putanja
+
+        def get(self, ip):
+            return zapisi[self.putanja].get(ip)
+
+    monkeypatch.setattr(stat, "geo_citac",
+                        lambda putanja=None: Citac(putanja or stat.GEO_BAZA))
+    geo, izvor = stat._geo_lookup("161.53.204.20")
+    assert geo["city_name"] == "Osijek"
+    assert izvor == "IP2Location LITE DB11"
+    geo, izvor = stat._geo_lookup("10.0.0.1")
+    assert geo["city_name"] == "Zagreb"
+    assert izvor == "DB-IP City Lite (pričuva)"
+
+
+def test_geo_osvjezi_postojeci_zapis(monkeypatch):
+    upiti = []
+
+    class Rezultat:
+        def fetchone(self):
+            return (1,)
+
+    class Conn:
+        def execute(self, sql, parametri=()):
+            upiti.append((sql, parametri))
+            return Rezultat()
+
+    monkeypatch.setattr(stat, "geo_citac", lambda putanja=None: object())
+    monkeypatch.setattr(stat, "_geo_lookup", lambda ip: ({
+        "latitude": 42.64807, "longitude": 18.09216,
+        "country_code": "HR", "country_name": "Croatia",
+        "city_name": "Dubrovnik", "time_zone": "Europe/Zagreb"},
+        "IP2Location LITE DB11"))
+    assert stat.upisi_geolokaciju(Conn(), "161.53.23.9", osvjezi=True)
+    assert len(upiti) == 1 and "DO UPDATE" in upiti[0][0]
+    assert upiti[0][1][-1] == "IP2Location LITE DB11"
+    # bez osvjezi postojeci zapis se ne dira
+    upiti.clear()
+    assert not stat.upisi_geolokaciju(Conn(), "161.53.23.9")
+    assert len(upiti) == 1 and "SELECT 1" in upiti[0][0]
