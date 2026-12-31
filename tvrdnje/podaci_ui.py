@@ -483,7 +483,7 @@ def _stat_vrijednost(v, lang):
 
 
 def _pq_polja(domena, lang):
-    """Zadnje postkvantno mjerenje domene (domain_pq_tls, ADR 0051).
+    """Zadnje postkvantno mjerenje domene (domain_pq_tls, ADR 0052).
 
     Bez mjerenja jedna jasna napomena umjesto niza crtica."""
     if not domena.get("pq_measured_at") and not domena.get("pq_mjerenja"):
@@ -516,7 +516,7 @@ def _pq_polja(domena, lang):
 
 def _panel_statistike_domene(domena, lang):
     """Svi podaci crawling_domain + zadnje postkvantno mjerenje
-    (domain_pq_tls) u zatvorenom show/hide panelu (ADR 0038/0051)."""
+    (domain_pq_tls) u zatvorenom show/hide panelu (ADR 0038/0052)."""
     grupe = [
         ("stat_posao", [
             ("stat_id", domena.get("id")),

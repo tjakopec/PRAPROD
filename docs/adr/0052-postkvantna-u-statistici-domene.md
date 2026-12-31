@@ -1,4 +1,4 @@
-# ADR 0051: Postkvantni rezultati u statistici domene
+# ADR 0052: Postkvantni rezultati u statistici domene
 
 Datum: 2026-12-31. Odluka vlasnika: „Na statistici domene na
 pobiranju stavi postkvantne rezultate“.
