@@ -11,7 +11,12 @@ Algoritam je vlasnikov PHP primjer, prenesen na tehnologije PRAPROD-a
   hrEduPersonPrimaryAffiliation, hrEduPersonGroupMember.
 
 Sigurnosno iznad PHP primjera (koji je išao bez TLS-a):
-  - LDAPS (636) s provjerom certifikata poslužitelja,
+  - prvo LDAPS (636) s provjerom certifikata poslužitelja; ldap.ffos.hr
+    LDAPS ni StartTLS ne nudi (provjereno 2026-12-31: 636 zatvara
+    vezu na TLS ClientHello, supportedExtension bez StartTLS OID-a),
+    pa se tada pada na običan LDAP 389 kao u vlasnikovom PHP-u
+    (ista fakultetska mreža); env LDAP_PORT izričito bira jedan
+    port (636 = samo LDAPS, ostalo = običan LDAP),
   - prazna lozinka se odbija (LDAP "unauthenticated bind" zamka),
   - uid se escapea za DN i za filtar (LDAP injection),
   - dopuštene samo domene iz env LDAP_DOMENE (zadano ffos.hr),
@@ -26,10 +31,11 @@ Konfiguracija iz okruženja:
   LDAP_DOMENE       zadano ffos.hr (zarezom odvojene)
   LDAP_MAPIRANJE    JSON {uid ili e-pošta: slug stručnjaka}
 """
-import json, os, re, socket, ssl, unicodedata
+import json, os, re, socket, ssl, sys, unicodedata
 
 ZADANI_POSLUZITELJ = "ldap.ffos.hr"
 ZADANI_PORT = 636
+PRICUVNI_PORT = 389
 ZADANE_DOMENE = "ffos.hr"
 ATRIBUTI = ["cn", "displayName", "mail",
             "hrEduPersonPrimaryAffiliation", "hrEduPersonGroupMember"]
@@ -207,11 +213,18 @@ def _parsiraj_zapis(tijelo):
 class _Veza:
     """LDAPS veza s čitanjem cijelih LDAP poruka."""
 
-    def __init__(self, posluzitelj, port, timeout=10):
-        kontekst = ssl.create_default_context()
+    def __init__(self, posluzitelj, port, timeout=10, tls=True):
         sirova = socket.create_connection((posluzitelj, port), timeout)
-        self.sock = kontekst.wrap_socket(sirova,
-                                         server_hostname=posluzitelj)
+        if tls:
+            kontekst = ssl.create_default_context()
+            try:
+                self.sock = kontekst.wrap_socket(
+                    sirova, server_hostname=posluzitelj)
+            except Exception:
+                sirova.close()
+                raise
+        else:
+            self.sock = sirova
         self.sock.settimeout(timeout)
         self._buf = b""
 
@@ -267,7 +280,17 @@ def slug_iz_ldap(korisnik, strucnjaci):
             slug = mapiranje.get(kljuc) or mapiranje.get(kljuc.lower())
             if slug in strucnjaci:
                 return slug
-    slug = PUNA_IMENA.get(_bez_dijakritika(korisnik.get("fullname", "")), "")
+    ime = _bez_dijakritika(korisnik.get("fullname", ""))
+    slug = PUNA_IMENA.get(ime, "")
+    if not slug:
+        # cn zna biti "Prezime, Ime" ili s titulama: usporedi skup
+        # riječi bez titula, neovisno o redoslijedu
+        titule = {"prof", "dr", "sc", "izv", "red", "doc", "mr", "ing"}
+        rijeci = {r.strip(".,") for r in ime.split()} - titule
+        for puno, kandidat in PUNA_IMENA.items():
+            if set(puno.split()) == rijeci:
+                slug = kandidat
+                break
     return slug if slug in strucnjaci else ""
 
 
@@ -284,18 +307,40 @@ def autenticiraj(korisnicko_ime, lozinka, veza_factory=None):
     if not uid:
         return None
     posluzitelj = _env("LDAP_POSLUZITELJ", ZADANI_POSLUZITELJ)
-    try:
-        port = int(_env("LDAP_PORT", str(ZADANI_PORT)))
-    except ValueError:
-        port = ZADANI_PORT
-    factory = veza_factory or (lambda: _Veza(posluzitelj, port))
+    port_env = _env("LDAP_PORT")
+    if veza_factory is not None:
+        pokusaji = [(None, True)]
+    elif port_env:
+        try:
+            port = int(port_env)
+        except ValueError:
+            port = ZADANI_PORT
+        pokusaji = [(port, port == ZADANI_PORT)]
+    else:
+        # LDAPS prvo; ldap.ffos.hr ga ne nudi pa pričuva 389 (PHP)
+        pokusaji = [(ZADANI_PORT, True), (PRICUVNI_PORT, False)]
     veza = None
+    zadnja_greska = None
+    for port, tls in pokusaji:
+        try:
+            veza = (veza_factory() if veza_factory is not None
+                    else _Veza(posluzitelj, port, tls=tls))
+            break
+        except (OSError, ssl.SSLError) as e:
+            zadnja_greska = e
+            veza = None
+    if veza is None:
+        print(f"ldap prijava: veza na {posluzitelj} nije uspjela: "
+              f"{type(zadnja_greska).__name__}", file=sys.stderr)
+        return None
     try:
-        veza = factory()
         dn = f"uid={escape_dn(uid)},{base_dn}"
         veza.posalji(bind_zahtjev(1, dn, lozinka))
         _id, tag, tijelo = veza.primi_poruku()
         if tag != 0x61 or _rezultat_kod(tijelo) != 0:  # BindResponse
+            print(f"ldap prijava: bind odbijen za uid={uid} "
+                  f"kod={_rezultat_kod(tijelo) if tag == 0x61 else tag}",
+                  file=sys.stderr)
             return None
         veza.posalji(pretraga_zahtjev(2, base_dn, uid))
         zapis = None
@@ -312,12 +357,16 @@ def autenticiraj(korisnicko_ime, lozinka, veza_factory=None):
                 continue
             else:
                 return None
-    except (OSError, ssl.SSLError, ValueError):
+    except (OSError, ssl.SSLError, ValueError) as e:
+        print(f"ldap prijava: greška za uid={uid}: "
+              f"{type(e).__name__}: {e}", file=sys.stderr)
         return None
     finally:
         if veza is not None:
             veza.zatvori()
     if zapis is None:
+        print(f"ldap prijava: zapis za uid={uid} nije pronađen",
+              file=sys.stderr)
         return None
 
     def prva(naziv):

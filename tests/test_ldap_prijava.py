@@ -144,3 +144,28 @@ def test_ogranicenje_pokusaja():
     assert app.ldap_pokusaj_dopusten(
         kljuc, sada=1000 + app.LDAP_PROZOR_S + 20)
     app._LDAP_POKUSAJI.pop(kljuc, None)
+
+
+def test_ldaps_pad_pada_na_obican_ldap(monkeypatch):
+    # ldap.ffos.hr ne nudi LDAPS ni StartTLS: TLS veza pada, pa se
+    # mora pokušati običan LDAP 389 kao u vlasnikovom PHP-u
+    monkeypatch.delenv("LDAP_PORT", raising=False)
+    pokusaji = []
+
+    def lazna_veza(posluzitelj, port, timeout=10, tls=True):
+        pokusaji.append((port, tls))
+        if tls:
+            raise ldap.ssl.SSLEOFError("EOF")
+        return LaznaVeza()
+
+    monkeypatch.setattr(ldap, "_Veza", lazna_veza)
+    korisnik = ldap.autenticiraj("tjakopec", "tocna")
+    assert pokusaji == [(636, True), (389, False)]
+    assert korisnik["fullname"] == "Tomislav Jakopec"
+
+
+def test_slug_obrnuto_ime_i_titule():
+    for ime in ("Jakopec, Tomislav", "izv. prof. dr. sc. Tomislav Jakopec"):
+        assert ldap.slug_iz_ldap(
+            {"uid": "tjakopec", "mail": "tjakopec@ffos.hr",
+             "fullname": ime}, app.STRUCNJACI) == "jakopec"

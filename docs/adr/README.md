@@ -36,3 +36,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0074 Ikona oka za prikaz lozinke na LDAP prijavi
 - 0075 Nadzorna ploča prikazuje sva aktivna pobiranja zajedno (izuzetak od globalnog odabira)
 - 0076 OCR greške: LibreOffice profil po konverziji, trajno nedostupno, SVG tekst
+- 0077 LDAP prijava: ldap.ffos.hr nema LDAPS ni StartTLS, pričuva običan LDAP 389
