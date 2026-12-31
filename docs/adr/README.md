@@ -31,3 +31,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0069 GPU mjerenje: NVML pričuva bez restarta stroja
 - 0070 Cloud sustavi: šifrarnik, oznaka na domeni, izuzimanje s karte poslužitelja
 - 0071 LDAP prijava suradnika preko ldap.ffos.hr (LDAPS, mapiranje na suradnike, kod rezerva)
+- 0072 Red poslova FIFO: novo pobiranje na kraj, najstarije prvo

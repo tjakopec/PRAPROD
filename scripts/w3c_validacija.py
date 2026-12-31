@@ -80,7 +80,7 @@ def mete_iz_pobiranja(conn, limit=0):
            "WHERE p.status_code = 200 AND p.html_local_path IS NOT NULL "
            "AND (c.w3c_scope = 'sve' OR p.level = 1) "
            "AND NOT EXISTS (SELECT 1 FROM page_w3c_result r "
-           "WHERE r.page_id = p.id) ORDER BY p.id")
+           "WHERE r.page_id = p.id) ORDER BY cd.crawling_id, p.id")
     if limit:
         # Preuzimanje posla advisory lockom (ADR 0063).
         sql = (f"SELECT * FROM ({sql} LIMIT {int(limit) * 8}) k "

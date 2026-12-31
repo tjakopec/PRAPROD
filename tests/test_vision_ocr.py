@@ -99,7 +99,8 @@ def test_kandidati_oznaka_pokusaja_i_dokumenti_prvi():
     assert "coalesce(dt.char_count, 0) > %s" in sql
     assert "pr.ocr_checked_at IS NULL" in sql
     assert "interval '24 hours'" in sql
-    assert "ORDER BY pr.is_document DESC, pr.id" in sql
+    assert ("ORDER BY cd.crawling_id, pr.is_document DESC, pr.id"
+            in sql)
     assert conn.kursor.parametri == [vision.MIN_ZNAKOVA]
 
 

@@ -213,7 +213,7 @@ def kandidati(conn, limit=50):
             "AND c.job_post_quantum AND c.status IN ('active','done') "
             "WHERE NOT EXISTS (SELECT 1 FROM domain_pq_tls q "
             "WHERE q.crawling_domain_id = cd.id) "
-            "ORDER BY cd.id LIMIT %s", (limit,))
+            "ORDER BY cd.crawling_id, cd.id LIMIT %s", (limit,))
         return cur.fetchall()
 
 
@@ -271,7 +271,8 @@ def main(argv=None):
                 "JOIN domains d ON d.id = dh.domain_id "
                 "JOIN crawling c ON c.id = cd.crawling_id "
                 "AND c.status NOT IN ('paused','draft') "
-                f"WHERE {' AND '.join(uvjeti)} ORDER BY cd.id", parametri)
+                f"WHERE {' AND '.join(uvjeti)} "
+                "ORDER BY cd.crawling_id, cd.id", parametri)
             poslovi = cur.fetchall()
         rezultati = []
         for cd_id, realurl, domena in poslovi:

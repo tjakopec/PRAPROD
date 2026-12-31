@@ -193,7 +193,7 @@ def mete_iz_pobiranja(conn, limit=0):
                AND NOT EXISTS (SELECT 1 FROM praprod_snimka s
                                WHERE s.page_id = p.id AND s.status = 'greska'
                                  AND s.ts > now() - interval '1 hour')
-             ORDER BY p.id"""
+             ORDER BY cd.crawling_id, p.id"""
     if limit:
         # Preuzimanje posla advisory lockom (ADR 0063): više instanci
         # ne radi istu stranicu; prozor kandidata pa lock pa limit,

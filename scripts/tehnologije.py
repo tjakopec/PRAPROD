@@ -117,7 +117,7 @@ def mete(conn, limit=0):
              WHERE cd.status = 'done'
                AND (cd.technologies_checked_at IS NULL
                     OR cd.technologies_checked_at < cd.enddate)
-             ORDER BY cd.id"""
+             ORDER BY cd.crawling_id, cd.id"""
     if limit:
         sql += f" LIMIT {int(limit)}"
     return conn.execute(sql).fetchall()

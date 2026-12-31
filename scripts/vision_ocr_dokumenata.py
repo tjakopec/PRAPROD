@@ -249,7 +249,7 @@ def kandidati(conn, limit=0, url_like=None, slike=False,
         parametri.append(url_like)
     # Dokumenti prije slika: ploča i tvrdnje prate dokumente, slike su
     # dopuna kad dokumenata nema dovoljno za pun batch.
-    sql += "ORDER BY pr.is_document DESC, pr.id"
+    sql += "ORDER BY cd.crawling_id, pr.is_document DESC, pr.id"
     if limit:
         # Preuzimanje posla advisory lockom (ADR 0063): vise OCR
         # procesa ne radi isti resurs.

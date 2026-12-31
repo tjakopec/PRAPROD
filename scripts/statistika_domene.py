@@ -303,7 +303,7 @@ def dopuni_cloud(conn, limit=500):
                 AND c.status NOT IN ('paused','draft')
            WHERE cd.cloud_checked_at IS NULL
              AND cd.domain_stats_checked_at IS NOT NULL
-           ORDER BY cd.id LIMIT %s""", (int(limit),)).fetchall()
+           ORDER BY cd.crawling_id, cd.id LIMIT %s""", (int(limit),)).fetchall()
     for red in redovi:
         kod, izvor = detektiraj_cloud(
             red["response_headers_jsonb"], red["ipv4_address"],
@@ -695,7 +695,7 @@ def mete(conn, limit=0):
                              OR cd.response_time_ms IS NULL
                              OR cd.detected_encoding IS NULL
                              OR cd.content_length_bytes IS NULL)))
-             ORDER BY cd.id"""
+             ORDER BY cd.crawling_id, cd.id"""
     if limit:
         sql += f" LIMIT {int(limit)}"
     return conn.execute(sql).fetchall()

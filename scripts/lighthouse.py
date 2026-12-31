@@ -241,7 +241,7 @@ def mete_iz_pobiranja(conn, limit=0):
                AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse l
                                WHERE l.page_id = p.id AND l.status = 'greska'
                                  AND l.ts > now() - interval '1 hour')
-             ORDER BY p.id"""
+             ORDER BY cd.crawling_id, p.id"""
     if limit:
         # Preuzimanje posla advisory lockom (ADR 0063).
         sql = (f"SELECT * FROM ({sql} LIMIT {int(limit) * 8}) k "

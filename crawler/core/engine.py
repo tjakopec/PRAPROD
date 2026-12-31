@@ -120,6 +120,10 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6,
     crawling_id ogranicava worker na jedan val; bez_poddomena preskace
     poslove nastale otkrivanjem poddomena (source='poddomena'), da val
     ne naraste nekontrolirano - poddomene cekaju u redu za odluku.
+
+    Red je FIFO po pobiranju (ADR 0072): najstarije pobiranje
+    prvo, novo pobiranje ide na kraj reda i ne preskace starija;
+    unutar pobiranja prioritet pa redoslijed stvaranja posla.
     """
     with conn.cursor() as cur:
         if crawling_domain_id:
@@ -145,7 +149,8 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6,
             "JOIN crawling c2 ON c2.id = cd2.crawling_id "
             f"WHERE c2.status = 'active' AND c2.job_crawl "
             f"AND {uvjet.replace('cd.', 'cd2.')} "
-            "ORDER BY cd2.priority DESC, cd2.id FOR UPDATE SKIP LOCKED LIMIT 1) "
+            "ORDER BY cd2.crawling_id, cd2.priority DESC, cd2.id "
+            "FOR UPDATE SKIP LOCKED LIMIT 1) "
             "RETURNING cd.id",
             (worker_id, *parametri))
         red = cur.fetchone()
