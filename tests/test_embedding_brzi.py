@@ -1,4 +1,4 @@
-"""Testovi ubrzanog embeddinga (ADR 0050): dedupe, bulk, trajni."""
+"""Testovi ubrzanog embeddinga (ADR 0051): dedupe, bulk, trajni."""
 import os
 import sys
 

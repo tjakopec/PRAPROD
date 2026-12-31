@@ -1,5 +1,5 @@
 [Unit]
-Description=PRAPROD trajni worker embeddinga chunkova (bge-m3 na L40 %i, ADR 0050)
+Description=PRAPROD trajni worker embeddinga chunkova (bge-m3 na L40 %i, ADR 0051)
 After=network-online.target postgresql.service
 Wants=network-online.target
 

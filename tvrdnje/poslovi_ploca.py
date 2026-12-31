@@ -14,7 +14,7 @@ try:
 except ImportError:
     from tvrdnje import i18n
 
-# Izmjereni tempo embeddinga 2026-12-31 (ADR 0050): bge-m3
+# Izmjereni tempo embeddinga 2026-12-31 (ADR 0051): bge-m3
 # sentence-transformers na dvije L40 ~28.900 chunkova/min; konzervativno
 # 20.000/min jer GPU dijele glavni model i Ollama. Koristi se dok
 # embedded_at (migracija 008) ne skupi sat mjerenja.

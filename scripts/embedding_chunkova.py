@@ -1,11 +1,11 @@
-"""Embedding text_chunk redova modelom bge-m3 (korak 4, ADR 0050).
+"""Embedding text_chunk redova modelom bge-m3 (korak 4, ADR 0051).
 
 Chunkovi nastaju tijekom pobiranja (stranice i dokumenti); ovaj posao
 puni embedding vector(1024) i biljezi embedding_model. Idempotentno:
 obradjuju se samo redovi bez embeddinga, pa se moze pokretati vise
 puta i nastaviti nakon prekida.
 
-Ubrzanje (ADR 0050, izmjereno 2026-12-31 na ffosaiju): stari put
+Ubrzanje (ADR 0051, izmjereno 2026-12-31 na ffosaiju): stari put
 Ollama /api/embed batch 32 davao je ~2.500 chunkova/min, a veci batch
 i paralelni zahtjevi na istu Ollamu nisu pomagali (jedan runner).
 Zato:
@@ -99,7 +99,7 @@ def _uvjet(val_id):
 
 
 def _kopiraj_postojece(conn, val_id):
-    """Deduplikacija: vektor istog teksta kopira se iz baze (ADR 0050)."""
+    """Deduplikacija: vektor istog teksta kopira se iz baze (ADR 0051)."""
     uvjet, parametri = _uvjet(val_id)
     # UPDATE ... FROM s LEFT JOIN na ciljnu tablicu nije dopusten; zato
     # uvjet kandidata ide kroz EXISTS podupit nad istim chunkom.
@@ -123,7 +123,7 @@ def _kopiraj_postojece(conn, val_id):
 
 def _embedaj(tekstovi, batch, workera, embed):
     """Embedda jedinstvene tekstove; vraca listu vektora istim redom."""
-    # Sortiranje po duljini smanjuje padding (ADR 0050).
+    # Sortiranje po duljini smanjuje padding (ADR 0051).
     redoslijed = sorted(range(len(tekstovi)), key=lambda i: len(tekstovi[i]))
     sortirani = [tekstovi[i][:4000] for i in redoslijed]
     dijelovi = [sortirani[i:i + batch]
@@ -217,7 +217,7 @@ def obradjuj(conn, val_id=None, limit=0, batch=8, embed=None,
 
 def run_trajan(limit=8192, poll_s=30, batch=8, workera=4,
                max_ciklusa=None, spavaj=time.sleep, obradi=None):
-    """Trajni worker (ADR 0050): puna stranica odmah nastavlja."""
+    """Trajni worker (ADR 0051): puna stranica odmah nastavlja."""
     if obradi is None:
         import psycopg
 

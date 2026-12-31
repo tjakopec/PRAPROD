@@ -1,4 +1,4 @@
-# ADR 0050: Brzi embedding chunkova (sentence-transformers na L40)
+# ADR 0051: Brzi embedding chunkova (sentence-transformers na L40)
 
 Datum: 2026-12-31.
 
