@@ -1519,6 +1519,35 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
             self.end_headers()
             self.wfile.write(CSS_SADRZAJ)
             return
+        if url.path.startswith("/static/leaflet-1.9.4/") or \
+                url.path == "/static/karta-posluzitelja.js":
+            # Leaflet lokalni asseti (ADR 0062): verzija u putanji,
+            # cache dug; samo datoteke ispod tvrdnje/static.
+            static_dir = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "static")
+            put = os.path.normpath(os.path.join(
+                static_dir, url.path[len("/static/"):]))
+            tipovi = {".js": "text/javascript; charset=utf-8",
+                      ".css": "text/css; charset=utf-8",
+                      ".png": "image/png"}
+            tip = tipovi.get(os.path.splitext(put)[1])
+            if tip and put.startswith(static_dir + os.sep) and \
+                    os.path.isfile(put):
+                with open(put, "rb") as f:
+                    tijelo = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", tip)
+                self.send_header("Content-Length", str(len(tijelo)))
+                self.send_header(
+                    "Cache-Control",
+                    "public, max-age=31536000, immutable"
+                    if "leaflet-1.9.4" in url.path
+                    else "public, max-age=86400")
+                self.end_headers()
+                self.wfile.write(tijelo)
+                return
+            self._posalji("Nema", 404)
+            return
         if url.path in ("/static/praprod_logo.png", "/favicon.png",
                         "/favicon.ico", "/static/eu-financira-hr.png",
                         "/static/eu-funded-en.png"):

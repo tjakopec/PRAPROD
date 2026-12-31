@@ -286,9 +286,9 @@ def test_domene_i_poddomene_broje_se_odvojeno():
 
 
 def test_karta_posluzitelja_siroki_zaslon_hr_en():
-    # ADR 0061: panel ima poveznicu na kartu u novom programu
-    # (nova kartica, siroki zaslon); karta se vidi: more, obrisi
-    # kopna i Hrvatske, oznake gradova, boje prema broju.
+    # ADR 0061/0062: panel ima poveznicu na kartu u novom programu
+    # (nova kartica, siroki zaslon); karta je Leaflet iz lokalnih
+    # asseta, oznake gradova, boje prema broju.
     lokacije = [
         {"latitude": "45.79240", "longitude": "15.96940",
          "city_name": "Zagreb", "country_code": "HR",
@@ -311,13 +311,15 @@ def test_karta_posluzitelja_siroki_zaslon_hr_en():
     assert "<svg" not in hr
     en = ui.prikazi_pobiranja({}, "en", rez, sada="2026-12-31 10:21")
     assert "Server map — open on a wide screen" in en
-    # siroki zaslon: karta vidljiva s obrisima i oznakama
+    # siroki zaslon: Leaflet karta iz lokalnih asseta s oznakama
     pobiranje = {"id": 16, "name": "Sva HR sveučilišta"}
     hr = ui.prikazi_kartu("hr", pobiranje, lokacije)
     assert "Karta poslužitelja — Sva HR sveučilišta" in hr
-    assert 'class="karta karta-siroka"' in hr
-    assert "karta-more" in hr and "karta-kopno" in hr
-    assert "karta-hrvatska" in hr
+    assert 'id="karta-leaflet" class="karta karta-siroka"' in hr
+    assert 'href="/static/leaflet-1.9.4/leaflet.css"' in hr
+    assert 'src="/static/leaflet-1.9.4/leaflet.js"' in hr
+    assert 'src="/static/karta-posluzitelja.js"' in hr
+    assert "unpkg" not in hr and "cdn" not in hr
     assert "Zagreb, HR · 12" in hr and "Rijeka, HR · 2" in hr
     assert "12 poslužitelja" in hr and "manje" in hr and "više" in hr
     # najvise posluzitelja = najtamnija boja, manje = svjetlija
