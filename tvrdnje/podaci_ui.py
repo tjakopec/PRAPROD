@@ -566,9 +566,11 @@ def _panel_pobiranja(c, lang, sada=None):
                       + int(c.get("pale") or 0))
     postotak = (round(100 * int(c.get("gotove") or 0) / ukupno_poslova)
                 if ukupno_poslova else 0)
+    # Paneli statistike u hide/show panelima kao vrste poslova,
+    # inicijalno zatvoreni (details bez open, ADR 0084).
     statistika = "".join(
-        f'<div class="stat"><div class="stat-naziv">{e(naziv)}</div>'
-        f'<div class="stat-broj">{e(vrijednost)}</div></div>'
+        f'<details class="stat"><summary>{e(naziv)}</summary>'
+        f'<div class="stat-broj">{e(vrijednost)}</div></details>'
         for naziv, vrijednost in (
             (i18n.t("podaci_domene", lang), broj(c["domene"], lang)),
             (i18n.t("podaci_poddomene", lang), broj(c["poddomene"], lang)),
@@ -598,12 +600,14 @@ def _panel_pobiranja(c, lang, sada=None):
 {kraj_html}</p>
 {vrste_html}
 <div class="panel-statistika">{statistika}</div>
+<div class="karta-napredak-red">
 {_karta_posluzitelja(c, lang)}
 <div class="napredak" role="progressbar" aria-valuenow="{postotak}"
  aria-valuemin="0" aria-valuemax="100"><div style="width:{postotak}%"></div></div>
 <p class="meta">{broj(c["gotove"], lang)} {i18n.t("podaci_gotove", lang)} ·
 {broj(c["u_redu"], lang)} {i18n.t("podaci_u_redu", lang)} ·
 {broj(c["pale"], lang)} {i18n.t("podaci_pale", lang)} ({postotak}%)</p>
+</div>
 <div class="panel-podnozje">{akcije_pobiranja(c, lang, "/podaci")}</div>
 </section>"""
 
@@ -614,9 +618,8 @@ def prikazi_pobiranja(par, lang, rez, sada=None):
         paneli = f'<p>{i18n.t("nema_rezultata", lang)}</p>'
     else:
         paneli = f'<div class="paneli-pobiranja">{paneli}</div>'
-    return f"""<h1>{i18n.t("nav_podaci", lang)}</h1>
-<p class="meta">{i18n.t("podaci_opis", lang)}</p>
-<h2>{i18n.t("podaci_pobiranja", lang)}</h2>
+    return f"""<div class="naslov-red"><h1>{i18n.t("nav_podaci", lang)}</h1>
+<p class="meta">{i18n.t("podaci_opis", lang)}</p></div>
 {_filtri("/podaci", [("q", i18n.t("podaci_pretraga_pobiranja", lang),
                        par.get("q", ""), None),
                       ("status", i18n.t("status", lang), par.get("status", ""),

@@ -309,11 +309,13 @@ def test_karta_posluzitelja_siroki_zaslon_hr_en():
     hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 10:21")
     # poveznica ispod statistike, otvara novu karticu; karte u panelu nema
     assert 'href="/podaci/pobiranje/16/karta" target="_blank"' in hr
-    assert "Karta poslužitelja — otvori na širokom zaslonu" in hr
+    assert ">Karta poslužitelja</a>" in hr
+    assert "otvori na širokom zaslonu" not in hr
     assert hr.index("panel-statistika") < hr.index("karta-panel")
     assert "<svg" not in hr
     en = ui.prikazi_pobiranja({}, "en", rez, sada="2026-12-31 10:21")
-    assert "Server map — open on a wide screen" in en
+    assert ">Server map</a>" in en
+    assert "open on a wide screen" not in en
     # siroki zaslon: Leaflet karta iz lokalnih asseta s oznakama
     pobiranje = {"id": 16, "name": "Sva HR sveučilišta"}
     hr = ui.prikazi_kartu("hr", pobiranje, lokacije)
@@ -382,3 +384,38 @@ def test_panel_pobiranja_vrste_poslova_skrivene_i_statistika_puna_sirina():
     assert ".panel-statistika{display:grid;grid-template-columns:1fr;" in css
     assert ".panel-statistika .stat{" in css and "width:100%" in css
     assert ".raspored-stupac>.panel{width:100%}" in css
+
+
+def test_panel_statistika_hide_show_i_raspored_visine():
+    # ADR 0084: paneli statistike hide/show zatvoreni kao vrste
+    # poslova; opis desno od naslova, bez teksta Pobiranja;
+    # napredak desno od poveznice Karta poslužitelja.
+    rez = _rez([{"id": 16, "name": "Sva HR sveučilišta",
+                 "description": None, "status": "active",
+                 "levels_crawling": 2,
+                 "startdate": "2026-12-31 09:21", "enddate": None,
+                 "job_crawl": True,
+                 "domene": 9, "poddomene": 449, "stranice": 9068,
+                 "dokumenti": 10, "resursi": 100, "disk_bajtova": 0,
+                 "gotove": 319, "u_redu": 15, "u_tijeku": 0,
+                 "pale": 7}])
+    hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 10:21")
+    assert hr.count('<details class="stat">') == 7
+    assert '<details class="stat" open' not in hr
+    for naziv in ("Domene", "Poddomene", "Stranice", "Dokumenti",
+                  "Resursi", "Razine", "Zauzeće diska"):
+        assert f"<summary>{naziv}</summary>" in hr
+    assert '<div class="naslov-red"><h1>Podaci u bazi</h1>' in hr
+    assert hr.index("Podaci u bazi") < hr.index(
+        "Pregled pobranih podataka")
+    assert "<h2>Pobiranja</h2>" not in hr
+    assert hr.index("karta-napredak-red") < hr.index("karta-panel") \
+        < hr.index('class="napredak"') < hr.index("319 gotove")
+    en = ui.prikazi_pobiranja({}, "en", rez, sada="2026-12-31 10:21")
+    assert en.count('<details class="stat">') == 7
+    assert "<summary>Domains</summary>" in en
+    assert "<h2>Crawlings</h2>" not in en
+    css = open(os.path.join(KORIJEN, "tvrdnje", "static",
+                            "praprod.css"), encoding="utf-8").read()
+    assert ".naslov-red{display:flex" in css
+    assert ".karta-napredak-red{display:flex" in css

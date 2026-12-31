@@ -399,8 +399,8 @@ PRIJEVODI = {
     "stat_geo_izvor": {"hr": "Izvor podataka", "en": "Data source"},
     "karta_posluzitelja": {"hr": "Karta poslužitelja",
                            "en": "Server map"},
-    "karta_otvori": {"hr": "Karta poslužitelja — otvori na širokom zaslonu",
-                     "en": "Server map — open on a wide screen"},
+    "karta_otvori": {"hr": "Karta poslužitelja",
+                     "en": "Server map"},
     "karta_nema_lokacija": {
         "hr": "Još nema geolokacija poslužitelja za ovo pobiranje.",
         "en": "No server geolocations for this crawl yet."},
