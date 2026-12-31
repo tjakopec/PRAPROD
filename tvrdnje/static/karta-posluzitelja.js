@@ -4,7 +4,7 @@
    na lokaciji (ADR 0060). Klik na krug pokazuje domene/poddomene
    lokacije, do tri; vise od tri ima poveznicu "Vidi sve" koja
    otvara modalni panel s cijelim popisom i nazivom lokacije u
-   zaglavlju (ADR 0066). Bez Leafleta/JS-a ostaje popis lokacija. */
+   zaglavlju (ADR 0066, popravak ADR 0068). Bez Leafleta/JS-a ostaje popis lokacija. */
 (function () {
   "use strict";
   var el = document.getElementById("karta-leaflet");
@@ -15,37 +15,50 @@
   catch (err) { return; }
   if (!lokacije.length) { return; }
 
-  var modal = document.getElementById("karta-modal");
-  var modalNaziv = document.getElementById("karta-modal-naziv");
-  var modalPopis = document.getElementById("karta-modal-popis");
-  var modalZatvori = document.getElementById("karta-modal-zatvori");
-
+  /* Modal se trazi lijeno, pri svakom otvaranju: skripta se smije
+     ucitati prije modalnog HTML-a u stranici, pa element pri
+     pokretanju skripte jos ne mora postojati (ADR 0068). */
+  function modalElementi() {
+    return {
+      modal: document.getElementById("karta-modal"),
+      naziv: document.getElementById("karta-modal-naziv"),
+      popis: document.getElementById("karta-modal-popis"),
+      zatvori: document.getElementById("karta-modal-zatvori")
+    };
+  }
   function zatvoriModal() {
+    var modal = document.getElementById("karta-modal");
     if (modal) { modal.hidden = true; }
   }
+  var zatvaranjeVezano = false;
+  function veziZatvaranje(el) {
+    if (zatvaranjeVezano || !el.modal) { return; }
+    zatvaranjeVezano = true;
+    if (el.zatvori) {
+      el.zatvori.addEventListener("click", zatvoriModal);
+    }
+    el.modal.addEventListener("click", function (ev) {
+      if (ev.target === el.modal) { zatvoriModal(); }
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && !el.modal.hidden) { zatvoriModal(); }
+    });
+  }
   function otvoriModal(lok) {
-    if (!modal || !modalNaziv || !modalPopis) { return; }
-    modalNaziv.textContent = lok.naziv || "";
-    modalPopis.textContent = "";
+    var el = modalElementi();
+    if (!el.modal || !el.naziv || !el.popis) { return; }
+    veziZatvaranje(el);
+    el.naziv.textContent = lok.naziv || "";
+    el.popis.textContent = "";
     (lok.domene || []).forEach(function (domena) {
       var li = document.createElement("li");
       li.textContent = domena;
-      modalPopis.appendChild(li);
+      el.popis.appendChild(li);
     });
-    modal.hidden = false;
-    if (modalZatvori) { modalZatvori.focus(); }
+    el.modal.hidden = false;
+    if (el.zatvori) { el.zatvori.focus(); }
   }
-  if (modalZatvori) {
-    modalZatvori.addEventListener("click", zatvoriModal);
-  }
-  if (modal) {
-    modal.addEventListener("click", function (ev) {
-      if (ev.target === modal) { zatvoriModal(); }
-    });
-    document.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape" && !modal.hidden) { zatvoriModal(); }
-    });
-  }
+  veziZatvaranje(modalElementi());
 
   function sadrzajPopupa(lok) {
     var okvir = document.createElement("div");

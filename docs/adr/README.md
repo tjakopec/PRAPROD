@@ -27,3 +27,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0065 Alias se ne pobire dvaput u istom pobiranju (spajanje poslova, normalizacija bez www)
 - 0066 Karta poslužitelja: popis domena lokacije i modal „Vidi sve“
 - 0067 Geolokacija IP-a: IP2Location LITE DB11 primarni izvor, DB-IP pričuva
+- 0068 Karta poslužitelja: „Vidi sve“ otvara modal (modal prije skripti, lijeno traženje)

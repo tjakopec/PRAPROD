@@ -321,7 +321,7 @@ def test_karta_posluzitelja_siroki_zaslon_hr_en():
     assert 'id="karta-leaflet" class="karta karta-siroka"' in hr
     assert 'href="/static/leaflet-1.9.4/leaflet.css"' in hr
     assert 'src="/static/leaflet-1.9.4/leaflet.js"' in hr
-    assert 'src="/static/karta-posluzitelja.js"' in hr
+    assert 'src="/static/karta-posluzitelja.js?v=' in hr
     assert "unpkg" not in hr and "cdn" not in hr
     assert "Zagreb, HR · 12" in hr and "Rijeka, HR · 2" in hr
     assert "12 poslužitelja" in hr and "manje" in hr and "više" in hr
@@ -339,7 +339,14 @@ def test_karta_posluzitelja_siroki_zaslon_hr_en():
     js = open("tvrdnje/static/karta-posluzitelja.js",
               encoding="utf-8").read()
     assert "domene.slice(0, 3)" in js and "domene.length > 3" in js
-    assert "otvoriModal" in js and "modalNaziv.textContent" in js
+    assert "otvoriModal" in js and "el.naziv.textContent" in js
+    # ADR 0068: modalni HTML mora biti prije skripte karte (skripta
+    # se izvrsava odmah), a JS modal trazi lijeno pri kliku; inace
+    # klik na "Vidi sve" ne radi nista
+    assert hr.index('id="karta-modal"') < \
+        hr.index("/static/karta-posluzitelja.js")
+    assert "function modalElementi()" in js
+    assert js.count('getElementById("karta-modal")') >= 2
     en = ui.prikazi_kartu("en", pobiranje, lokacije)
     assert "Server map" in en and "12 servers" in en
     assert '"vidi_sve": "See all"' in en

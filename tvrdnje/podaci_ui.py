@@ -5,6 +5,7 @@ paneli) -> stranica (snimka lijevo, detalji desno). Svaki zaslon ima
 pretraživanje i straničenje po 10. Samo prijavljeni; hr/en.
 """
 import datetime
+import hashlib
 import html
 import math
 import json
@@ -20,6 +21,17 @@ except ImportError:
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from api import podaci as api  # noqa: E402
 from api import upravljanje as upravljanje_api  # noqa: E402
+
+# Hash JS-a karte u URL-u (kao CSS, ADR 0025): promjena sadrzaja
+# daje novi URL, pa preglednik ne drzi staru verziju u cacheu.
+try:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "static", "karta-posluzitelja.js"),
+              "rb") as _f:
+        KARTA_JS_HASH = hashlib.sha256(_f.read()).hexdigest()[:12]
+except OSError:
+    KARTA_JS_HASH = "0"
+
 
 STATUSI = ("queued", "running", "paused", "done", "failed",
            "blocked_robots", "skipped", "cancelled")
@@ -444,9 +456,6 @@ def _karta_leaflet(lokacije, lang):
 <link rel="stylesheet" href="/static/leaflet-1.9.4/leaflet.css">
 <div id="karta-leaflet" class="karta karta-siroka" role="img"
  aria-label="{e(i18n.t("karta_posluzitelja", lang))}"></div>
-<script type="application/json" id="karta-podaci">{json_podaci}</script>
-<script src="/static/leaflet-1.9.4/leaflet.js"></script>
-<script src="/static/karta-posluzitelja.js"></script>
 <div id="karta-modal" class="karta-modal" hidden role="dialog"
  aria-modal="true" aria-labelledby="karta-modal-naziv">
 <div class="karta-modal-panel">
@@ -457,6 +466,9 @@ def _karta_leaflet(lokacije, lang):
 </header>
 <ul id="karta-modal-popis" class="karta-modal-popis"></ul>
 </div></div>
+<script type="application/json" id="karta-podaci">{json_podaci}</script>
+<script src="/static/leaflet-1.9.4/leaflet.js"></script>
+<script src="/static/karta-posluzitelja.js?v={KARTA_JS_HASH}"></script>
 <p class="karta-legenda">{i18n.t("karta_manje", lang)} {legenda}
 {i18n.t("karta_vise", lang)}</p>
 <ul class="karta-lokacije">{''.join(redovi)}</ul>
