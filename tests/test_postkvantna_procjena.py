@@ -186,3 +186,41 @@ def test_stranica_postkvantna_render_hr_en(monkeypatch):
         assert naslov in poslano[0]
         assert slabe in poslano[0]
         assert "primjer.hr" in poslano[0]
+        # svaki kriterij je zatvoren hide/show podpanel s popisom domena
+        assert '<details class="pq-podpanel"><summary>' in poslano[0]
+        assert '<details class="pq-podpanel" open' not in poslano[0]
+        assert "<li>www.primjer.hr</li>" in poslano[0]
+        assert "()" not in poslano[0]
+
+
+def test_domene_po_kriteriju_i_naslovi():
+    redovi = [
+        {"domainname": "a.hr", "hostname": "www.a.hr",
+         "measured_at": SADA, "tls_version": "TLSv1.2",
+         "cipher": "ECDHE-RSA-AES128-GCM-SHA256",
+         "pq_supported": False, "pq_groups": [],
+         "cert_not_after": "2027-06-01T00:00:00+00:00",
+         "cert_signature_algorithm": "sha256WithRSAEncryption",
+         "cert_public_key_algorithm": "EC",
+         "cert_key_size": 256, "cert_san": ["www.a.hr"], "error": None},
+        {"domainname": "b.hr", "hostname": "www.b.hr",
+         "measured_at": SADA, "tls_version": "TLSv1.3",
+         "cipher": "TLS_AES_256_GCM_SHA384",
+         "pq_supported": True, "pq_groups": ["X25519MLKEM768"],
+         "cert_not_after": "2027-06-01T00:00:00+00:00",
+         "cert_signature_algorithm": "sha256WithRSAEncryption",
+         "cert_public_key_algorithm": "rsaEncryption",
+         "cert_key_size": 3072, "cert_san": ["www.b.hr"], "error": None},
+    ]
+    po = pq.domene_po_kriteriju(redovi, "hr")
+    assert po["ocjene"]["nije"] == ["www.a.hr"]
+    assert po["ocjene"]["spremna"] == ["www.b.hr"]
+    assert po["slabe_tocke"]["pq_nema"] == ["www.a.hr"]
+    assert po["slabe_tocke"]["cert_klasicni"] == ["www.a.hr", "www.b.hr"]
+    assert pq.naslov_kriterija("cert_klasicni", "hr") == \
+        "Klasični potpis certifikata"
+    assert pq.naslov_kriterija("kljuc_krivulja_mala", "hr") == \
+        "Krivulja manja od P-384"
+    assert pq.naslov_kriterija("greska_mjerenja", "en") == \
+        "Measurement failed"
+    assert "()" not in pq.naslov_kriterija("cert_istice", "hr")

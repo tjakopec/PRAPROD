@@ -2270,17 +2270,30 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
         pq_agregat = postkvantna_procjena.agregat(redovi, lang)
         slabe_html = ""
         if pq_agregat["slabe_tocke"]:
+            po_kriteriju = postkvantna_procjena.domene_po_kriteriju(
+                redovi, lang)
+
+            def podpanel(naslov, domene):
+                popis = "".join(f"<li>{e(d)}</li>" for d in domene)
+                return (f'<details class="pq-podpanel"><summary>'
+                        f'{e(naslov)}: <strong>{len(domene)}</strong>'
+                        f'</summary><p class="meta">'
+                        f'{e(i18n.t("pq_domene_kriterij", lang))}:</p>'
+                        f'<ul>{popis}</ul></details>')
+
+            ocjene_podpaneli = "".join(
+                podpanel(postkvantna_procjena.OCJENE[k][lang],
+                         po_kriteriju["ocjene"].get(k, []))
+                for k in pq_agregat["ocjene"])
             stavke = "".join(
-                f'<li>{e(postkvantna_procjena.NALAZI[x["kod"]][2 if lang == "hr" else 3][0].format(x=""))}: '
-                f'<strong>{x["n"]}</strong></li>'
+                podpanel(postkvantna_procjena.naslov_kriterija(
+                    x["kod"], lang),
+                    po_kriteriju["slabe_tocke"].get(x["kod"], []))
                 for x in pq_agregat["slabe_tocke"][:10])
-            ocjene_tekst = ", ".join(
-                f'{e(postkvantna_procjena.OCJENE[k][lang])}: {v}'
-                for k, v in pq_agregat["ocjene"].items())
             slabe_html = (f'<section class="panel"><h3>'
                           f'{e(i18n.t("pq_slabe_tocke", lang))}</h3>'
-                          f'<p>{e(i18n.t("pq_ocjene", lang))}: '
-                          f'{e(ocjene_tekst)}</p><ul>{stavke}</ul></section>')
+                          f'<p>{e(i18n.t("pq_ocjene", lang))}:</p>'
+                          f'{ocjene_podpaneli}{stavke}</section>')
         kartice = "".join(
             f'<div class="kartica-stat"><div class="veliki">{e(str(v))}</div>'
             f'<div class="naziv">{e(n)}</div></div>'

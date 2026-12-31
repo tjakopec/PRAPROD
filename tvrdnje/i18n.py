@@ -365,6 +365,8 @@ PRIJEVODI = {
     "pq_slabe_tocke": {"hr": "Najčešće slabe točke",
                        "en": "Most common weak points"},
     "pq_ocjene": {"hr": "Ocjene domena", "en": "Domain grades"},
+    "pq_domene_kriterij": {"hr": "Domene koje odgovaraju kriteriju",
+                           "en": "Domains matching this criterion"},
     "stat_id": {"hr": "ID zapisa", "en": "Record ID"},
     "stat_domena": {"hr": "Domena", "en": "Domain"},
     "stat_realurl": {"hr": "Konačni URL", "en": "Final URL"},

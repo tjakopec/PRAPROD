@@ -13,6 +13,7 @@ SLH-DSA), NIST IR 8547 (kvantno ranjivi algoritmi deprecated nakon
 rješenja, kripto-agilnost, popis kriptografskih ovisnosti).
 """
 import datetime
+import re
 
 IZVORI = {
     "nsa": "NSA/USG joint statement on post-quantum cryptography (2026)",
@@ -472,3 +473,30 @@ def agregat(mjerenja, lang="hr"):
     return {"ocjene": ocjene,
             "slabe_tocke": [{"kod": k, "n": n} for k, n in
                             sorted(slabe.items(), key=lambda x: -x[1])]}
+
+
+def naslov_kriterija(kod, lang="hr"):
+    """Naslov slabe točke bez vrijednosti (za agregatni popis):
+    prazne zagrade i viseći dvotočak/veznik se uklanjaju."""
+    naslov = NALAZI[kod][2 if lang == "hr" else 3][0].format(x="")
+    naslov = re.sub(r"\s*\(\s*(bitova|bits)?\s*\)", "", naslov)
+    naslov = re.sub(r"\s+", " ", naslov).strip().rstrip(":").strip()
+    naslov = re.sub(r"\s+(je|is)$", "", naslov)
+    return naslov
+
+
+def domene_po_kriteriju(mjerenja, lang="hr"):
+    """Popis domena po ocjeni i po slaboj točki (samo za prijavljeni
+    sustav; javni agregat i dalje nosi samo brojeve)."""
+    ocjene, slabe = {}, {}
+    for m in mjerenja:
+        naziv = m.get("hostname") or m.get("domainname") or ""
+        if not naziv:
+            continue
+        p = procjeni(m, lang)
+        ocjene.setdefault(p["ocjena"], set()).add(naziv)
+        for n in p["nalazi"]:
+            if n["razina"] in ("kriticno", "upozorenje"):
+                slabe.setdefault(n["kod"], set()).add(naziv)
+    return {"ocjene": {k: sorted(v) for k, v in ocjene.items()},
+            "slabe_tocke": {k: sorted(v) for k, v in slabe.items()}}
