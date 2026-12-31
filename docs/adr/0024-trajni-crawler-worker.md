@@ -1,4 +1,4 @@
-# ADR 0022: Trajni crawler worker vezan na aktivna pobiranja
+# ADR 0024: Trajni crawler worker vezan na aktivna pobiranja
 
 Datum: 2026-12-31. Odluka vlasnika.
 

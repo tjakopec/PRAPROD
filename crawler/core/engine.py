@@ -31,7 +31,14 @@ def stavi_u_red(conn, domena, naziv_vala, razine, kategorija="nepoznata",
 
     Vraća (crawling_id, crawling_domain_id, je_li_novi_posao).
     """
+    # Upisan smije biti i puni URL; u bazu ide goli host bez www.
     domena = domena.strip().lower()
+    if "://" in domena:
+        domena = domena.split("://", 1)[1]
+    domena = domena.split("/")[0].split("?")[0].split("#")[0]
+    domena = domena.split("@")[-1].split(":")[0].strip(".")
+    if domena.startswith("www."):
+        domena = domena[4:]
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO domains (domainname) VALUES (%s) "
@@ -262,7 +269,7 @@ def run_worker(max_jobs=0, crawling_domain_id=None, settings=None,
 
 def run_trajan_worker(poll_s=10, settings=None, max_ciklusa=0,
                       spavaj=time.sleep, obradi=None):
-    """Trajni worker: čeka poslove iz aktivnih pobiranja (ADR 0022).
+    """Trajni worker: čeka poslove iz aktivnih pobiranja (ADR 0024).
 
     Posao se uzima istim putem kao jednokratni worker, pa vrijede sva
     pravila reda: samo pobiranja sa statusom 'active' i uključenom

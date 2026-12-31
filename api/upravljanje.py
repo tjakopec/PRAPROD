@@ -53,6 +53,22 @@ def normaliziraj_opseg(opseg):
     return opseg if opseg in OPSEZI else "naslovnice"
 
 
+def normaliziraj_domenu(domena):
+    """Upisana domena ili URL -> goli host bez www (npr. ffos.unios.hr).
+
+    Vlasnik smije upisati i puni URL (https://www.ffos.unios.hr/);
+    bez normalizacije crawler bi gradio neispravan pocetni URL.
+    """
+    domena = str(domena or "").strip().lower()
+    if "://" in domena:
+        domena = domena.split("://", 1)[1]
+    domena = domena.split("/")[0].split("?")[0].split("#")[0]
+    domena = domena.split("@")[-1].split(":")[0].strip(".")
+    if domena.startswith("www."):
+        domena = domena[4:]
+    return domena
+
+
 def parsiraj_domene(tekst, naziv_datoteke=""):
     """Domene iz teksta, CSV-a ili JSON-a -> [(domena, kategorija)].
 
@@ -77,7 +93,7 @@ def parsiraj_domene(tekst, naziv_datoteke=""):
             else:
                 domena, kategorija = str(stavka), "nepoznata"
             if str(domena).strip():
-                rezultat.append((str(domena).strip(), str(kategorija)))
+                rezultat.append((normaliziraj_domenu(domena), str(kategorija)))
         return rezultat
     retci = [r for r in tekst.splitlines() if r.strip()]
     if retci and ("," in retci[0] or ";" in retci[0]):
@@ -99,9 +115,11 @@ def parsiraj_domene(tekst, naziv_datoteke=""):
             else:
                 domena = red[0]
                 kategorija = red[1] if len(red) > 1 else "nepoznata"
-            rezultat.append((domena.strip(), kategorija.strip() or "nepoznata"))
+            rezultat.append((normaliziraj_domenu(domena),
+                             kategorija.strip() or "nepoznata"))
         return rezultat
-    return [(r.strip(), "nepoznata") for r in retci]
+    return [(normaliziraj_domenu(r), "nepoznata") for r in retci
+            if normaliziraj_domenu(r)]
 STATUSI_POSLA = ("queued", "running", "paused", "done", "failed",
                  "blocked_robots", "skipped", "cancelled")
 
@@ -466,7 +484,7 @@ def import_domains_parovi(conn, wave_id, parovi, source="uvoz",
     uvezeno = preskoceno = 0
     with conn.cursor() as cur:
         for sirovo, category in parovi:
-            domena = (sirovo or "").strip().lower().removeprefix("www.")
+            domena = normaliziraj_domenu(sirovo)
             if not domena or "." not in domena:
                 preskoceno += 1
                 continue

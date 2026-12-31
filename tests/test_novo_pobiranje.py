@@ -127,3 +127,13 @@ def test_unosna_polja_veci_stil():
     assert "input,select,textarea{font:inherit;font-size:1.15rem" in app
     assert "min-height:3.4rem" in app
     assert 'dijelovi == ["podaci", "novo"]' in app
+
+
+def test_domena_upisana_kao_url_normalizira_se():
+    assert api.normaliziraj_domenu("https://www.ffos.unios.hr/") == \
+        "ffos.unios.hr"
+    assert api.parsiraj_domene("https://www.ffos.unios.hr/\n") == [
+        ("ffos.unios.hr", "nepoznata")]
+    assert api.parsiraj_domene(
+        "domena,kategorija\nhttp://www.primjer.hr/stranica,skola", "x.csv") == [
+        ("primjer.hr", "skola")]

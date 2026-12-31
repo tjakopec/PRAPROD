@@ -1,5 +1,5 @@
 [Unit]
-Description=PRAPROD trajni crawler worker %i (aktivna pobiranja, ADR 0022)
+Description=PRAPROD trajni crawler worker %i (aktivna pobiranja, ADR 0024)
 After=network-online.target postgresql.service
 Wants=network-online.target
 

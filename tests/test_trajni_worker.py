@@ -1,4 +1,4 @@
-"""Trajni crawler worker (ADR 0022): ceka aktivna pobiranja, ne gasi se."""
+"""Trajni crawler worker (ADR 0024): ceka aktivna pobiranja, ne gasi se."""
 import os
 import sys
 from types import SimpleNamespace

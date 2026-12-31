@@ -46,7 +46,7 @@ set -a; . /etc/praprod/praprod.env; set +a   # DATABASE_URL, bez ispisa tajne
 /opt/praprod/venv/bin/python main.py --worker --max-jobs 1
 ```
 
-Trajni worker (ADR 0022) radi kao systemd predložak
+Trajni worker (ADR 0024) radi kao systemd predložak
 `ops/systemd/praprod-crawler@.service` (instance 1–4): uzima poslove
 samo aktivnih pobiranja s uključenom vrstom Pobiranje, poštuje pauzu
 i razinu, a na praznom redu čeka 10 s. Instalacija na ffosaiju:
