@@ -68,3 +68,12 @@ ručno i tek nakon provjere da u novim tablicama nema podataka, npr.:
 ```
 
 Ekstenzija `vector` se ne uklanja (koriste je i budući embeddingi).
+
+## 017_velicina_brisanje_datoteka.sql
+
+- `page.file_deleted_at`, `page_resource.file_deleted_at`: naznaka da je
+  fizička datoteka obrisana nakon obrade (ADR 0043); putanja, veličina
+  i hash ostaju kao metapodaci. Slike i snimke se ne brišu.
+- `crawling.claims_generated_at`: faza tvrdnji pobiranja završena.
+- Dopuna veličine resursa/dokumenata iz drugog stupca i iz
+  `Content-Length` zaglavlja; `document_text.char_count` iz teksta.

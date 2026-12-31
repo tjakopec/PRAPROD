@@ -40,6 +40,14 @@ BFS pobiranje domena iz reda poslova u bazi. Standardna biblioteka +
   .hr poveznice (npr. ffos.hr uz ffos.unios.hr); poddomene aliasa
   ulaze u isto pobiranje, više aliasa je dopušteno, a isti sadržaj
   ne pobire se dvaput (konačni URL + hash preko cijelog pobiranja).
+- Veličina stranice/resursa/dokumenta bilježi se kao metapodatak
+  (`html_bytes`, `file_size_bytes`/`content_length_bytes`, kod prevelike
+  datoteke iz `Content-Length`). Nakon završenog pobiranja i obrade
+  (embedding, OCR/vision, tvrdnje, tehnologije/W3C ako su uključene)
+  trajni worker `praprod-brisanje-datoteka`
+  (`scripts/brisanje_datoteka.py`, ADR 0043) briše datoteke
+  dokumenata, stranica i resursa uz naznaku `file_deleted_at` u bazi;
+  slike i snimke zaslona ostaju.
 - Dnevni puls početnih stranica (`praprod_snapshot`) ostaje odvojen i
   ovaj crawler ga ne dira.
 

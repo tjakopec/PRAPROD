@@ -353,6 +353,10 @@ def tvrdnja_za_dokument(conn, pr_id, url, dt_id):
             "text_chunk_id, evidence_text) VALUES (%s,%s,%s,%s)",
             (claim_id, dt_id, chunk[0],
              "vision-ocr: tekst dobiven vision/OCR modelom"))
+        # Faza tvrdnji pobiranja (ADR 0043): brisanje datoteka čeka je.
+        cur.execute(
+            "UPDATE crawling SET claims_generated_at = CURRENT_TIMESTAMP "
+            "WHERE id = %s", (red[0],))
     conn.commit()
     return True
 
@@ -432,11 +436,24 @@ def obradi_batch(args):
                     continue
                 try:
                     if local_path:
+                        # Veličina i hash su metapodaci (ADR 0043);
+                        # ponovno preuzeta datoteka više nije obrisana.
+                        velicina = (os.path.getsize(local_path)
+                                    if os.path.isfile(local_path) else None)
+                        otisak = os.path.splitext(
+                            os.path.basename(local_path))[0]
                         with conn.cursor() as cur:
                             cur.execute(
-                                "UPDATE page_resource SET local_path = %s "
-                                "WHERE id = %s AND local_path IS NULL",
-                                (local_path, pr_id))
+                                "UPDATE page_resource SET local_path = %s, "
+                                "file_size_bytes = coalesce(%s, "
+                                "file_size_bytes), content_length_bytes = "
+                                "coalesce(%s, content_length_bytes), "
+                                "content_hash_sha256 = coalesce(%s, "
+                                "content_hash_sha256), "
+                                "file_deleted_at = NULL WHERE id = %s",
+                                (local_path, velicina, velicina,
+                                 otisak if len(otisak) == 64 else None,
+                                 pr_id))
                         conn.commit()
                     if status != "ok":
                         statistika[status.replace("-", "_")] = \

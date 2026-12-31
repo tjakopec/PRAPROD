@@ -17,8 +17,10 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   primjena kao postgres, rola `praprod` za aplikaciju. `praprod_snapshot`
   je arhiva dnevnog pulsa — ne dira se, dnevni puls ostaje.
 - **Pobiranje**: robots.txt + 2 s/host, anonimizacija prije pohrane,
-  sirovi HTML i datoteke uvijek na disk (content-addressed), dokumenti
-  se preuzimaju bez obzira na razinu i domenu, deduplikacija resursa
+  sirovi HTML i datoteke uvijek na disk (content-addressed); nakon
+  embeddinga, OCR-a i tvrdnji datoteke dokumenata/stranica/resursa
+  brišu se uz naznaku u bazi, slike i snimke ostaju (ADR 0043).
+  Dokumenti se preuzimaju bez obzira na razinu i domenu, deduplikacija resursa
   unutar vala, red poslova sa statusima i pauzom/otkazivanjem iz sučelja.
 - **Upravljanje, ne samo pregled**: svaki ekran mora podržati radnju
   (CRUD, pokretanje/pauza, uvoz), search/filter/pagination; API u

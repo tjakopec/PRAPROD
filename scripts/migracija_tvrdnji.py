@@ -102,6 +102,10 @@ def migriraj(conn, tvrdnje, odgovori):
         cur.execute(
             "UPDATE claim SET status = 'answered' WHERE id IN "
             "(SELECT claim_id FROM claim_answer)")
+        # Faza tvrdnji pobiranja (ADR 0043).
+        cur.execute(
+            "UPDATE crawling SET claims_generated_at = CURRENT_TIMESTAMP "
+            "WHERE id IN (SELECT DISTINCT crawling_id FROM claim)")
     conn.commit()
     return statistika
 

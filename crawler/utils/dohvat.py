@@ -22,6 +22,18 @@ class Odgovor:
     def content_type(self):
         return self.headers.get("Content-Type", "")
 
+    @property
+    def velicina(self):
+        """Veličina odgovora u bajtovima (metapodatak, ADR 0043):
+        Content-Length zaglavlje, inače stvarna duljina tijela."""
+        for kljuc, vrijednost in self.headers.items():
+            if kljuc.lower() == "content-length":
+                try:
+                    return int(vrijednost)
+                except (TypeError, ValueError):
+                    break
+        return None if self.prevelik else len(self.sadrzaj)
+
 
 def dohvati(url, user_agent, timeout_s=30.0, max_bytes=None):
     """GET s ograničenjem veličine. HTTP greške vraćaju status i tijelo."""

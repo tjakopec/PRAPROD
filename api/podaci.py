@@ -138,6 +138,7 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         "  JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
         "  WHERE cd.crawling_id = ANY(%s) "
         "    AND coalesce(p.html_local_path, '') <> '' "
+        "    AND p.file_deleted_at IS NULL "
         "  GROUP BY cd.crawling_id, p.html_local_path "
         "  UNION ALL "
         "  SELECT cd.crawling_id, r.local_path, max(r.file_size_bytes) "
@@ -145,6 +146,7 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         "  JOIN crawling_domain cd ON cd.id = r.crawling_domain_id "
         "  WHERE cd.crawling_id = ANY(%s) "
         "    AND coalesce(r.local_path, '') <> '' "
+        "    AND r.file_deleted_at IS NULL "
         "  GROUP BY cd.crawling_id, r.local_path "
         "  UNION ALL "
         "  SELECT cd.crawling_id, s.datoteka, max(s.velicina) "
@@ -330,6 +332,7 @@ def get_page(conn, page_id):
         "SELECT p.id, p.crawling_domain_id, p.url, p.final_url, p.title, "
         "p.meta_description, p.level, p.status_code, p.content_type, p.lang, "
         "p.html_bytes, p.html_dom_element_count, p.timestamp, p.remarks, "
+        "p.file_deleted_at, "
         "p.screenshot_path, cd.crawling_id, c.name AS pobiranje, "
         "d.domainname, cd.realurl, cd.is_subdomain, cd.server_header, "
         "(SELECT count(*) FROM page_resource r WHERE r.page_id = p.id "
@@ -424,7 +427,8 @@ def list_page_documents(conn, page_id, search="", page=1,
         parametri.append(f"%{search}%")
     sql = (
         "SELECT r.id, r.resource_url, r.file_type, r.file_size_bytes, "
-        "r.status_code, dt.status AS tekst_status, dt.char_count "
+        "r.status_code, r.file_deleted_at, dt.status AS tekst_status, "
+        "dt.char_count "
         "FROM page_resource r "
         "LEFT JOIN LATERAL (SELECT * FROM document_text dt "
         "  WHERE dt.page_resource_id = r.id ORDER BY dt.id DESC LIMIT 1) dt "
@@ -442,7 +446,8 @@ def list_page_resources(conn, page_id, search="", page=1,
         parametri.append(f"%{search}%")
     sql = (
         "SELECT r.id, r.resource_url, r.resource_type, r.file_type, "
-        "r.file_size_bytes, r.status_code, r.is_document "
+        "r.file_size_bytes, r.status_code, r.is_document, "
+        "r.file_deleted_at "
         "FROM page_resource r "
         f"WHERE {' AND '.join(uvjeti)} ORDER BY r.resource_url, r.id")
     return _popis(conn, sql, parametri, page, per_page)

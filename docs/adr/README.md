@@ -14,4 +14,5 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0009 EU vidljivost i Knjiga grafičkih standarda
 - 0010 W3C valjanost lokalnim validatorom, svaka greška u bazi
 - 0011 Postkvantna spremnost servera domena (MLKEM proba)
+- 0043 Veličina kao metapodatak i brisanje datoteka nakon obrade
 - 0049 Postkvantna spremnost kao vrsta posla pobiranja; checkbox u redu labele

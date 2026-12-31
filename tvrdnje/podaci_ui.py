@@ -700,7 +700,9 @@ def prikazi_stranicu(par, lang, stranica, dokumenti, resursi=None):
         _redak(i18n.t("status", lang),
                e(str(stranica["status_code"] or "—"))),
         _redak(i18n.t("velicina", lang),
-               e(velicina(stranica.get("html_bytes"), lang))),
+               e(velicina(stranica.get("html_bytes"), lang))
+               + (f' · {e(i18n.t("datoteka_obrisana", lang))}'
+                  if stranica.get("file_deleted_at") else "")),
         _redak(i18n.t("razina", lang), e(str(stranica["level"]))),
         _redak(i18n.t("jezik_stranice", lang), e(stranica.get("lang") or "—")),
         _redak(i18n.t("podaci_tehnologije", lang), tech),
@@ -723,7 +725,10 @@ def prikazi_stranicu(par, lang, stranica, dokumenti, resursi=None):
             f'<td>{e(d["file_type"] or "")}</td>'
             f'<td>{e(velicina(d.get("file_size_bytes"), lang))}</td>'
             f'<td>{e(d.get("tekst_status") or "—")} '
-            f'({broj(d.get("char_count"), lang)} {i18n.t("znakova", lang)})</td></tr>')
+            f'({broj(d.get("char_count"), lang)} {i18n.t("znakova", lang)})'
+            + (f' · {e(i18n.t("datoteka_obrisana", lang))}'
+               if d.get("file_deleted_at") else "")
+            + '</td></tr>')
     panel_dokumenti = f"""<details class="panel" open>
 <summary><h2 style="display:inline">{i18n.t("podaci_dokumenti", lang)} ({broj(dokumenti["total"], lang)})</h2></summary>
 {_filtri(putanja, [("q", i18n.t("podaci_pretraga_dokumenta", lang),
@@ -743,7 +748,10 @@ def prikazi_stranicu(par, lang, stranica, dokumenti, resursi=None):
             f'<td>{e(r.get("resource_type") or "")}</td>'
             f'<td>{e(r.get("file_type") or "")}</td>'
             f'<td>{e(velicina(r.get("file_size_bytes"), lang))}</td>'
-            f'<td>{e(str(r.get("status_code") or "—"))}</td></tr>')
+            f'<td>{e(str(r.get("status_code") or "—"))}'
+            + (f' · {e(i18n.t("datoteka_obrisana", lang))}'
+               if r.get("file_deleted_at") else "")
+            + '</td></tr>')
     panel_resursi = f"""<details class="panel" id="resursi" open>
 <summary><h2 style="display:inline">{i18n.t("podaci_resursi", lang)} ({broj(resursi["total"], lang)})</h2></summary>
 {_filtri(putanja, [("rq", i18n.t("podaci_pretraga_resursa", lang),

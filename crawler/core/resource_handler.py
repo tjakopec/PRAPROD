@@ -96,7 +96,8 @@ def process_and_save_resource(conn, cur, crawling_domain_id, page_id,
         "content_hash_sha256, local_path, status_code, response_headers_jsonb, "
         "content_modified_at, is_document FROM page_resource "
         "WHERE crawling_domain_id = %s AND resource_url = %s "
-        "AND local_path IS NOT NULL ORDER BY id LIMIT 1",
+        "AND local_path IS NOT NULL AND file_deleted_at IS NULL "
+        "ORDER BY id LIMIT 1",
         (crawling_domain_id, resource_url))
     postojeci = cur.fetchone()
     if postojeci:
@@ -168,8 +169,7 @@ def process_and_save_resource(conn, cur, crawling_domain_id, page_id,
         "CURRENT_TIMESTAMP) ON CONFLICT (page_id, resource_url) DO NOTHING "
         "RETURNING id",
         (page_id, crawling_domain_id, resource_url, vrsta, ext,
-         len(odg.sadrzaj) if not odg.prevelik else None, mime,
-         len(odg.sadrzaj) if not odg.prevelik else None, otisak, putanja,
+         odg.velicina, mime, odg.velicina, otisak, putanja,
          odg.status, json.dumps(odg.headers), parse_http_date(odg.headers),
          dokument, napomena))
     red = cur.fetchone()
