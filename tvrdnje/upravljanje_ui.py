@@ -400,31 +400,286 @@ def ekran_rag(par, lang, pobiranje_id=None):
 {tijelo}"""
 
 
+def _srv_broj(v, dec=1):
+    try:
+        return f"{float(v):.{dec}f}".replace(".", ",")
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _srv_velicina(b):
+    """Bajtovi u čitljivu veličinu (GiB/TiB…), — kad nema podatka."""
+    try:
+        b = float(b)
+    except (TypeError, ValueError):
+        return "—"
+    for jedinica in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if abs(b) < 1024 or jedinica == "TiB":
+            return f"{_srv_broj(b, 0 if jedinica == 'B' else 1)} {jedinica}"
+        b /= 1024
+    return "—"
+
+
+def _srv_postotak(dio, ukupno):
+    try:
+        return round(100.0 * float(dio) / float(ukupno), 1) if ukupno else None
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def _srv_traka(postotak, lang, oznaka=""):
+    """Traka zauzeća: zelena < 70 %, upozorenje 70–90 %, crvena > 90 %."""
+    if postotak is None:
+        return f'<span class="meta">{i18n.t("srv_nema_podatka", lang)}</span>'
+    p = max(0.0, min(100.0, float(postotak)))
+    klasa = "srv-ok" if p < 70 else ("srv-upozorenje" if p <= 90 else "srv-lose")
+    return (f'<div class="srv-traka" role="img" '
+            f'aria-label="{e(oznaka)} {_srv_broj(p)}%">'
+            f'<div class="{klasa}" style="width:{p:.1f}%"></div></div>')
+
+
+def _srv_kartica(naziv, vrijednost, detalj, postotak, lang):
+    return (f'<div class="kartica-stat srv-kartica">'
+            f'<div class="naziv">{e(naziv)}</div>'
+            f'<div class="veliki">{e(vrijednost)}</div>'
+            f'{_srv_traka(postotak, lang, naziv)}'
+            f'<div class="meta">{e(detalj)}</div></div>')
+
+
+def _srv_red(oznaka, vrijednost):
+    return (f'<div class="srv-red"><span>{e(oznaka)}</span>'
+            f'<strong>{e(vrijednost)}</strong></div>')
+
+
+def _srv_panel(naslov, tijelo):
+    return f'<section class="panel srv-panel"><h2>{e(naslov)}</h2>{tijelo}</section>'
+
+
+def _srv_uptime(sekunde, lang):
+    try:
+        s = int(sekunde)
+    except (TypeError, ValueError):
+        return "—"
+    d, s = divmod(s, 86400)
+    h, s = divmod(s, 3600)
+    m = s // 60
+    dijelovi = []
+    if d:
+        dijelovi.append(f'{d} {i18n.t("srv_dana", lang)}')
+    if h or d:
+        dijelovi.append(f"{h} h")
+    dijelovi.append(f"{m} min")
+    return " ".join(dijelovi)
+
+
+def _srv_json(v, zadano):
+    if isinstance(v, str):
+        try:
+            return json.loads(v)
+        except ValueError:
+            return zadano
+    return v if isinstance(v, type(zadano)) else zadano
+
+
+def prikaz_posluzitelja(zadnje, povijest, par, lang):
+    """Poslužitelj (ADR 0047): sažetak gore, cjeline u panelima.
+
+    Prije su se ispisivali sirovi ključevi i JSON zadnjeg mjerenja;
+    sada su podaci grupirani (CPU/RAM, disk, GPU, AI, servisi, mreža)
+    s trakama zauzeća, a povijest je tablica po 10 mjerenja.
+    """
+    t = lambda k: i18n.t(k, lang)  # noqa: E731
+    if not zadnje:
+        return (f'<h1>{t("nav_posluzitelj")}</h1>'
+                f'<section class="panel"><p>{t("srv_nema_mjerenja")}</p>'
+                f'</section>')
+    disk = _srv_json(zadnje.get("disk"), {})
+    particije = disk.get("particije") or []
+    direktoriji = disk.get("direktoriji") or []
+    gpu = _srv_json(zadnje.get("gpu"), [])
+    modeli = _srv_json(zadnje.get("models"), {})
+    aktivnost = _srv_json(zadnje.get("ai_activity"), {})
+    servisi = _srv_json(zadnje.get("services"), {})
+    cron = _srv_json(zadnje.get("cron"), [])
+    mreza = _srv_json(zadnje.get("network"), {})
+
+    cpu = zadnje.get("cpu_percent")
+    ram_p = _srv_postotak(zadnje.get("ram_used_bytes"),
+                          zadnje.get("ram_total_bytes"))
+    glavna = next((x for x in particije if x.get("mount") == "/"), None) or         max(particije, key=lambda x: x.get("total") or 0, default=None)
+    gpu_util = [g["util_percent"] for g in gpu
+                if isinstance(g, dict) and g.get("util_percent") is not None]
+    gpu_p = round(sum(gpu_util) / len(gpu_util), 1) if gpu_util else None
+    aktivnih = sum(1 for v in servisi.values() if v == "active")
+
+    kartice = "".join([
+        _srv_kartica("CPU", f"{_srv_broj(cpu)} %",
+                     f'{t("srv_load")} {_srv_broj(zadnje.get("load1"), 2)} / '
+                     f'{_srv_broj(zadnje.get("load5"), 2)} / '
+                     f'{_srv_broj(zadnje.get("load15"), 2)}', cpu, lang),
+        _srv_kartica("RAM", f"{_srv_broj(ram_p)} %",
+                     f'{_srv_velicina(zadnje.get("ram_used_bytes"))} / '
+                     f'{_srv_velicina(zadnje.get("ram_total_bytes"))}',
+                     ram_p, lang),
+        _srv_kartica(t("srv_disk"),
+                     f'{_srv_broj(glavna.get("percent"))} %' if glavna else "—",
+                     (f'{glavna.get("mount", "")} · '
+                      f'{_srv_velicina(glavna.get("used"))} / '
+                      f'{_srv_velicina(glavna.get("total"))} · '
+                      f'{t("srv_slobodno")} {_srv_velicina(glavna.get("free"))}'
+                      if glavna else t("srv_nema_podatka")),
+                     glavna.get("percent") if glavna else None, lang),
+        _srv_kartica("GPU", f"{_srv_broj(gpu_p)} %",
+                     f'{len(gpu)} × GPU' if gpu else t("srv_nema_podatka"),
+                     gpu_p, lang),
+        _srv_kartica(t("srv_servisi"), f"{aktivnih}/{len(servisi)}",
+                     t("srv_servisi_aktivni"),
+                     _srv_postotak(aktivnih, len(servisi)), lang),
+    ])
+
+    cpu_ram = "".join([
+        _srv_red("CPU", f"{_srv_broj(cpu)} %"),
+        _srv_traka(cpu, lang, "CPU"),
+        _srv_red(t("srv_load") + " 1 / 5 / 15 min",
+                 f'{_srv_broj(zadnje.get("load1"), 2)} / '
+                 f'{_srv_broj(zadnje.get("load5"), 2)} / '
+                 f'{_srv_broj(zadnje.get("load15"), 2)}'),
+        _srv_red("RAM", f'{_srv_velicina(zadnje.get("ram_used_bytes"))} / '
+                        f'{_srv_velicina(zadnje.get("ram_total_bytes"))} '
+                        f'({_srv_broj(ram_p)} %)'),
+        _srv_traka(ram_p, lang, "RAM"),
+        _srv_red("Swap", f'{_srv_velicina(zadnje.get("swap_used_bytes"))} / '
+                         f'{_srv_velicina(zadnje.get("swap_total_bytes"))}'),
+        _srv_red(t("srv_uptime"), _srv_uptime(zadnje.get("uptime_s"), lang)),
+    ])
+
+    redovi_part = "".join(
+        f'<tr><td class="mono">{e(x.get("mount", ""))}</td>'
+        f'<td class="broj">{_srv_velicina(x.get("used"))}</td>'
+        f'<td class="broj">{_srv_velicina(x.get("total"))}</td>'
+        f'<td class="broj">{_srv_velicina(x.get("free"))}</td>'
+        f'<td class="srv-celija-traka">{_srv_traka(x.get("percent"), lang, x.get("mount", ""))}'
+        f'<span class="meta">{_srv_broj(x.get("percent"))} %</span></td></tr>'
+        for x in particije)
+    redovi_dir = "".join(
+        f'<tr><td class="mono">{e(x.get("path", ""))}</td>'
+        f'<td class="broj">{_srv_velicina(x.get("bytes"))}</td>'
+        f'<td class="broj">{e(x.get("files", "—"))}</td></tr>'
+        for x in sorted(direktoriji, key=lambda x: -(x.get("bytes") or 0)))
+    disk_tijelo = (
+        _tablica([t("srv_particija"), t("srv_zauzeto"), t("srv_ukupno"),
+                  t("srv_slobodno"), "%"],
+                 [redovi_part] if redovi_part else [])
+        + (f'<h3>{t("srv_direktoriji")}</h3>' + _tablica(
+            [t("srv_direktorij"), t("velicina"), t("srv_datoteka")],
+            [redovi_dir]) if redovi_dir else ""))
+
+    if gpu:
+        gpu_tijelo = "".join(
+            f'<div class="srv-gpu"><h3>GPU {e(g.get("index", ""))} · '
+            f'{e(g.get("name", ""))}</h3>'
+            + _srv_red(t("srv_iskoristenost"),
+                       f'{_srv_broj(g.get("util_percent"), 0)} %')
+            + _srv_traka(g.get("util_percent"), lang, "GPU")
+            + _srv_red("VRAM",
+                       f'{_srv_broj((g.get("vram_used_mib") or 0) / 1024)} / '
+                       f'{_srv_broj((g.get("vram_total_mib") or 0) / 1024)} GiB')
+            + _srv_traka(_srv_postotak(g.get("vram_used_mib"),
+                                       g.get("vram_total_mib")), lang, "VRAM")
+            + _srv_red(t("srv_temperatura"),
+                       f'{_srv_broj(g.get("temp_c"), 0)} °C')
+            + _srv_red(t("srv_snaga"), f'{_srv_broj(g.get("power_w"), 0)} W')
+            + "</div>" for g in gpu if isinstance(g, dict))
+    else:
+        gpu_tijelo = f'<p class="meta">{t("srv_nema_podatka")}</p>'
+
+    ucitani = modeli.get("ollama_ucitani") or []
+    dostupni = modeli.get("ollama_dostupni") or []
+    ai_redovi = [_srv_red("vLLM", ", ".join(modeli.get("vllm") or []) or "—"),
+                 _srv_red(t("srv_ollama_ucitani"),
+                          ", ".join(
+                              f'{m.get("name", "")} '
+                              f'({_srv_velicina(m.get("size_vram"))})'
+                              for m in ucitani) or "—"),
+                 _srv_red(t("srv_zahtjevi_tijeku"),
+                          _srv_broj(aktivnost.get("vllm_zahtjevi_u_tijeku"), 0)),
+                 _srv_red(t("srv_zahtjevi_red"),
+                          _srv_broj(aktivnost.get("vllm_zahtjevi_u_redu"), 0))]
+    if dostupni:
+        ai_redovi.append(
+            f'<details><summary>{t("srv_ollama_dostupni")} '
+            f'({len(dostupni)})</summary><p class="meta">'
+            f'{e(", ".join(dostupni))}</p></details>')
+    for kljuc in ("ollama_greska", "vllm_greska"):
+        if modeli.get(kljuc):
+            ai_redovi.append(f'<p class="greska">{e(modeli[kljuc])}</p>')
+
+    servisi_tijelo = "".join(
+        f'<div class="srv-red"><span class="mono">{e(ime)}</span>'
+        f'<span class="status-oznaka '
+        f'{"s-tocno" if stanje == "active" else "s-netocno"}">'
+        f'{e(t("srv_aktivan") if stanje == "active" else stanje)}</span></div>'
+        for ime, stanje in sorted(servisi.items())) or         f'<p class="meta">{t("srv_nema_podatka")}</p>'
+
+    sucelja = mreza.get("sucelja") or []
+    mreza_tijelo = _tablica(
+        [t("srv_sucelje"), t("srv_primljeno"), t("srv_poslano")],
+        ["".join(f'<tr><td class="mono">{e(x.get("name", ""))}</td>'
+                 f'<td class="broj">{_srv_velicina(x.get("rx_bytes"))}</td>'
+                 f'<td class="broj">{_srv_velicina(x.get("tx_bytes"))}</td></tr>'
+                 for x in sucelja)] if sucelja else [])
+    if cron:
+        mreza_tijelo += (
+            f'<details><summary>cron ({len(cron)})</summary>'
+            + "".join(f'<p class="meta mono">{e(c.get("izvor", ""))}: '
+                      f'{e(c.get("linija", ""))}</p>'
+                      for c in cron if isinstance(c, dict))
+            + "</details>")
+
+    def povijest_red(m):
+        m_disk = _srv_json(m.get("disk"), {})
+        m_part = m_disk.get("particije") or []
+        m_glavna = next((x for x in m_part if x.get("mount") == "/"), None) or             max(m_part, key=lambda x: x.get("total") or 0, default=None)
+        m_gpu = [g["util_percent"] for g in _srv_json(m.get("gpu"), [])
+                 if isinstance(g, dict) and g.get("util_percent") is not None]
+        return (f'<tr><td>{e(str(m.get("measured_at", ""))[:16])}</td>'
+                f'<td class="broj">{_srv_broj(m.get("cpu_percent"))}</td>'
+                f'<td class="broj">{_srv_broj(_srv_postotak(m.get("ram_used_bytes"), m.get("ram_total_bytes")))}</td>'
+                f'<td class="broj">{_srv_broj(m.get("load1"), 2)}</td>'
+                f'<td class="broj">{_srv_broj(m_glavna.get("percent")) if m_glavna else "—"}</td>'
+                f'<td class="broj">{_srv_broj(sum(m_gpu) / len(m_gpu)) if m_gpu else "—"}</td></tr>')
+
+    povijest_tijelo = _tablica(
+        [t("mjerenje"), "CPU %", "RAM %", "load 1",
+         t("srv_disk") + " %", "GPU %"],
+        ["".join(povijest_red(m) for m in povijest["items"])]
+        if povijest["items"] else [])
+
+    return f"""<h1>{t("nav_posluzitelj")}</h1>
+<p class="meta"><strong>{e(zadnje.get("hostname", ""))}</strong> ·
+{t("srv_zadnje_mjerenje")}: {e(str(zadnje.get("measured_at", ""))[:16])} ·
+{t("srv_uptime")}: {_srv_uptime(zadnje.get("uptime_s"), lang)}</p>
+<div class="kartice srv-kartice">{kartice}</div>
+<div class="srv-mreza">
+{_srv_panel(t("srv_cpu_ram"), cpu_ram)}
+{_srv_panel(t("srv_disk"), disk_tijelo)}
+{_srv_panel("GPU", gpu_tijelo)}
+{_srv_panel(t("srv_ai"), "".join(ai_redovi))}
+{_srv_panel(t("srv_servisi"), servisi_tijelo)}
+{_srv_panel(t("srv_mreza"), mreza_tijelo)}
+</div>
+<section class="panel srv-panel"><h2>{t("posluzitelj_povijest")}</h2>
+{povijest_tijelo}
+{_stranicenje(par, povijest, "/posluzitelj", lang)}</section>
+<script>setTimeout(function(){{location.reload();}},60000);</script>"""
+
+
 def ekran_posluzitelj(par, lang, pobiranje_id=None):
     with _spoji() as conn:
         zadnje = api.latest_server_metric(conn) or {}
         povijest = api.list_server_metrics(conn, page=int(par.get("page", 1) or 1),
-                                           per_page=50)
-    def vrijednost(k):
-        v = zadnje.get(k)
-        return e(json.dumps(v, ensure_ascii=False)[:600] if isinstance(v, (dict, list))
-                 else str(v if v is not None else ""))
-    kljucevi = [k for k in zadnje if k not in ("id",)]
-    kartice = "".join(
-        f'<div class="kartica-stat"><div class="naziv">{e(k)}</div>'
-        f'<div>{vrijednost(k)}</div></div>' for k in kljucevi[:14])
-    redovi = [f'<tr><td>{e(str(m.get("measured_at", ""))[:16])}</td>'
-              f'<td>{e(str(m.get("cpu_percent", "")))}</td>'
-              f'<td>{round((m.get("ram_used_bytes") or 0)/2**30,1)} GiB</td>'
-              f'<td>{e(str(m.get("load1", "")))}</td></tr>'
-              for m in povijest["items"]]
-    return f"""<h1>{i18n.t("nav_posluzitelj", lang)}</h1>
-<h2>{i18n.t("posluzitelj_uzivo", lang)}</h2>
-<div class="kartice">{kartice}</div>
-<h2>{i18n.t("posluzitelj_povijest", lang)}</h2>
-{_tablica([i18n.t("mjerenje", lang), "CPU %", "RAM", "load"], redovi)}
-{_stranicenje(par, povijest, "/posluzitelj", lang)}
-<script>setTimeout(function(){{location.reload();}},60000);</script>"""
+                                           per_page=10)
+    return prikaz_posluzitelja(zadnje, povijest, par, lang)
 
 
 def ekran_sifrarnici(par, lang, pobiranje_id=None):
