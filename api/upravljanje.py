@@ -193,10 +193,31 @@ def create_wave(conn, name, levels=1, description=None, actor="sustav",
     return rezultat
 
 
+STATUSI_UREDANJA = ("draft", "paused")
+
+
+def provjeri_uredanje(status):
+    """Podaci pobiranja mijenjaju se samo kad je zaustavljeno (pauzirano)
+    ili u nacrtu; aktivno i završeno ne (odluka vlasnika 2026-12-31)."""
+    if status not in STATUSI_UREDANJA:
+        raise ValueError("podaci pobiranja mogu se mijenjati samo kad je "
+                         "pauzirano ili u nacrtu; prvo ga pauzirajte")
+
+
+def _status_pobiranja(cur, wave_id):
+    cur.execute("SELECT status FROM crawling WHERE id = %s", (wave_id,))
+    red = cur.fetchone()
+    if not red:
+        raise ValueError("pobiranje ne postoji")
+    return red[0]
+
+
 def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
                   lighthouse_opseg="naslovnice", actor="sustav"):
     """Naknadno uključivanje/isključivanje vrsta poslova pobiranja."""
     vrste = normaliziraj_vrste(vrste)
+    with conn.cursor() as cur:
+        provjeri_uredanje(_status_pobiranja(cur, wave_id))
     postavke = ", ".join(f"{VRSTE_POSLOVA[k]} = %s" for k in VRSTE_POSLOVA)
     with conn.cursor() as cur:
         cur.execute(
@@ -212,8 +233,38 @@ def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
     return {"id": wave_id, "vrste": vrste, "izmijenjeno": izmijenjeno}
 
 
+def uredi_wave(conn, wave_id, name, levels, description, vrste,
+               snimke_opseg="naslovnice", lighthouse_opseg="naslovnice",
+               actor="sustav"):
+    """Promjena podataka pobiranja (naziv, opis, razine, vrste poslova i
+    opsezi) u jednoj izmjeni; samo pauzirano ili nacrt (ADR 0021)."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("naziv pobiranja ne smije biti prazan")
+    levels = max(1, min(6, int(levels or 1)))
+    vrste = normaliziraj_vrste(vrste)
+    postavke = ", ".join(f"{VRSTE_POSLOVA[k]} = %s" for k in VRSTE_POSLOVA)
+    with conn.cursor() as cur:
+        provjeri_uredanje(_status_pobiranja(cur, wave_id))
+        cur.execute(
+            "UPDATE crawling SET name = %s, description = %s, "
+            f"levels_crawling = %s, {postavke}, screenshot_scope = %s, "
+            "lighthouse_scope = %s WHERE id = %s",
+            (name, description or None, levels,
+             *(vrste[k] for k in VRSTE_POSLOVA),
+             normaliziraj_opseg(snimke_opseg),
+             normaliziraj_opseg(lighthouse_opseg), wave_id))
+        _log(cur, actor, "uredi", "crawling", wave_id,
+             {"name": name, "razine": levels, "vrste": vrste})
+        izmijenjeno = cur.rowcount
+    conn.commit()
+    return {"id": wave_id, "izmijenjeno": izmijenjeno}
+
+
 def update_wave(conn, wave_id, name=None, levels=None, description=None,
                 actor="sustav"):
+    with conn.cursor() as cur:
+        provjeri_uredanje(_status_pobiranja(cur, wave_id))
     polja, parametri = [], []
     for stupac, vrijednost in (("name", name), ("levels_crawling", levels),
                                ("description", description)):

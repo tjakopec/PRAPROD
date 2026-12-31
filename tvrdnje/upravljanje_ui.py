@@ -369,6 +369,14 @@ def obradi_akciju(akcija, podaci, actor):
                               lighthouse_opseg=v("lighthouse_opseg"),
                               actor=actor)
             return f"/podaci/pobiranje/{int(v('id'))}"
+        if akcija == "val-uredi":
+            api.uredi_wave(conn, int(v("id")), v("naziv"),
+                           int(v("razine", "1") or 1), v("opis") or None,
+                           vrste_iz_obrasca(),
+                           snimke_opseg=v("snimke_opseg"),
+                           lighthouse_opseg=v("lighthouse_opseg"),
+                           actor=actor)
+            return f"/podaci/pobiranje/{int(v('id'))}"
         if akcija == "val-status":
             api.set_wave_status(conn, int(v("id")), v("status"), actor=actor)
             povratak = v("povratak", "/podaci")

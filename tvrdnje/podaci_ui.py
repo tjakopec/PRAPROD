@@ -149,6 +149,10 @@ def akcije_pobiranja(pobiranje, lang, povratak):
     if pobiranje["status"] != "done":
         dijelovi.append(_gumb_status(pobiranje, "done",
                                      i18n.t("zavrsi", lang), povratak, lang))
+    if pobiranje["status"] in ("draft", "paused"):
+        dijelovi.append(
+            f'<a href="/podaci/pobiranje/{pobiranje["id"]}#uredi">'
+            f'{i18n.t("uredi_pobiranje", lang)}</a>')
     if pobiranje["status"] in ("draft", "paused", "done"):
         dijelovi.append(
             f'<details style="display:inline-block"><summary>'
@@ -227,13 +231,24 @@ def ekran_novo_pobiranje(lang):
 <section class="panel obrazac-panel">{obrazac_novo_pobiranje(lang)}</section>"""
 
 
-def obrazac_vrste_poslova(pobiranje, lang):
-    """Naknadno uključivanje vrsta poslova na postojećem pobiranju."""
-    return f"""<h2>{i18n.t("vrste_poslova", lang)}</h2>
-<form method="post" action="/upravljanje/val-vrste">
+def obrazac_uredi_pobiranje(pobiranje, lang):
+    """Promjena podataka pobiranja; samo pauzirano ili nacrt (ADR 0021).
+    Aktivno/završeno: napomena da prvo mora biti zaustavljeno."""
+    if pobiranje["status"] not in ("draft", "paused"):
+        return (f'<h2>{i18n.t("uredi_pobiranje", lang)}</h2>'
+                f'<p class="meta">{i18n.t("uredi_napomena", lang)}</p>')
+    return f"""<h2 id="uredi">{i18n.t("uredi_pobiranje", lang)}</h2>
+<form method="post" action="/upravljanje/val-uredi">
 <input type="hidden" name="id" value="{pobiranje["id"]}">
+<label>{i18n.t("naziv", lang)}
+<input name="naziv" required value="{e(pobiranje.get("name", ""))}"></label>
+<label>{i18n.t("razine", lang)}
+<input name="razine" type="number" min="1" max="6"
+ value="{pobiranje.get("levels_crawling", 1)}"></label>
+<label>{i18n.t("opis", lang)}
+<input name="opis" value="{e(pobiranje.get("description") or "")}"></label>
 {polja_vrsta_poslova(lang, pobiranje)}
-<button type="submit">{i18n.t("spremi_vrste", lang)}</button></form>"""
+<button type="submit">{i18n.t("spremi_promjene", lang)}</button></form>"""
 
 
 def obrazac_uvoz_domena(pobiranje, kategorije, lang):
@@ -344,7 +359,7 @@ def prikazi_domene(par, lang, pobiranje, rez, kategorije=()):
          (None, pobiranje["name"]))}
 <p class="meta">{_status(pobiranje["status"], lang)} · {i18n.t("razine", lang)} {pobiranje["levels_crawling"]} · {datum(pobiranje["startdate"], lang)} – {datum(pobiranje["enddate"], lang) or i18n.t("podaci_u_tijeku", lang)}</p>
 <p>{akcije_pobiranja(pobiranje, lang, putanja)}</p>
-{obrazac_vrste_poslova(pobiranje, lang)}
+{obrazac_uredi_pobiranje(pobiranje, lang)}
 {obrazac_uvoz_domena(pobiranje, kategorije, lang)}
 <h2>{i18n.t("podaci_domene", lang)}</h2>
 {_filtri(putanja, [("q", i18n.t("podaci_pretraga_domene", lang),

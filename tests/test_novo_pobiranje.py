@@ -60,12 +60,14 @@ def test_obrazac_novo_pobiranje_hr_en():
 
 
 def test_obrazac_vrste_naknadno():
-    pobiranje = {"id": 7, "job_crawl": True, "job_embedding": True,
+    pobiranje = {"id": 7, "name": "Test", "description": "",
+                 "levels_crawling": 1, "status": "paused",
+                 "job_crawl": True, "job_embedding": True,
                  "job_ocr": False, "job_screenshots": False,
                  "job_lighthouse": True, "screenshot_scope": "sve",
                  "lighthouse_scope": "naslovnice"}
-    html = ui.obrazac_vrste_poslova(pobiranje, "hr")
-    assert 'action="/upravljanje/val-vrste"' in html
+    html = ui.obrazac_uredi_pobiranje(pobiranje, "hr")
+    assert 'action="/upravljanje/val-uredi"' in html
     assert 'name="vrsta_embedding" value="1" checked' in html
     assert 'name="vrsta_ocr" value="1" checked' not in html
     assert '<option value="sve" selected>' in html
