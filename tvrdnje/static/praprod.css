@@ -176,3 +176,19 @@ background:#fff;padding:.6rem 1rem;z-index:9}
 .javni-vrh{background:#3c3f41;color:#fff;padding:1rem 1.6rem;display:flex;
 justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:center}
 .javni-vrh a{color:#fff;font-weight:700}
+
+/* Posluzitelj (ADR 0047): sazetak, paneli po cjelinama, trake zauzeca */
+.srv-kartice{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+.srv-kartica .veliki{font-size:2.2rem}
+.srv-mreza{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:1.4rem;align-items:start;margin-bottom:1.4rem}
+@media(max-width:560px){.srv-mreza{grid-template-columns:1fr}}
+.srv-panel{margin-bottom:1.4rem}.srv-mreza .srv-panel{margin-bottom:0}
+.srv-panel h3{margin:1rem 0 .5rem}
+.srv-red{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;padding:.45rem 0;border-bottom:1px solid #e8e9ea}
+.srv-red:last-child{border-bottom:0}.srv-red strong{text-align:right}
+.srv-traka{background:#e8e9ea;border-radius:99px;height:14px;margin:.35rem 0 .7rem;overflow:hidden}
+.srv-traka div{height:14px;border-radius:99px}
+.srv-ok{background:#1a7f37}.srv-upozorenje{background:#e8890c}.srv-lose{background:#c1271b}
+.srv-celija-traka{min-width:150px}.srv-celija-traka .srv-traka{margin:0 0 .2rem}
+td.broj,th.broj{text-align:right;font-variant-numeric:tabular-nums}
+.srv-gpu+.srv-gpu{border-top:2px solid #e8e9ea;margin-top:1rem;padding-top:.4rem}
