@@ -1,0 +1,18 @@
+[Unit]
+Description=PRAPROD nadzor i samostalni oporavak (zaglavljeni poslovi i pali servisi, ADR 0073)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/praprod/praprod.env
+WorkingDirectory=/opt/praprod/repo
+ExecStart=/opt/praprod/venv/bin/python scripts/nadzor_oporavak.py --trajni --poll-seconds 60
+Restart=always
+RestartSec=10
+Nice=10
+Slice=praprod-batch.slice
+CPUWeight=20
+
+[Install]
+WantedBy=multi-user.target

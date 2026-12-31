@@ -113,8 +113,9 @@ def stavi_u_red(conn, domena, naziv_vala, razine, kategorija="nepoznata",
     return crawling_id, cd_id, True
 
 
-def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6,
-               crawling_id=None, bez_poddomena=False):
+def uzmi_posao(conn, worker_id, crawling_domain_id=None,
+               zastarjelo_minuta=20, crawling_id=None,
+               bez_poddomena=False):
     """Atomski uzima sljedeći posao iz reda (FOR UPDATE SKIP LOCKED).
 
     crawling_id ogranicava worker na jedan val; bez_poddomena preskace
@@ -124,6 +125,10 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6,
     Red je FIFO po pobiranju (ADR 0072): najstarije pobiranje
     prvo, novo pobiranje ide na kraj reda i ne preskace starija;
     unutar pobiranja prioritet pa redoslijed stvaranja posla.
+    Posao u statusu 'running' bez napretka (last_progress_at, ADR
+    0073) dulje od zastarjelo_minuta smije preuzeti drugi worker:
+    prijašnji je nestao (restart, pad). Dugo pobiranje koje napreduje
+    heartbeat ga štiti od preuzimanja.
     """
     with conn.cursor() as cur:
         if crawling_domain_id:
@@ -132,8 +137,9 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6,
         else:
             uvjet, parametri = (
                 "(cd.status = 'queued' OR (cd.status = 'running' AND "
-                "cd.locked_at < CURRENT_TIMESTAMP - (%s || ' hours')::interval))",
-                (str(zastarjeli_sati),))
+                "COALESCE(cd.last_progress_at, cd.locked_at) "
+                "< CURRENT_TIMESTAMP - (%s || ' minutes')::interval))",
+                (str(zastarjelo_minuta),))
             if crawling_id:
                 uvjet += " AND cd.crawling_id = %s"
                 parametri += (crawling_id,)
@@ -142,7 +148,8 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None, zastarjeli_sati=6,
             uvjet += " AND cd.alias_of_id IS NULL"
         cur.execute(
             "UPDATE crawling_domain cd SET status = 'running', locked_by = %s, "
-            "locked_at = CURRENT_TIMESTAMP, attempts = attempts + 1, "
+            "locked_at = CURRENT_TIMESTAMP, "
+            "last_progress_at = CURRENT_TIMESTAMP, attempts = attempts + 1, "
             "startdate = COALESCE(cd.startdate, CURRENT_TIMESTAMP), "
             "enddate = NULL, last_error = NULL "
             "WHERE cd.id = (SELECT cd2.id FROM crawling_domain cd2 "
@@ -212,14 +219,24 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
     print(f"[+] Pobiranje {root_domain} ({realurl}), razine={max_level}, "
           f"razmak={settings.rate_limit_s}s/host, worker={settings.worker_id}",
           flush=True)
+    zadnji_heartbeat = 0.0
     with conn.cursor() as cur:
         while True:
             # Upravljanje iz sučelja: pauza/otkazivanje posla ili vala
             cur.execute(
-                "SELECT cd.status, c.status FROM crawling_domain cd "
+                "SELECT cd.status, c.status, cd.locked_by "
+                "FROM crawling_domain cd "
                 "JOIN crawling c ON c.id = cd.crawling_id WHERE cd.id = %s",
                 (crawling_domain_id,))
-            status_posla, status_vala = cur.fetchone()
+            status_posla, status_vala, vlasnik = cur.fetchone()
+            if vlasnik not in (None, settings.worker_id):
+                # Nadzor je posao bez napretka vratio u red i drugi ga
+                # je worker preuzeo (ADR 0073); ovaj worker staje i
+                # ne dira status tuđeg posla.
+                statistika["zaustavljeno"] = "preuzeo_drugi_worker"
+                print("[!] Posao je preuzeo drugi worker "
+                      f"({vlasnik}); ovaj staje.", flush=True)
+                break
             if status_posla in ("paused", "cancelled", "skipped") or status_vala == "paused":
                 statistika["zaustavljeno"] = (
                     status_posla if status_posla in ("paused", "cancelled")
@@ -246,6 +263,16 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
                 break
             crawl_single_page(conn, cur, ctx, cilj[0], cilj[1], cilj[2],
                               statistika)
+            # Heartbeat napretka (ADR 0073): nadzor po njemu razlikuje
+            # dugo pobiranje koje radi od posla čiji je worker nestao.
+            if time.monotonic() - zadnji_heartbeat >= 30:
+                zadnji_heartbeat = time.monotonic()
+                cur.execute(
+                    "UPDATE crawling_domain "
+                    "SET last_progress_at = CURRENT_TIMESTAMP "
+                    "WHERE id = %s AND locked_by = %s",
+                    (crawling_domain_id, settings.worker_id))
+                conn.commit()
             if statistika["stranice"] % 10 == 0 and statistika["stranice"]:
                 print(f"    stranice={statistika['stranice']} "
                       f"resursi={statistika['resursi']} "
@@ -278,7 +305,8 @@ def run_worker(max_jobs=0, crawling_domain_id=None, settings=None,
                     cur.execute(
                         "UPDATE crawling_domain SET status = 'failed', "
                         "last_error = %s, locked_by = NULL, locked_at = NULL "
-                        "WHERE id = %s", (str(e)[:1000], cd_id))
+                        "WHERE id = %s AND locked_by = %s",
+                        (str(e)[:1000], cd_id, settings.worker_id))
                 conn.commit()
                 print(f"[-] Posao {cd_id} pao: {e}", flush=True)
                 rezultati.append({"crawling_domain_id": cd_id, "greska": str(e)})
@@ -293,8 +321,11 @@ def run_worker(max_jobs=0, crawling_domain_id=None, settings=None,
             with conn.cursor() as cur:
                 cur.execute(
                     "UPDATE crawling_domain SET status = 'done', "
-                    "enddate = CURRENT_TIMESTAMP, locked_by = NULL, "
-                    "locked_at = NULL WHERE id = %s", (cd_id,))
+                    "enddate = CURRENT_TIMESTAMP, "
+                    "last_progress_at = CURRENT_TIMESTAMP, "
+                    "locked_by = NULL, locked_at = NULL "
+                    "WHERE id = %s AND locked_by = %s",
+                    (cd_id, settings.worker_id))
             conn.commit()
             print(f"[+] Gotovo {statistika}", flush=True)
             rezultati.append(statistika)

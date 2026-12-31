@@ -32,3 +32,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0070 Cloud sustavi: šifrarnik, oznaka na domeni, izuzimanje s karte poslužitelja
 - 0071 LDAP prijava suradnika preko ldap.ffos.hr (LDAPS, mapiranje na suradnike, kod rezerva)
 - 0072 Red poslova FIFO: novo pobiranje na kraj, najstarije prvo
+- 0073 Nadzor i samostalni oporavak kad sustav zapne (heartbeat napretka, vraćanje u red, restart palih servisa)
