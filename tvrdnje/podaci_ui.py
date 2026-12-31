@@ -149,6 +149,17 @@ def akcije_pobiranja(pobiranje, lang, povratak):
     if pobiranje["status"] != "done":
         dijelovi.append(_gumb_status(pobiranje, "done",
                                      i18n.t("zavrsi", lang), povratak, lang))
+    if pobiranje["status"] in ("draft", "paused", "done"):
+        dijelovi.append(
+            f'<details style="display:inline-block"><summary>'
+            f'{i18n.t("obrisi_pobiranje", lang)}</summary>'
+            f'<form method="post" action="/upravljanje/val-brisi">'
+            f'<input type="hidden" name="id" value="{pobiranje["id"]}">'
+            f'<label>{i18n.t("obrisi_potvrda", lang)} '
+            f'<input name="potvrda" required '
+            f'placeholder="{e(pobiranje.get("name", ""))}"></label> '
+            f'<button type="submit">{i18n.t("obrisi", lang)}</button>'
+            f'</form></details>')
     return " ".join(dijelovi)
 
 

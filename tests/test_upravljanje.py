@@ -54,3 +54,30 @@ def test_api_pokriva_upravljanje():
                      "list_experts", "latest_server_metric",
                      "list_server_metrics"):
         assert f"def {funkcija}" in tekst, funkcija
+
+
+def test_brisanje_pobiranja_provjera():
+    from api.upravljanje import provjeri_brisanje
+    import pytest
+    provjeri_brisanje("paused", "Uzorak 2026", "Uzorak 2026")
+    provjeri_brisanje("done", "Uzorak 2026", " Uzorak 2026 ")
+    provjeri_brisanje("draft", "Test", "Test")
+    with pytest.raises(ValueError):
+        provjeri_brisanje("active", "Uzorak 2026", "Uzorak 2026")
+    with pytest.raises(ValueError):
+        provjeri_brisanje("done", "Uzorak 2026", "krivo")
+    with pytest.raises(ValueError):
+        provjeri_brisanje("done", "Uzorak 2026", "")
+
+
+def test_brisanje_pobiranja_u_sucelju():
+    podaci = open(os.path.join(KORIJEN, "tvrdnje/podaci_ui.py"),
+                  encoding="utf-8").read()
+    assert "val-brisi" in podaci and "obrisi_potvrda" in podaci
+    api_tekst = open(os.path.join(KORIJEN, "api/upravljanje.py"),
+                     encoding="utf-8").read()
+    assert "def delete_wave" in api_tekst
+    for tablica in ("crawling_domain", "page", "page_resource",
+                    "document_text", "text_chunk", "claim_evidence",
+                    "upravljanje_log"):
+        assert tablica in api_tekst

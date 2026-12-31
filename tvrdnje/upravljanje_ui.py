@@ -354,6 +354,9 @@ def obradi_akciju(akcija, podaci, actor):
                     r"/podaci/pobiranje/\d+", povratak):
                 povratak = "/podaci"
             return povratak
+        if akcija == "val-brisi":
+            api.delete_wave(conn, int(v("id")), v("potvrda"), actor=actor)
+            return "/podaci"
         if akcija == "val-uvoz":
             domene = [d for d in v("domene").replace(",", "\n").splitlines()
                       if d.strip()]
