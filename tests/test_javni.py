@@ -50,3 +50,24 @@ def test_stranica_hr_en_pristupacna_bez_cdn():
 def test_prazno_stanje():
     p = app.javni_podaci([], [])
     assert p["domena"] == 0 and "Još nema podataka" in app.javna_stranica(p)
+
+def test_javno_samo_dovrsena():
+    pob = [{"id": 16, "name": "Nacrt", "status": "draft"},
+           {"id": 15, "name": "Aktivno", "status": "active"},
+           {"id": 14, "name": "Dovršeno", "status": "done"},
+           {"id": 13, "name": "Starije dovršeno", "status": "done"}]
+    assert app.javno_zadano_pobiranje(pob) == 14
+    assert app.javno_zadano_pobiranje(pob[:2]) is None
+
+def test_javna_stranica_domene_poddomene_stranice():
+    p = app.javni_podaci([], [])
+    p.update({"domena": 1, "poddomena": 25, "stranice": 368,
+              "snapshotova": 368, "http200": 24})
+    hr = app.javna_stranica(p, "hr",
+                            [{"id": 14, "name": "FFOS test #1",
+                              "status": "done"}], 14)
+    assert "Još nema podataka" not in hr
+    for oznaka in ("Domene", "Poddomene", "Stranice", ">25<", ">368<"):
+        assert oznaka in hr
+    en = app.javna_stranica(p, "en")
+    assert "Subdomains" in en and "Pages" in en
