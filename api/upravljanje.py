@@ -337,8 +337,9 @@ def set_wave_status(conn, wave_id, status, actor="sustav"):
 
 # Preostali poslovi i datum zadnjeg posla po vrsti (ADR 0044). Uvjeti
 # prate workere pojedine vrste: pobiranje čeka i pojedinačno pauziran
-# posao, OCR dokumente i slike (ploča broji samo dokumente) uključujući
-# prolaznu grešku kojoj ponavljanje tek slijedi, snimke/Lighthouse
+# posao, OCR dokumente i slike koje bi worker uzeo sada (nepokušane ili
+# greška starija od 24 sata; svježa greška čeka ponavljanje i ne
+# blokira završetak, ADR 0048), snimke/Lighthouse
 # stranicu bez uspješnog zapisa (greška se ponavlja), tehnologije
 # završenu domenu bez provjere, W3C stranicu bez rezultata.
 _UPITI_ZAVRSETKA = {
@@ -373,7 +374,10 @@ _UPITI_ZAVRSETKA = {
         "AND NOT EXISTS (SELECT 1 FROM document_text dt WHERE "
         "dt.page_resource_id = pr.id AND dt.status = 'done' "
         "AND coalesce(dt.char_count, 0) > 20) "
-        "AND coalesce(pr.ocr_status, '') NOT IN ('ok','bez-teksta')",
+        "AND (pr.ocr_checked_at IS NULL OR "
+        "(pr.ocr_status IN ('ne-moze-renderirati','nema-datoteke',"
+        "'greska') AND pr.ocr_checked_at < "
+        "now() - interval '24 hours'))",
         "SELECT max(pr.ocr_checked_at) FROM page_resource pr "
         "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
         "WHERE cd.crawling_id = %s"),

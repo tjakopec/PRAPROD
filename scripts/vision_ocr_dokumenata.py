@@ -227,8 +227,9 @@ def kandidati(conn, limit=0, url_like=None, slike=False,
     uvjet_datoteke = ("" if preuzmi_nedostajuce
                       else "AND pr.local_path IS NOT NULL")
     # Samo resursi pobiranja s uključenim OCR/vision (ADR 0019).
-    # Ploča poslova broji isti uvjet za dokumente (ADR 0042): nema
-    # gotovog teksta duljeg od praga i pokušaj nije završen/recentan.
+    # Ploča poslova i automatski završetak broje isti uvjet za
+    # dokumente i slike (ADR 0048): nema gotovog teksta duljeg od
+    # praga i pokušaj nije završen/recentan.
     sql = (f"SELECT pr.id, pr.resource_url, pr.local_path, pr.mime_type, "
            f"pr.is_document "
            f"FROM page_resource pr "
