@@ -592,6 +592,10 @@ def _panel_statistike_domene(domena, lang):
              domena.get("technologies_checked_at")),
         ]),
         ("stat_http", [
+            ("stat_http_greska",
+             domena.get("remarks")
+             if domena.get("status_code") is None
+             or "SSL" in (domena.get("remarks") or "") else None),
             ("stat_status_kod", domena.get("status_code")),
             ("stat_status_razlog", domena.get("status_reason")),
             ("stat_odziv", domena.get("response_time_ms")),
