@@ -31,6 +31,8 @@ PRIJEVODI = {
     "korisnicko_ime": {"hr": "Korisničko ime ili e-pošta (ffos.hr)",
                        "en": "Username or e-mail (ffos.hr)"},
     "lozinka": {"hr": "Lozinka", "en": "Password"},
+    "prikazi_lozinku": {"hr": "Prikaži lozinku", "en": "Show password"},
+    "sakrij_lozinku": {"hr": "Sakrij lozinku", "en": "Hide password"},
     "ldap_greska": {
         "hr": "Prijava nije uspjela. Provjerite korisničko ime i lozinku "
               "ustanove; pristup imaju samo suradnici projekta.",

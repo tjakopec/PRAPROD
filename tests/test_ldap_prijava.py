@@ -126,6 +126,12 @@ def test_prijavna_stranica_ldap_obrazac_hr_en():
     assert 'action="/prijava"' in hr  # kod ostaje rezerva
     assert "/prijava/aai" not in hr  # AAI gumb uklonjen
     assert "institutional" in en
+    # oko za prikaz lozinke (ADR 0074): gumb ne šalje obrazac, hr/en oznake
+    assert 'class="oko-lozinka"' in hr and 'type="button"' in hr
+    assert 'aria-label="Prikaži lozinku"' in hr
+    assert 'aria-label="Show password"' in en
+    assert "Sakrij lozinku" in hr and "Hide password" in en
+    assert 'id="lozinka"' in hr and "autofocus" in hr
 
 
 def test_ogranicenje_pokusaja():

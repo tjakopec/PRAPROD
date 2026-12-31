@@ -1823,9 +1823,22 @@ aria-label="{i18n.t("pretraga_oznaka", lang)}"></form>
 <form method="post" action="/prijava/ldap">
 <label>{i18n.t('korisnicko_ime', lang)}<input name="korisnicko_ime"
  type="text" required autocomplete="username" autofocus></label>
-<label>{i18n.t('lozinka', lang)}<input name="lozinka" type="password"
- required autocomplete="current-password"></label>
+<label>{i18n.t('lozinka', lang)}<span class="lozinka-omot"><input name="lozinka"
+ id="lozinka" type="password" required autocomplete="current-password"><button
+ type="button" class="oko-lozinka" id="oko-lozinka"
+ aria-label="{i18n.t('prikazi_lozinku', lang)}"
+ title="{i18n.t('prikazi_lozinku', lang)}" aria-pressed="false"><svg
+ viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+ stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path
+ d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12"
+ cy="12" r="3"/></svg></button></span></label>
 <button>{i18n.t('prijava_ldap', lang)}</button></form>
+<script>(function(){{var p=document.getElementById('lozinka'),
+b=document.getElementById('oko-lozinka');if(!p||!b)return;
+b.addEventListener('click',function(){{var v=p.type==='password';
+p.type=v?'text':'password';b.setAttribute('aria-pressed',v?'true':'false');
+var o=v?{i18n.t('sakrij_lozinku', lang)!r}:{i18n.t('prikazi_lozinku', lang)!r};
+b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
 <p class="meta">{i18n.t('ldap_pomoc', lang)}</p>
 <p class="meta" style="text-align:center">{i18n.t("ili_kodom", lang)}</p>
 <form method="post" action="/prijava">

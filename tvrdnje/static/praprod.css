@@ -140,6 +140,12 @@ box-shadow:0 4px 24px rgba(38,40,42,.15)}
 .prijava input{width:100%;font-size:1.25rem;margin:.3rem 0 1rem}
 .prijava button{width:100%;font-size:1.4rem;font-weight:800;padding:1rem;border:0;border-radius:14px;
 background:#1a7f37;color:#fff;cursor:pointer}
+.lozinka-omot{position:relative;display:block}
+.lozinka-omot input{padding-right:3.6rem}
+.prijava button.oko-lozinka{position:absolute;right:.35rem;top:.55rem;width:2.9rem;height:2.9rem;
+padding:.55rem;background:transparent;color:#55585b;border-radius:10px}
+.prijava button.oko-lozinka:hover,.prijava button.oko-lozinka:focus-visible{background:#eef0f2;color:#26282a}
+.oko-lozinka svg{width:100%;height:100%;display:block}
 .greska{background:#fbe3e0;color:#8f1d12;border-radius:12px;padding:1rem;font-weight:700}
 .prečaci{color:#6b6e70;text-align:center}
 .tab-omot{overflow-x:auto}.detalji{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:1.4rem;align-items:start}
