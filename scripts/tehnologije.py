@@ -226,17 +226,39 @@ def _meta_vrijednosti(html):
     return meta
 
 
-def _provjeri(uzorci, tekst, polje, signali):
+_kompilirani = {}
+
+
+def _literal(regex):
+    """Najduzi doslovni niz u uzorku za brzi pred-filtar: ako ga
+    nema u tekstu (malim slovima), regex sigurno ne pogada."""
+    cist = re.sub(r"\\.", " ", regex)
+    cist = re.sub(r"\[[^\]]*\]", " ", cist)
+    kandidati = re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]{3,}", cist)
+    return max(kandidati, key=len).lower() if kandidati else None
+
+
+def _provjeri(uzorci, tekst, polje, signali, tekst_low=None):
     """Vraca (pouzdanost, verzija) najboljeg pogotka ili None."""
     najbolji = None
+    tekst_low = tekst_low if tekst_low is not None else (tekst or "").lower()
     for sirovi in _popis(uzorci):
         regex, pouzdanost, verzija_uzorak = _uzorak(sirovi)
         if not regex:
             continue
-        try:
-            m = re.search(regex, tekst or "", re.I)
-        except re.error:
+        zapis = _kompilirani.get(regex)
+        if zapis is None:
+            try:
+                zapis = (re.compile(regex, re.I), _literal(regex))
+            except re.error:
+                zapis = (False, None)
+            _kompilirani[regex] = zapis
+        kompiliran, literal = zapis
+        if not kompiliran:
             continue
+        if literal and literal not in tekst_low:
+            continue
+        m = kompiliran.search(tekst or "")
         if not m:
             continue
         verzija = None
@@ -265,16 +287,20 @@ def detektiraj_otisci(html="", resursi=(), zaglavlja=None, kolacici=None,
         imena_kolacica = " ".join(str(k) for k in _popis(kolacici))
     meta = _meta_vrijednosti(html)
     skripte = "\n".join(resursi or ())
+    html_low = (html or "").lower()
+    skripte_low = skripte.lower()
+    url_low = (url or "").lower()
     nalazi = {}
     for ime, opis in tehnologije.items():
         signali, pouzdanosti, verzija = [], [], None
         provjere = [
-            (opis.get("html"), html, "html naslovnice"),
-            (opis.get("scriptSrc"), skripte, "URL resursa naslovnice"),
-            (opis.get("url"), url, "URL naslovnice"),
+            (opis.get("html"), html, "html naslovnice", html_low),
+            (opis.get("scriptSrc"), skripte, "URL resursa naslovnice",
+             skripte_low),
+            (opis.get("url"), url, "URL naslovnice", url_low),
         ]
-        for uzorci, tekst, polje in provjere:
-            pogodak = _provjeri(uzorci, tekst, polje, signali)
+        for uzorci, tekst, polje, tekst_low in provjere:
+            pogodak = _provjeri(uzorci, tekst, polje, signali, tekst_low)
             if pogodak:
                 pouzdanosti.append(pogodak[0])
                 verzija = verzija or pogodak[1]
