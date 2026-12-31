@@ -138,12 +138,12 @@ def _postojece_vektore(conn, hashevi):
         return {}
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT DISTINCT ON (sha256(convert_to(chunk_text, 'UTF8'))) "
-            "sha256(convert_to(chunk_text, 'UTF8')), embedding, "
+            "SELECT DISTINCT ON (praprod_chunk_hash(chunk_text)) "
+            "praprod_chunk_hash(chunk_text), embedding, "
             "embedding_model FROM text_chunk "
             "WHERE embedding IS NOT NULL "
-            "AND sha256(convert_to(chunk_text, 'UTF8')) = ANY(%s) "
-            "ORDER BY sha256(convert_to(chunk_text, 'UTF8')), id",
+            "AND praprod_chunk_hash(chunk_text) = ANY(%s) "
+            "ORDER BY praprod_chunk_hash(chunk_text), id",
             (list(hashevi),))
         return {bytes(h): (vektor, model)
                 for h, vektor, model in cur.fetchall()}

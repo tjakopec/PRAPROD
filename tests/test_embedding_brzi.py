@@ -152,6 +152,8 @@ def test_red_fifo_pauza_i_migracija():
         encoding="utf-8").read()
     assert "CREATE TABLE IF NOT EXISTS embedding_job" in migracija
     assert "idx_text_chunk_text_hash_embedding" in migracija
+    assert "praprod_chunk_hash" in migracija
+    assert "praprod_chunk_hash(chunk_text)" in skripta
     assert "embedding_job_stvori_trg" in migracija
 
 

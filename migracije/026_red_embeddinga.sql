@@ -31,8 +31,14 @@ CREATE INDEX IF NOT EXISTS embedding_job_running_idx
 -- Deduplikacija se radi samo za hashove preuzete stranice kandidata,
 -- ne za cijelu tablicu. Na postojećoj velikoj bazi indeks se prije
 -- migracije stvara CONCURRENTLY; ovdje je idempotentan za nove baze.
+-- convert_to nije immutable, pa hash ide kroz funkciju s fiksnim
+-- UTF-8 (baza je UTF8; isti hash racuna i worker u Pythonu).
+CREATE OR REPLACE FUNCTION praprod_chunk_hash(text) RETURNS bytea
+    LANGUAGE sql IMMUTABLE STRICT
+    AS $$ SELECT sha256(convert_to($1, 'UTF8')) $$;
+GRANT EXECUTE ON FUNCTION praprod_chunk_hash(text) TO praprod;
 CREATE INDEX IF NOT EXISTS idx_text_chunk_text_hash_embedding
-    ON text_chunk ((sha256(convert_to(chunk_text, 'UTF8'))))
+    ON text_chunk ((praprod_chunk_hash(chunk_text)))
     WHERE embedding IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_text_chunk_embedded_at
     ON text_chunk(embedded_at) WHERE embedded_at IS NOT NULL;
