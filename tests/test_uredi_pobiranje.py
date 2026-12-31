@@ -33,8 +33,9 @@ def test_obrazac_samo_pauzirano_nacrt_hr_en():
         assert 'action="/upravljanje/val-uredi"' in html
         assert 'value="Test"' in html and 'value="2"' in html
         assert "Spremi promjene" in html
-    en = ui.obrazac_uredi_pobiranje(dict(POBIRANJE, status="paused"), "en")
+    en = ui.prikazi_uredi_pobiranje(dict(POBIRANJE, status="paused"), "en")
     assert "Edit crawling" in en and "Save changes" in en
+    assert 'href="/podaci/pobiranje/7"' in en  # Odustani na detalje
     for status in ("active", "done"):
         html = ui.obrazac_uredi_pobiranje(
             dict(POBIRANJE, status=status), "hr")
@@ -43,8 +44,23 @@ def test_obrazac_samo_pauzirano_nacrt_hr_en():
 
 def test_akcije_uredi_samo_pauzirano_nacrt():
     for status in ("draft", "paused"):
-        assert "#uredi" in ui.akcije_pobiranja(
+        assert "/podaci/pobiranje/7/uredi" in ui.akcije_pobiranja(
             dict(POBIRANJE, status=status), "hr", "/podaci")
     for status in ("active", "done"):
-        assert "#uredi" not in ui.akcije_pobiranja(
+        assert "/uredi" not in ui.akcije_pobiranja(
             dict(POBIRANJE, status=status), "hr", "/podaci")
+
+
+def test_detalji_pobiranja_bez_dijela_uredi():
+    """Detalji pobiranja nemaju dio Uredi pobiranje (odluka 2026-12-31);
+    uređivanje je na zasebnom zaslonu iza opcije u akcijama."""
+    pobiranje = dict(POBIRANJE, status="paused", startdate=None,
+                     enddate=None)
+    rez = {"items": [], "page": 1, "pages": 1, "total": 0}
+    for lang in ("hr", "en"):
+        html = ui.prikazi_domene({}, lang, pobiranje, rez)
+        assert "val-uredi" not in html
+        assert "spremi_promjene" not in html
+        assert "/podaci/pobiranje/7/uredi" in html  # opcija u akcijama
+    zaslon = ui.prikazi_uredi_pobiranje(pobiranje, "hr")
+    assert 'action="/upravljanje/val-uredi"' in zaslon
