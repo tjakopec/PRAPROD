@@ -16,10 +16,14 @@ snapshot pobiranje (extra-headers). Zadane Lighthouse postavke: mobilna
 emulacija i simulirano usporavanje mreže/CPU-a, kao u PageSpeed
 Insights, radi usporedivosti kroz vrijeme.
 
-Pokretanje (ffosai, nakon snimki u 04:00; cron u 04:30):
-    DATABASE_URL=<...> /opt/praprod/venv/bin/python scripts/lighthouse.py
+Pokretanje (ffosai): trajni worker (ADR 0031) neprestano provjerava
+stranice aktivnih i završenih pobiranja s uključenim Lighthouseom;
+pauzirano i nacrt se ne obrađuju. Jednokratno:
+    DATABASE_URL=<...> /opt/praprod/venv/bin/python scripts/lighthouse.py \
+        --iz-pobiranja --trajni
 
-Opcije: --limit N, --domena X, --ponovno, --timeout S (po domeni).
+Opcije: --limit N, --domena X, --ponovno, --timeout S (po domeni),
+--iz-pobiranja, --trajni, --poll-seconds S.
 Okruženje: DATABASE_URL, NODE_BIN (zadano /opt/praprod/node/bin/node),
 LIGHTHOUSE_CLI (zadano /opt/praprod/lighthouse/node_modules/lighthouse/
 cli/index.js), CHROME_PATH (zadano najnoviji Chromium iz
@@ -223,7 +227,8 @@ def upisi(conn, r, status, rez=None, greska="", trajanje_ms=None):
 def mete_iz_pobiranja(conn, limit=0):
     """Stranice pobiranja s uključenim Lighthouseom (ADR 0019); opseg
     naslovnice = razina 1, sve = sve stranice. Bez postojećeg rezultata."""
-    sql = """SELECT p.id AS page_id, p.url, d.domainname AS domena
+    sql = """SELECT p.id AS page_id, p.url, d.domainname AS domena,
+                    c.id AS crawling_id
              FROM page p
              JOIN crawling_domain cd ON cd.id = p.crawling_domain_id
              JOIN crawling c ON c.id = cd.crawling_id AND c.job_lighthouse AND c.status NOT IN ('paused','draft')
@@ -233,10 +238,22 @@ def mete_iz_pobiranja(conn, limit=0):
                AND (c.lighthouse_scope = 'sve' OR p.level = 1)
                AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse l
                                WHERE l.page_id = p.id AND l.status = 'ok')
+               AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse l
+                               WHERE l.page_id = p.id AND l.status = 'greska'
+                                 AND l.ts > now() - interval '1 hour')
              ORDER BY p.id"""
     if limit:
         sql += f" LIMIT {int(limit)}"
     return conn.execute(sql).fetchall()
+
+
+def pobiranje_obradivo(conn, crawling_id):
+    """Pauza/nacrt i isključena vrsta zaustavljaju i posao u tijeku."""
+    red = conn.execute(
+        "SELECT status, job_lighthouse FROM crawling WHERE id = %s",
+        (crawling_id,)).fetchone()
+    return bool(red and red["job_lighthouse"]
+                and red["status"] not in ("paused", "draft"))
 
 
 def upisi_stranicu(conn, r, status, rez=None, greska="", trajanje_ms=None):
@@ -269,6 +286,10 @@ def main_iz_pobiranja(limit=0, timeout=180):
         mete = mete_iz_pobiranja(conn, limit)
         print(f"meta iz pobiranja: {len(mete)}", flush=True)
         for r in mete:
+            if not pobiranje_obradivo(conn, r["crawling_id"]):
+                print(f"preskačem {r['url']}: pobiranje pauzirano, "
+                      "u nacrtu ili je Lighthouse isključen", flush=True)
+                continue
             pocetak = time.time()
             try:
                 rez = pokreni_lighthouse(r["url"], timeout=timeout)
@@ -284,6 +305,23 @@ def main_iz_pobiranja(limit=0, timeout=180):
                 broj["greska"] += 1
             conn.commit()
     print(f"gotovo iz pobiranja: {broj}", flush=True)
+    return broj["ok"] + broj["greska"]
+
+
+def run_trajan(limit=5, poll_s=30, timeout=180, max_ciklusa=None,
+               spavaj=time.sleep, obradi=None):
+    """Trajni worker (ADR 0031): pun batch odmah nastavlja, inače spava."""
+    obradi = obradi or (lambda: main_iz_pobiranja(limit, timeout))
+    ukupno = ciklusi = 0
+    while max_ciklusa is None or ciklusi < max_ciklusa:
+        ciklusi += 1
+        obradjeno = obradi() or 0
+        ukupno += obradjeno
+        if limit and obradjeno >= limit:
+            continue
+        if max_ciklusa is None or ciklusi < max_ciklusa:
+            spavaj(poll_s)
+    return ukupno
 
 
 def main():
@@ -296,7 +334,15 @@ def main():
                     help="najdulje trajanje audita jedne domene (s)")
     ap.add_argument("--iz-pobiranja", action="store_true",
                     help="stranice pobiranja s uključenim Lighthouseom (ADR 0019)")
+    ap.add_argument("--trajni", action="store_true",
+                    help="trajni worker: čeka stranice pobiranja (ADR 0031)")
+    ap.add_argument("--poll-seconds", type=int, default=30,
+                    help="razmak provjere praznog reda (trajni worker)")
     args = ap.parse_args()
+    if args.trajni:
+        run_trajan(limit=args.limit or 5, poll_s=args.poll_seconds,
+                   timeout=args.timeout)
+        return
     if args.iz_pobiranja:
         main_iz_pobiranja(args.limit, args.timeout)
         return

@@ -1,0 +1,18 @@
+[Unit]
+Description=PRAPROD trajni worker snimki (aktivna pobiranja, ADR 0031)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/praprod/praprod.env
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/praprod/ms-playwright
+WorkingDirectory=/opt/praprod/repo
+ExecStart=/opt/praprod/venv/bin/python scripts/snimke.py --iz-pobiranja --trajni --limit 20 --poll-seconds 30
+Restart=always
+RestartSec=10
+Nice=10
+CPUWeight=20
+
+[Install]
+WantedBy=multi-user.target

@@ -11,11 +11,15 @@ false u snapshotu) NE snimaju se; za njih se upisuje samo zapis sa
 statusom 'robots-zabrana'. Identificiramo se istim User-Agentom kao
 snapshot pobiranje.
 
-Pokretanje (ffosai, nakon dnevnog snapshota u 03:15; cron u 04:00):
+Pokretanje (ffosai): trajni worker (ADR 0031) neprestano provjerava
+stranice aktivnih i završenih pobiranja s uključenim snimkama;
+pauzirano i nacrt se ne obrađuju. Jednokratno:
     PLAYWRIGHT_BROWSERS_PATH=/opt/praprod/ms-playwright \
-    DATABASE_URL=... /opt/praprod/venv/bin/python scripts/snimke.py
+    DATABASE_URL=... /opt/praprod/venv/bin/python scripts/snimke.py \
+        --iz-pobiranja --trajni
 
-Opcije: --limit N, --domena X, --bez-vision, --samo-vision, --ponovno.
+Opcije: --limit N, --domena X, --bez-vision, --samo-vision, --ponovno,
+--iz-pobiranja, --trajni, --poll-seconds S.
 Okruženje: DATABASE_URL, OLLAMA_URL (zadano http://127.0.0.1:11434),
 VISION_MODEL (zadano gemma4:31b), VISION_MODEL_PRICUVA (zadano
 qwen3-vl:8b), SNIMKE_DIR (zadano /opt/praprod/snimke).
@@ -175,7 +179,8 @@ def upisi(conn, r, status, datoteka="", hash_="", velicina=None,
 def mete_iz_pobiranja(conn, limit=0):
     """Stranice pobiranja s uključenim snimkama (ADR 0019); opseg
     naslovnice = razina 1, sve = sve stranice. Bez postojeće snimke."""
-    sql = """SELECT p.id AS page_id, p.url, d.domainname AS domena
+    sql = """SELECT p.id AS page_id, p.url, d.domainname AS domena,
+                    c.id AS crawling_id
              FROM page p
              JOIN crawling_domain cd ON cd.id = p.crawling_domain_id
              JOIN crawling c ON c.id = cd.crawling_id AND c.job_screenshots AND c.status NOT IN ('paused','draft')
@@ -185,10 +190,22 @@ def mete_iz_pobiranja(conn, limit=0):
                AND (c.screenshot_scope = 'sve' OR p.level = 1)
                AND NOT EXISTS (SELECT 1 FROM praprod_snimka s
                                WHERE s.page_id = p.id AND s.status = 'ok')
+               AND NOT EXISTS (SELECT 1 FROM praprod_snimka s
+                               WHERE s.page_id = p.id AND s.status = 'greska'
+                                 AND s.ts > now() - interval '1 hour')
              ORDER BY p.id"""
     if limit:
         sql += f" LIMIT {int(limit)}"
     return conn.execute(sql).fetchall()
+
+
+def pobiranje_obradivo(conn, crawling_id):
+    """Pauza/nacrt i isključena vrsta zaustavljaju i posao u tijeku."""
+    red = conn.execute(
+        "SELECT status, job_screenshots FROM crawling WHERE id = %s",
+        (crawling_id,)).fetchone()
+    return bool(red and red["job_screenshots"]
+                and red["status"] not in ("paused", "draft"))
 
 
 def upisi_stranicu(conn, r, status, datoteka="", hash_="", velicina=None,
@@ -215,6 +232,8 @@ def main_iz_pobiranja(limit=0):
         conn.execute(SHEMA)
         mete = mete_iz_pobiranja(conn, limit)
         print(f"meta iz pobiranja: {len(mete)}", flush=True)
+        if not mete:
+            return 0
         with sync_playwright() as pw:
             preglednik = pw.chromium.launch(headless=True,
                                             args=["--no-sandbox"])
@@ -222,6 +241,10 @@ def main_iz_pobiranja(limit=0):
                 viewport={"width": SIRINA, "height": VISINA},
                 user_agent=USER_AGENT, locale="hr-HR")
             for r in mete:
+                if not pobiranje_obradivo(conn, r["crawling_id"]):
+                    print(f"preskačem {r['url']}: pobiranje pauzirano, "
+                          "u nacrtu ili su snimke isključene", flush=True)
+                    continue
                 pocetak = time.time()
                 rel = os.path.join(
                     dan, f"stranica-{r['page_id']}.jpg")
@@ -247,6 +270,23 @@ def main_iz_pobiranja(limit=0):
                 conn.commit()
             preglednik.close()
     print(f"gotovo iz pobiranja: {broj}", flush=True)
+    return broj["ok"] + broj["greska"]
+
+
+def run_trajan(limit=20, poll_s=30, max_ciklusa=None, spavaj=time.sleep,
+               obradi=None):
+    """Trajni worker (ADR 0031): pun batch odmah nastavlja, inače spava."""
+    obradi = obradi or (lambda: main_iz_pobiranja(limit))
+    ukupno = ciklusi = 0
+    while max_ciklusa is None or ciklusi < max_ciklusa:
+        ciklusi += 1
+        obradjeno = obradi() or 0
+        ukupno += obradjeno
+        if limit and obradjeno >= limit:
+            continue
+        if max_ciklusa is None or ciklusi < max_ciklusa:
+            spavaj(poll_s)
+    return ukupno
 
 
 def main():
@@ -260,7 +300,14 @@ def main():
                     help="ponovno snimi i opiši i ono što već postoji")
     ap.add_argument("--iz-pobiranja", action="store_true",
                     help="stranice pobiranja s uključenim snimkama (ADR 0019)")
+    ap.add_argument("--trajni", action="store_true",
+                    help="trajni worker: čeka stranice pobiranja (ADR 0031)")
+    ap.add_argument("--poll-seconds", type=int, default=30,
+                    help="razmak provjere praznog reda (trajni worker)")
     args = ap.parse_args()
+    if args.trajni:
+        run_trajan(limit=args.limit or 20, poll_s=args.poll_seconds)
+        return
     if args.iz_pobiranja:
         main_iz_pobiranja(args.limit)
         return
