@@ -60,9 +60,41 @@ def test_panel_samo_aktivno_hide_paneli():
 def test_ploca_upiti_samo_aktivno():
     korijen = os.path.join(os.path.dirname(__file__), "..")
     sadrzaj = open(os.path.join(korijen, "tvrdnje/poslovi_ploca.py")).read()
-    assert "_vrste_za_status(cur, status, wave_id=wave_id)" in sadrzaj
-    assert 'iskljuci_id=wave_id' in sadrzaj
+    assert '_vrste_za_status(cur, "active")' in sadrzaj
+    assert "wave_id=wave_id" not in sadrzaj
+    assert "iskljuci_id=wave_id" not in sadrzaj
     assert "c.status NOT IN" not in sadrzaj
+
+def test_ploca_sva_aktivna_bez_obzira_na_odabrano():
+    # ADR 0075: uz odabrano završeno pobiranje ploča je pokazivala 0
+    # iako su dva aktivna pobiranja imala poslove u redu.
+    import contextlib
+    pozivi = []
+    upiti = []
+    class LazniKursor:
+        def execute(self, sql, parametri=()):
+            upiti.append(sql)
+        def fetchall(self):
+            return []
+    class LaznaVeza:
+        def cursor(self):
+            return contextlib.nullcontext(LazniKursor())
+    izvorno = pp._vrste_za_status
+    pp._vrste_za_status = lambda cur, status, wave_id=None, iskljuci_id=None: (
+        pozivi.append((status, wave_id, iskljuci_id)) or [])
+    try:
+        vrste, po_satu, dodatno = pp.podaci_iz_baze(LaznaVeza(), wave_id=14)
+    finally:
+        pp._vrste_za_status = izvorno
+    assert pozivi == [("active", None, None), ("paused", None, None),
+                      ("done", None, None)]
+    assert upiti and "c.status='active'" in upiti[0]
+    for lang, napomena in (("hr", "sva aktivna pobiranja"),
+                           ("en", "All active crawlings")):
+        html = pp.panel(lang, [{"kljuc": "pobiranje", "ceka": 326,
+                                "radi": 21, "tempo_sat": 60,
+                                "procjena_sati": 5.0}], [])
+        assert napomena in html and "326" in html
 
 def test_ekran_red_samo_odabrano_glavno():
     import contextlib

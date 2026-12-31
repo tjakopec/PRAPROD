@@ -295,27 +295,25 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
 
 
 def podaci_iz_baze(conn, wave_id=None):
-    """Odabrano pobiranje glavno; ostalo pauzirano/gotovo u hide panelima."""
+    """Glavno sva aktivna pobiranja zajedno (ADR 0075).
+
+    Nadzorna ploča je operativni izuzetak od globalnog odabira
+    pobiranja (ADR 0032): red poslova je globalan i FIFO, pa ploča
+    zbraja sva aktivna pobiranja bez obzira na odabrano. Prije je
+    uz odabrano završeno pobiranje pokazivala 0 iako su druga
+    pobiranja radila. Pauzirano i gotovo ostaju u hide panelima.
+    wave_id se prima radi sučelja, ali ne sužava prikaz.
+    """
     with conn.cursor() as cur:
-        if wave_id:
-            cur.execute("SELECT status FROM crawling WHERE id=%s", (wave_id,))
-            red = cur.fetchone()
-            status = red[0] if red else "active"
-            vrste = _vrste_za_status(cur, status, wave_id=wave_id)
-        else:
-            vrste = _vrste_za_status(cur, "active")
-        dodatno = {"pauzirano": _vrste_za_status(cur, "paused",
-                                                 iskljuci_id=wave_id),
-                   "gotovo": _vrste_za_status(cur, "done",
-                                              iskljuci_id=wave_id)}
+        vrste = _vrste_za_status(cur, "active")
+        dodatno = {"pauzirano": _vrste_za_status(cur, "paused"),
+                   "gotovo": _vrste_za_status(cur, "done")}
         cur.execute(
             "SELECT date_trunc('hour', cd.enddate) AS sat, count(*) "
             "FROM crawling_domain cd JOIN crawling c "
-            "ON c.id=cd.crawling_id AND (%s::int IS NULL OR c.id=%s) "
-            "AND (%s::int IS NOT NULL OR c.status='active') "
+            "ON c.id=cd.crawling_id AND c.status='active' "
             "WHERE cd.status='done' AND cd.enddate > "
-            "now() - interval '24 hours' GROUP BY sat ORDER BY sat",
-            (wave_id, wave_id, wave_id))
+            "now() - interval '24 hours' GROUP BY sat ORDER BY sat")
         po_satu = [(str(r[0])[11:16], int(r[1])) for r in cur.fetchall()]
     return vrste, po_satu, dodatno
 
@@ -397,7 +395,7 @@ def panel(lang, vrste=None, po_satu=None, dodatno=None, wave_id=None):
 {e(i18n.t("poslovi_ceka", lang))} ·
 {e(i18n.t("poslovi_procjena", lang))}
 <strong>{e(oblikuj_trajanje(uk["procjena_sati"], lang))}</strong>{napomena}</p>
-<p class="meta">{e(i18n.t("poslovi_samo_odabrano", lang))} {e(i18n.t("poslovi_napomena", lang))}</p>
+<p class="meta">{e(i18n.t("poslovi_sva_aktivna", lang))} {e(i18n.t("poslovi_napomena", lang))}</p>
 <div class="tab-omot"><table><tr>
 <th>{e(i18n.t("vrsta", lang))}</th>
 <th style="text-align:right">{e(i18n.t("poslovi_ceka_stupac", lang))}</th>

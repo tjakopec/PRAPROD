@@ -42,5 +42,5 @@ def test_nove_tvrdnje_s_pobiranjem():
 
 def test_i18n_hr_en():
     i18n = _citaj("tvrdnje", "i18n.py")
-    for kljuc in ("pobiranje_odabir", "red_odabrano", "poslovi_samo_odabrano"):
+    for kljuc in ("pobiranje_odabir", "red_odabrano", "poslovi_sva_aktivna"):
         assert f'"{kljuc}"' in i18n
