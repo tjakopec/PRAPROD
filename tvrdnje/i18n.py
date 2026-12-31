@@ -360,6 +360,36 @@ PRIJEVODI = {
     "karta_geo_izvor": {
         "hr": "PRAPROD koristi IP2Location LITE bazu za geolokaciju IP-a.",
         "en": "PRAPROD uses the IP2Location LITE database for IP geolocation."},
+    "cloud_sustavi": {"hr": "Cloud sustavi", "en": "Cloud systems"},
+    "stat_cloud": {"hr": "Cloud sustav", "en": "Cloud system"},
+    "stat_cloud_sustav": {"hr": "Sustav", "en": "System"},
+    "stat_cloud_izvor": {"hr": "Izvor detekcije",
+                         "en": "Detection source"},
+    "stat_cloud_provjereno": {"hr": "Provjereno", "en": "Checked"},
+    "cloud_izvor_zaglavlje": {"hr": "HTTP zaglavlja odgovora",
+                              "en": "HTTP response headers"},
+    "cloud_izvor_raspon": {"hr": "službeni IP rasponi pružatelja",
+                           "en": "official provider IP ranges"},
+    "stat_cloud_napomena": {
+        "hr": "Domena je na cloud sustavu: IP adresa je rubnog "
+              "poslužitelja, pa njezina geolokacija nije lokacija "
+              "poslužitelja ustanove. Izvorni poslužitelj iza cloud "
+              "sustava ne može se pouzdano znati.",
+        "en": "The domain is on a cloud system: the IP address "
+              "belongs to an edge server, so its geolocation is not "
+              "the location of the institution server. The origin "
+              "server behind the cloud system cannot be known "
+              "reliably."},
+    "karta_cloud_naslov": {
+        "hr": "Preko cloud sustava (nije na karti)",
+        "en": "Via a cloud system (not on the map)"},
+    "karta_cloud_opis": {
+        "hr": "IP adresa ovih domena je rubnog poslužitelja cloud "
+              "sustava, pa se lokacija poslužitelja ustanove ne "
+              "može znati i ne crta se na karti.",
+        "en": "The IP address of these domains belongs to a cloud "
+              "system edge server, so the institution server "
+              "location cannot be known and is not drawn on the map."},
     "stat_registrirano": {"hr": "Registrirano (CARNET)", "en": "Registered (CARNET)"},
     "stat_tip_registranta": {"hr": "Tip registranta", "en": "Registrant type"},
     "stat_registrant": {"hr": "Registrant", "en": "Registrant"},

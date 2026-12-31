@@ -404,7 +404,31 @@ def _karta_lokacije(c):
     return lokacije
 
 
-def _karta_leaflet(lokacije, lang):
+def _karta_cloud(cloud, lang):
+    """Popis domena na cloud sustavu ispod karte (ADR 0070): ne
+    crtaju se kao točke jer anycast IP rubnog poslužitelja nije
+    lokacija ustanove (Cloudflare -> San Francisco)."""
+    if not cloud:
+        return ""
+    dijelovi = []
+    for sustav in cloud:
+        naziv = (sustav.get("cloud_name_en") if lang == "en"
+                 else sustav.get("cloud_name_hr")) \
+            or sustav.get("cloud_name_hr") or sustav.get("cloud_code")
+        domene = [str(d) for d in sustav.get("domene_popis") or [] if d]
+        dijelovi.append(
+            f'<li><strong>{e(naziv)}</strong> — '
+            f'{broj(sustav.get("domena") or len(domene), lang)} '
+            f'{i18n.t("karta_domena_broj", lang)}'
+            + (f'<br><span class="meta">{e(", ".join(domene))}</span>'
+               if domene else "")
+            + "</li>")
+    return f"""<h2>{i18n.t("karta_cloud_naslov", lang)}</h2>
+<p class="meta">{i18n.t("karta_cloud_opis", lang)}</p>
+<ul class="karta-lokacije">{''.join(dijelovi)}</ul>"""
+
+
+def _karta_leaflet(lokacije, lang, cloud=None):
     """Velika karta za siroki zaslon (ADR 0062): Leaflet 1.9.4 iz
     lokalnih asseta (tvrdnje/static/leaflet-1.9.4), plocice
     OpenStreetMap; tocke s oznakama gradova, boja i velicina prema
@@ -472,6 +496,7 @@ def _karta_leaflet(lokacije, lang):
 <p class="karta-legenda">{i18n.t("karta_manje", lang)} {legenda}
 {i18n.t("karta_vise", lang)}</p>
 <ul class="karta-lokacije">{''.join(redovi)}</ul>
+{_karta_cloud(cloud, lang)}
 <p class="meta"><a href="https://www.ip2location.com" target="_blank"
  rel="noopener">{i18n.t("karta_geo_izvor", lang)}</a>
  (CC BY-SA 4.0)</p>"""
@@ -486,13 +511,18 @@ def _karta_posluzitelja(c, lang):
             f'rel="noopener">{i18n.t("karta_otvori", lang)}</a></p>')
 
 
-def prikazi_kartu(lang, pobiranje, lokacije):
+def prikazi_kartu(lang, pobiranje, lokacije, cloud=None):
     """Novi program: karta posluzitelja jednog pobiranja preko
-    cijele sirine zaslona (ADR 0061, Leaflet ADR 0062)."""
+    cijele sirine zaslona (ADR 0061, Leaflet ADR 0062). Domene na
+    cloud sustavu navode se ispod karte, ne kao točke (ADR 0070)."""
     c = {**pobiranje, "lokacije": lokacije}
     parsirane = _karta_lokacije(c)
-    sadrzaj = (_karta_leaflet(parsirane, lang) if parsirane else
-               f'<p class="meta">{i18n.t("karta_nema_lokacija", lang)}</p>')
+    if parsirane:
+        sadrzaj = _karta_leaflet(parsirane, lang, cloud)
+    else:
+        sadrzaj = (f'<p class="meta">'
+                   f'{i18n.t("karta_nema_lokacija", lang)}</p>'
+                   + _karta_cloud(cloud, lang))
     return f"""<h1>{i18n.t("karta_posluzitelja", lang)} — {e(pobiranje["name"])}</h1>
 {_mrvice(lang, ("/podaci", i18n.t("podaci_pobiranja", lang)),
          (f'/podaci/pobiranje/{pobiranje["id"]}', pobiranje["name"]),
@@ -508,7 +538,9 @@ def ekran_karta(lang, crawling_id):
                     f'{i18n.t("podaci_nema_pobiranja", lang)}</p>')
         lokacije = api.lokacije_pobiranja(conn, [crawling_id]).get(
             crawling_id, [])
-    return prikazi_kartu(lang, pobiranje, lokacije)
+        cloud = api.cloud_domene_pobiranja(conn, [crawling_id]).get(
+            crawling_id, [])
+    return prikazi_kartu(lang, pobiranje, lokacije, cloud)
 
 def _panel_pobiranja(c, lang, sada=None):
     """Jedan panel pobiranja: zaglavlje, statistika, napredak, akcije."""
@@ -715,9 +747,55 @@ def _pq_polja(domena, lang):
     ]
 
 
+def _cloud_polja(domena, lang):
+    """Oznaka cloud sustava na domeni (ADR 0070): sustav iz
+    šifrarnika (s domene ili s IP-a), izvor detekcije i napomena
+    da se izvorni poslužitelj iza cloud sustava ne može znati."""
+    naziv = None
+    if domena.get("cloud_code"):
+        naziv = (domena.get("cloud_name_en") if lang == "en"
+                 else domena.get("cloud_name_hr")) \
+            or domena.get("cloud_name_hr") or domena["cloud_code"]
+    elif domena.get("geo_cloud_code"):
+        naziv = (domena.get("geo_cloud_name_en") if lang == "en"
+                 else domena.get("geo_cloud_name_hr")) \
+            or domena.get("geo_cloud_name_hr") \
+            or domena["geo_cloud_code"]
+    if not naziv:
+        return None, [("stat_cloud_sustav", None),
+                      ("stat_cloud_izvor", None),
+                      ("stat_cloud_provjereno",
+                       domena.get("cloud_checked_at"))]
+    izvor = domena.get("cloud_detection_source")
+    izvor_tekst = {"zaglavlje": i18n.t("cloud_izvor_zaglavlje", lang),
+                   "ip-raspon": i18n.t("cloud_izvor_raspon", lang)
+                   }.get(izvor, izvor)
+    return naziv, [("stat_cloud_sustav", naziv),
+                   ("stat_cloud_izvor", izvor_tekst),
+                   ("stat_cloud_provjereno",
+                    domena.get("cloud_checked_at"))]
+
+
 def _panel_statistike_domene(domena, lang):
     """Svi podaci crawling_domain + zadnje postkvantno mjerenje
     (domain_pq_tls) u zatvorenom show/hide panelu (ADR 0038/0052)."""
+    cloud_naziv, cloud_polja = _cloud_polja(domena, lang)
+    # Na cloud sustavu geolokacija IP-a (npr. San Francisco) nije
+    # lokacija ustanove pa se grad/koordinate ne prikazuju.
+    geo_polja = [("stat_geo_ip", domena.get("geo_ip"))]
+    if not cloud_naziv:
+        geo_polja += [
+            ("stat_geo_lat", domena.get("geo_latitude")),
+            ("stat_geo_lon", domena.get("geo_longitude")),
+            ("stat_geo_drzava", " ".join(x for x in (
+                domena.get("geo_country_name"),
+                f"({domena['geo_country_code']})"
+                if domena.get("geo_country_code") else None) if x) or None),
+            ("stat_geo_grad", domena.get("geo_city_name")),
+            ("stat_geo_zona", domena.get("geo_time_zone")),
+            ("stat_geo_izvor", domena.get("geo_source")
+             if domena.get("geo_latitude") is not None else None),
+        ]
     grupe = [
         ("stat_posao", [
             ("stat_id", domena.get("id")),
@@ -763,19 +841,8 @@ def _panel_statistike_domene(domena, lang):
             ("stat_ipv4", domena.get("ipv4_address")),
             ("stat_ipv6", domena.get("ipv6_address")),
         ]),
-        ("stat_geo", [
-            ("stat_geo_ip", domena.get("geo_ip")),
-            ("stat_geo_lat", domena.get("geo_latitude")),
-            ("stat_geo_lon", domena.get("geo_longitude")),
-            ("stat_geo_drzava", " ".join(x for x in (
-                domena.get("geo_country_name"),
-                f"({domena['geo_country_code']})"
-                if domena.get("geo_country_code") else None) if x) or None),
-            ("stat_geo_grad", domena.get("geo_city_name")),
-            ("stat_geo_zona", domena.get("geo_time_zone")),
-            ("stat_geo_izvor", domena.get("geo_source")
-             if domena.get("geo_latitude") is not None else None),
-        ]),
+        ("stat_geo", geo_polja),
+        ("stat_cloud", cloud_polja),
         ("stat_whois", [
             ("stat_registrirano", domena.get("registered_at_carnet")),
             ("stat_tip_registranta", domena.get("registrant_type")),
@@ -808,6 +875,10 @@ def _panel_statistike_domene(domena, lang):
         dijelovi.append(
             f"<h3>{e(i18n.t(naslov, lang))}</h3>"
             f'<table class="detalji">{redovi}</table>')
+        if naslov == "stat_cloud" and cloud_naziv:
+            dijelovi.append(
+                f'<p class="meta">'
+                f'{e(i18n.t("stat_cloud_napomena", lang))}</p>')
     return f"""<details class="panel">
 <summary><h2 style="display:inline">{i18n.t("podaci_statistika_domene", lang)}</h2></summary>
 {"".join(dijelovi)}

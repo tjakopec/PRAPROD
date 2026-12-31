@@ -147,6 +147,192 @@ def osvjezi_sve_geolokacije(conn, limit=100000):
     return sum(1 for red in redovi
                if upisi_geolokaciju(conn, red["ip"], osvjezi=True))
 
+# ------------------------------------------------------- cloud sustavi
+# Domena iza CDN/cloud sustava (ADR 0070): anycast IP rubnog
+# poslužitelja, geolokacija tog IP-a nije lokacija ustanove
+# (Cloudflare -> San Francisco). Detekcija: HTTP zaglavlja pri
+# dohvaćanju domene (hvata i pružatelje bez objavljenih raspona)
+# i službeni IP rasponi pružatelja iz lokalne datoteke
+# (ops/preuzmi-cloud-raspone.sh, bez vanjskog API-ja po IP-u).
+# Ugrađeni Cloudflare rasponi pričuva su dok datoteke nema.
+CLOUD_RASPONI_DATOTEKA = os.environ.get(
+    "PRAPROD_CLOUD_RASPONI", "/opt/praprod/geo/cloud-rasponi.json")
+_CLOUD_RASPONI_UGRAĐENI = {
+    "cloudflare": [
+        "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22",
+        "103.31.4.0/22", "141.101.64.0/18", "108.162.192.0/18",
+        "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22",
+        "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+        "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+        "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32",
+        "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29",
+        "2c0f:f248::/32"],
+    "wordpress": ["192.0.64.0/18"],
+}
+_cloud_rasponi = None
+
+
+def cloud_rasponi():
+    """{kod sustava: [ip_network, ...]} iz datoteke + ugrađeni."""
+    global _cloud_rasponi
+    if _cloud_rasponi is None:
+        import ipaddress
+        sirovi = {k: list(v) for k, v in _CLOUD_RASPONI_UGRAĐENI.items()}
+        try:
+            with open(CLOUD_RASPONI_DATOTEKA, encoding="utf-8") as f:
+                iz_datoteke = json.load(f)
+            for kod, rasponi in (iz_datoteke or {}).items():
+                if isinstance(rasponi, list) and rasponi:
+                    sirovi[kod] = rasponi
+        except Exception:
+            pass  # nema datoteke: ugrađeni rasponi
+        _cloud_rasponi = {}
+        for kod, rasponi in sirovi.items():
+            mreze = []
+            for raspon in rasponi:
+                try:
+                    mreze.append(ipaddress.ip_network(raspon))
+                except ValueError:
+                    continue
+            if mreze:
+                _cloud_rasponi[kod] = mreze
+    return _cloud_rasponi
+
+
+def cloud_iz_ipa(ip):
+    """Kod cloud sustava kojem IP pripada po službenim rasponima."""
+    if not ip:
+        return None
+    import ipaddress
+    try:
+        adresa = ipaddress.ip_address(str(ip))
+    except ValueError:
+        return None
+    for kod, mreze in cloud_rasponi().items():
+        if any(adresa.version == mreza.version and adresa in mreza
+               for mreza in mreze):
+            return kod
+    return None
+
+
+def cloud_iz_zaglavlja(zaglavlja):
+    """Kod cloud sustava iz HTTP zaglavlja odgovora (ili None).
+    Zaglavlja su dict kako ih je poslužitelj poslao (različita
+    veličina slova), zato se ključevi spuštaju na mala slova."""
+    if not zaglavlja:
+        return None
+    if isinstance(zaglavlja, str):
+        try:
+            zaglavlja = json.loads(zaglavlja)
+        except ValueError:
+            return None
+    z = {str(k).lower(): str(v).lower() for k, v in zaglavlja.items()}
+    server = z.get("server", "")
+    if "cf-ray" in z or "cloudflare" in server:
+        return "cloudflare"
+    if "x-amz-cf-id" in z or "x-amz-cf-pop" in z:
+        return "cloudfront"
+    if "x-served-by" in z and z["x-served-by"].startswith("cache-"):
+        return "fastly"
+    if "x-akamai-transformed" in z or "akamaighost" in server \
+            or "akamai" in server:
+        return "akamai"
+    if "x-azure-ref" in z or "x-fd-healthprobe" in z:
+        return "azure_front_door"
+    if "x-iinfo" in z or "imperva" in server:
+        return "imperva"
+    if "x-sucuri-id" in z or "x-sucuri-cache" in z:
+        return "sucuri"
+    if "cdn-pullzone" in z or "bunnycdn" in server:
+        return "bunnycdn"
+    if "x-ac" in z or "x-hacker" in z:
+        return "wordpress"
+    return None
+
+
+def detektiraj_cloud(zaglavlja=None, *ipovi):
+    """(kod, izvor detekcije): zaglavlja prvo (specifičnija),
+    pa službeni IP rasponi. (None, None) = nije cloud sustav."""
+    kod = cloud_iz_zaglavlja(zaglavlja)
+    if kod:
+        return kod, "zaglavlje"
+    for ip in ipovi:
+        kod = cloud_iz_ipa(ip)
+        if kod:
+            return kod, "ip-raspon"
+    return None, None
+
+
+def _cloud_id_sql():
+    # Samo aktivan sustav iz šifrarnika dobiva oznaku; deaktiviran
+    # sustav u šifrarniku znači da se nove oznake ne upisuju.
+    return ("(SELECT id FROM cloud_system "
+            "WHERE code = %s AND is_active)")
+
+
+def upisi_cloud_ip(conn, ip, kod, izvor):
+    """Oznaka cloud sustava jednom po IP-u uz geolokaciju."""
+    if not ip:
+        return
+    conn.execute(
+        # checked_at u prošlosti: geo zapis još nema koordinata pa
+        # ga dopuni_geolokacije mora pokupiti odmah, ne za 30 dana.
+        f"""INSERT INTO ip_geolocation
+              (ip_address, source, checked_at, cloud_system_id,
+               cloud_detection_source, cloud_checked_at)
+            VALUES (%s::inet, %s, TIMESTAMP 'epoch', {_cloud_id_sql()},
+                    %s, CURRENT_TIMESTAMP)
+            ON CONFLICT (ip_address) DO UPDATE SET
+              cloud_system_id = EXCLUDED.cloud_system_id,
+              cloud_detection_source = EXCLUDED.cloud_detection_source,
+              cloud_checked_at = EXCLUDED.cloud_checked_at""",
+        (str(ip), GEO_IZVOR, kod, izvor))
+
+
+def dopuni_cloud(conn, limit=500):
+    """Naknadna provjera postojećih podataka (ADR 0070): domene
+    sa statistikom bez cloud provjere detektiraju se iz spremljenih
+    HTTP zaglavlja i IP raspona, IP-ovi bez provjere ili stariji
+    od 30 dana iz raspona. Pauzirano/nacrt se ne obrađuje."""
+    obradjeno = 0
+    redovi = conn.execute(
+        """SELECT cd.id, cd.ipv4_address, cd.ipv6_address,
+                  cd.response_headers_jsonb
+           FROM crawling_domain cd
+           JOIN crawling c ON c.id = cd.crawling_id
+                AND c.status NOT IN ('paused','draft')
+           WHERE cd.cloud_checked_at IS NULL
+             AND cd.domain_stats_checked_at IS NOT NULL
+           ORDER BY cd.id LIMIT %s""", (int(limit),)).fetchall()
+    for red in redovi:
+        kod, izvor = detektiraj_cloud(
+            red["response_headers_jsonb"], red["ipv4_address"],
+            red["ipv6_address"])
+        conn.execute(
+            f"""UPDATE crawling_domain SET
+                  cloud_system_id = {_cloud_id_sql()},
+                  cloud_detection_source = %s,
+                  cloud_checked_at = CURRENT_TIMESTAMP
+                WHERE id = %s""", (kod, izvor, red["id"]))
+        if kod:
+            upisi_cloud_ip(conn, red["ipv4_address"], kod, izvor)
+            upisi_cloud_ip(conn, red["ipv6_address"], kod, izvor)
+        obradjeno += 1
+    ip_redovi = conn.execute(
+        """SELECT ip_address AS ip FROM ip_geolocation
+           WHERE cloud_checked_at IS NULL
+              OR (cloud_checked_at
+                  < CURRENT_TIMESTAMP - interval '30 days'
+                  AND coalesce(cloud_detection_source, '') <> 'zaglavlje')
+           LIMIT %s""", (int(limit),)).fetchall()
+    for red in ip_redovi:
+        kod = cloud_iz_ipa(red["ip"])
+        upisi_cloud_ip(conn, red["ip"], kod,
+                       "ip-raspon" if kod else None)
+        obradjeno += 1
+    return obradjeno
+
+
 def host_domene(domainname, realurl, is_subdomain):
     if is_subdomain and realurl:
         host = urllib.parse.urlparse(realurl).hostname
@@ -542,8 +728,15 @@ def obradi_domenu(conn, meta):
         ips = sigurno("A") + sigurno("AAAA") or ips
     ipv4 = next((ip for ip in ips if ":" not in ip), None)
     ipv6 = next((ip for ip in ips if ":" in ip), None)
+    # Cloud sustav (ADR 0070): oznaka na domeni iz zaglavlja
+    # odgovora ili službenih IP raspona pružatelja.
+    cloud_kod, cloud_izvor = detektiraj_cloud(
+        http.get("response_headers_jsonb"), ipv4, ipv6)
     conn.execute(
-        """UPDATE crawling_domain SET
+        f"""UPDATE crawling_domain SET
+             cloud_system_id = {_cloud_id_sql()},
+             cloud_detection_source = %s,
+             cloud_checked_at = CURRENT_TIMESTAMP,
              realurl = COALESCE(realurl, %s),
              remarks = %s,
              domain_type = %s, tld = %s,
@@ -561,7 +754,8 @@ def obradi_domenu(conn, meta):
              spf_record = %s, dmarc_record = %s, dnssec_enabled = %s,
              resolved_ips = %s, domain_stats_checked_at = CURRENT_TIMESTAMP
            WHERE id = %s""",
-        (http.get("realurl"), http.get("remarks"), tip, tld,
+        (cloud_kod, cloud_izvor,
+         http.get("realurl"), http.get("remarks"), tip, tld,
          http.get("status_code"), http.get("status_reason"),
          http.get("response_time_ms"),
          http.get("detected_encoding"), http.get("content_length_bytes"),
@@ -580,6 +774,9 @@ def obradi_domenu(conn, meta):
          ips, meta["id"]))
     upisi_geolokaciju(conn, ipv4)
     upisi_geolokaciju(conn, ipv6)
+    if cloud_kod:
+        upisi_cloud_ip(conn, ipv4, cloud_kod, cloud_izvor)
+        upisi_cloud_ip(conn, ipv6, cloud_kod, cloud_izvor)
     return host
 
 
@@ -599,6 +796,11 @@ def obradi_batch(limit=20):
         if novih_geo:
             conn.commit()
             print(f"geolokacija: {novih_geo} novih IP-ova", flush=True)
+        cloud_provjera = dopuni_cloud(conn)
+        if cloud_provjera:
+            conn.commit()
+            print(f"cloud sustavi: provjereno {cloud_provjera}",
+                  flush=True)
     return obradjeno
 
 

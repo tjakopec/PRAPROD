@@ -164,12 +164,14 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         ") t GROUP BY crawling_id",
         (ids, ids, ids))} if ids else {}
     lokacije = lokacije_pobiranja(conn, ids)
+    cloud = cloud_domene_pobiranja(conn, ids)
     for c in rez["items"]:
         c["stranice"] = stranice.get(c["id"], 0)
         c["resursi"] = resursi.get(c["id"], {}).get("resursi", 0)
         c["dokumenti"] = resursi.get(c["id"], {}).get("dokumenti", 0)
         c["disk_bajtova"] = int(disk.get(c["id"], 0) or 0)
         c["lokacije"] = lokacije.get(c["id"], [])
+        c["cloud_domene"] = cloud.get(c["id"], [])
     return rez
 
 
@@ -181,6 +183,9 @@ def lokacije_pobiranja(conn, ids):
     "domene_popis" = nazivi tih domena/poddomena (ADR 0066, za
     popis na klik kruga karte i modalni panel "Vidi sve").
     Spojeni alias poslovi (alias_of_id) ne broje se ni ne navode.
+    Domene na cloud sustavu (ADR 0070) ne crtaju se kao točke:
+    anycast IP rubnog poslužitelja nije lokacija ustanove; njih
+    vraća cloud_domene_pobiranja za popis ispod karte.
     Vraća {crawling_id: [lokacija, ...]}."""
     lokacije = {}
     if not ids:
@@ -202,6 +207,8 @@ def lokacije_pobiranja(conn, ids):
             "COALESCE(cd.ipv4_address, cd.ipv6_address) "
             "WHERE cd.crawling_id = ANY(%s) "
             "AND cd.alias_of_id IS NULL "
+            "AND cd.cloud_system_id IS NULL "
+            "AND geo.cloud_system_id IS NULL "
             "AND geo.latitude IS NOT NULL "
             "AND geo.longitude IS NOT NULL "
             "GROUP BY cd.crawling_id, geo.latitude, geo.longitude, "
@@ -210,6 +217,40 @@ def lokacije_pobiranja(conn, ids):
             (list(ids),)):
         lokacije.setdefault(r["crawling_id"], []).append(r)
     return lokacije
+
+
+def cloud_domene_pobiranja(conn, ids):
+    """Domene/poddomene na cloud sustavu po pobiranju (ADR 0070),
+    grupirane po sustavu iz šifrarnika, za popis ispod karte
+    poslužitelja umjesto točke na karti. Oznaka vrijedi s domene
+    ili s IP-a (jednom po IP-u). Spojeni alias poslovi ne broje
+    se ni ne navode. Vraća {crawling_id: [sustav, ...]}."""
+    cloud = {}
+    if not ids:
+        return cloud
+    for r in _svi(
+            conn,
+            "SELECT cd.crawling_id, cs.code AS cloud_code, "
+            "cs.name_hr AS cloud_name_hr, cs.name_en AS cloud_name_en, "
+            "count(DISTINCT cd.id) AS domena, "
+            "array_agg(DISTINCT COALESCE(NULLIF(cd.normalized_host, ''), "
+            + _HOST_SQL + ") ORDER BY COALESCE("
+            "NULLIF(cd.normalized_host, ''), " + _HOST_SQL + ")) "
+            "AS domene_popis "
+            "FROM crawling_domain cd "
+            "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+            "JOIN domains d ON d.id = dh.domain_id "
+            "LEFT JOIN ip_geolocation geo ON geo.ip_address = "
+            "COALESCE(cd.ipv4_address, cd.ipv6_address) "
+            "JOIN cloud_system cs ON cs.id = "
+            "COALESCE(cd.cloud_system_id, geo.cloud_system_id) "
+            "WHERE cd.crawling_id = ANY(%s) "
+            "AND cd.alias_of_id IS NULL "
+            "GROUP BY cd.crawling_id, cs.code, cs.name_hr, cs.name_en, "
+            "cs.sort_order ORDER BY cs.sort_order, cs.code",
+            (list(ids),)):
+        cloud.setdefault(r["crawling_id"], []).append(r)
+    return cloud
 
 
 def get_crawling(conn, crawling_id):
@@ -295,10 +336,16 @@ def get_crawling_domain(conn, cd_id):
         "geo.country_code AS geo_country_code, "
         "geo.country_name AS geo_country_name, "
         "geo.city_name AS geo_city_name, geo.time_zone AS geo_time_zone, "
-        "geo.source AS geo_source "
+        "geo.source AS geo_source, "
+        "cs.code AS cloud_code, cs.name_hr AS cloud_name_hr, "
+        "cs.name_en AS cloud_name_en, "
+        "gcs.code AS geo_cloud_code, gcs.name_hr AS geo_cloud_name_hr, "
+        "gcs.name_en AS geo_cloud_name_en "
         "FROM crawling_domain cd "
         "LEFT JOIN ip_geolocation geo ON geo.ip_address = "
         "COALESCE(cd.ipv4_address, cd.ipv6_address) "
+        "LEFT JOIN cloud_system cs ON cs.id = cd.cloud_system_id "
+        "LEFT JOIN cloud_system gcs ON gcs.id = geo.cloud_system_id "
         "LEFT JOIN LATERAL (SELECT * FROM domain_pq_tls q "
         " WHERE q.crawling_domain_id = cd.id "
         " ORDER BY q.measured_at DESC, q.id DESC LIMIT 1) pq ON TRUE "

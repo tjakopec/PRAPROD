@@ -1121,6 +1121,46 @@ def upsert_category(conn, code, name_hr, name_en=None, name_uk=None,
     return {"id": category_id, "code": code}
 
 
+def list_cloud_systems(conn, search="", page=1, per_page=50):
+    """Šifrarnik cloud sustava (ADR 0070): CDN/cloud pružatelji
+    čiji anycast IP nije lokacija poslužitelja ustanove."""
+    uvjeti, parametri = ["TRUE"], []
+    if search:
+        uvjeti.append("(code ILIKE %s OR name_hr ILIKE %s "
+                      "OR name_en ILIKE %s)")
+        parametri += [f"%{search}%"] * 3
+    sql = ("SELECT id, code, name_hr, name_en, description_hr, "
+           "description_en, sort_order, is_active, "
+           "(SELECT count(*) FROM crawling_domain cd "
+           " WHERE cd.cloud_system_id = cloud_system.id) AS domena "
+           "FROM cloud_system "
+           f"WHERE {' AND '.join(uvjeti)} ORDER BY sort_order, code")
+    return _popis(conn, sql, parametri, page, per_page)
+
+
+def upsert_cloud_system(conn, code, name_hr, name_en=None,
+                        description_hr=None, description_en=None,
+                        sort_order=0, is_active=True, actor="sustav"):
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO cloud_system (code, name_hr, name_en, "
+            "description_hr, description_en, sort_order, is_active) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (code) DO UPDATE SET name_hr = EXCLUDED.name_hr, "
+            "name_en = EXCLUDED.name_en, "
+            "description_hr = EXCLUDED.description_hr, "
+            "description_en = EXCLUDED.description_en, "
+            "sort_order = EXCLUDED.sort_order, "
+            "is_active = EXCLUDED.is_active RETURNING id",
+            (code, name_hr, name_en, description_hr, description_en,
+             sort_order, is_active))
+        cloud_id = cur.fetchone()[0]
+        _log(cur, actor, "upsert", "cloud_system", cloud_id,
+             {"code": code})
+    conn.commit()
+    return {"id": cloud_id, "code": code}
+
+
 def list_experts(conn, search="", page=1, per_page=50):
     uvjeti, parametri = ["TRUE"], []
     if search:

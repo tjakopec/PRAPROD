@@ -29,3 +29,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0068 Karta poslužitelja: „Vidi sve“ otvara modal (modal prije skripti, lijeno traženje)
 - 0068 Javni dio: novi UI/UX, metodologija iz odabranog pobiranja
 - 0069 GPU mjerenje: NVML pričuva bez restarta stroja
+- 0070 Cloud sustavi: šifrarnik, oznaka na domeni, izuzimanje s karte poslužitelja

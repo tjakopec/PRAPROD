@@ -719,12 +719,23 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
     with _spoji() as conn:
         kategorije = api.list_categories(conn, search=par.get("q", ""),
                                          per_page=100)["items"]
+        cloud_sustavi = api.list_cloud_systems(
+            conn, search=par.get("q", ""), per_page=100)["items"]
         strucnjaci = api.list_experts(conn, per_page=100)["items"]
     redovi_kat = [
         f'<tr><td>{e(k["code"])}</td><td>{e(k["name_hr"])}</td>'
         f'<td>{e(k["name_en"] or "")}</td><td>{e(k["name_uk"] or "")}</td>'
         f'<td>{k["sort_order"]}</td><td>{"✓" if k["is_active"] else "—"}</td></tr>'
         for k in kategorije]
+    redovi_cloud = [
+        f'<tr><td>{e(s["code"])}</td><td>{e(s["name_hr"])}</td>'
+        f'<td>{e(s["name_en"] or "")}</td>'
+        f'<td>{e(s["description_hr"] or "")}</td>'
+        f'<td>{e(s["description_en"] or "")}</td>'
+        f'<td>{s["sort_order"]}</td>'
+        f'<td>{"✓" if s["is_active"] else "—"}</td>'
+        f'<td>{s.get("domena") or 0}</td></tr>'
+        for s in cloud_sustavi]
     redovi_str = [
         f'<tr><td>{e(s["slug"])}</td><td>{e(s["full_name"])}</td>'
         f'<td>{e(s["area"] or "")}</td><td>{"admin" if s["is_admin"] else ""}</td>'
@@ -739,6 +750,20 @@ def ekran_sifrarnici(par, lang, pobiranje_id=None):
 <label>en <input name="name_en"></label>
 <label>uk <input name="name_uk"></label>
 <label>{i18n.t("redoslijed", lang)} <input name="sort_order" type="number" value="0"></label>
+<button type="submit">{i18n.t("spremi", lang)}</button></form>
+<h2>{i18n.t("cloud_sustavi", lang)}</h2>
+{_tablica([i18n.t("kod", lang), "hr", "en",
+           i18n.t("opis", lang) + " hr", i18n.t("opis", lang) + " en",
+           i18n.t("redoslijed", lang), i18n.t("aktivan", lang),
+           i18n.t("karta_domena_broj", lang)], redovi_cloud)}
+<form method="post" action="/upravljanje/cloud-sustav">
+<label>{i18n.t("kod", lang)} <input name="kod" required></label>
+<label>hr <input name="name_hr" required></label>
+<label>en <input name="name_en"></label>
+<label>{i18n.t("opis", lang)} hr <input name="description_hr"></label>
+<label>{i18n.t("opis", lang)} en <input name="description_en"></label>
+<label>{i18n.t("redoslijed", lang)} <input name="sort_order" type="number" value="0"></label>
+<label>{i18n.t("aktivan", lang)} <input name="is_active" type="checkbox" value="1" checked></label>
 <button type="submit">{i18n.t("spremi", lang)}</button></form>
 <h2>{i18n.t("strucnjaci", lang)}</h2>
 {_tablica(["slug", i18n.t("naziv", lang), i18n.t("podrucje", lang), "admin",
@@ -837,6 +862,14 @@ def obradi_akciju(akcija, podaci, actor):
                                 v("name_uk"),
                                 sort_order=int(v("sort_order", "0") or 0),
                                 actor=actor)
+            return "/sifrarnici"
+        if akcija == "cloud-sustav":
+            api.upsert_cloud_system(
+                conn, v("kod"), v("name_hr"), v("name_en") or None,
+                v("description_hr") or None,
+                v("description_en") or None,
+                sort_order=int(v("sort_order", "0") or 0),
+                is_active=v("is_active") == "1", actor=actor)
             return "/sifrarnici"
         if akcija == "strucnjak":
             api.upsert_expert(conn, v("slug"), v("full_name"), v("area"),
