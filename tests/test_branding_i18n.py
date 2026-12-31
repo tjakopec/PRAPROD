@@ -55,3 +55,12 @@ def test_app_koristi_logo_eu_i_jezik():
                 "#cc2229"):
         assert dio in tekst, dio
     assert "#37c8a3" not in tekst  # stara tirkizna uklonjena
+
+
+def test_nema_teksta_ispod_loga():
+    # Vlasnikova odluka 2026-12-31: ispod loga u bocnoj traci nema teksta
+    # "Potvrda tvrdnji o .hr domeni" ni engleske inacice.
+    assert "podlogo" not in i18n.PRIJEVODI
+    for put in ("tvrdnje/app.py", "tvrdnje/static/praprod.css"):
+        tekst = open(os.path.join(KORIJEN, put), encoding="utf-8").read()
+        assert "podlogo" not in tekst, put

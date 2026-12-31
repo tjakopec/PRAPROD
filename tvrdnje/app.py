@@ -1345,7 +1345,7 @@ class Handler(BaseHTTPRequestHandler):
 {branding.FAVICON_LINK}
 <title>{e(naslov)} — PRAPROD</title>{CSS_LINK}</head><body>
 <div class="okvir"><aside><div class="logo">{branding.LOGO_HTML}</div>
-<div class="podlogo">{i18n.t("podlogo", lang)}</div><nav aria-label="{i18n.t("glavni_izbornik", lang)}">{nav}</nav>
+<nav aria-label="{i18n.t("glavni_izbornik", lang)}">{nav}</nav>
 <div class="dno">{i18n.t("projekt", lang)}</div></aside>
 <main><header>{odabir_pob}<form method="get" action="/tvrdnje" role="search">
 <input type="search" name="q" value="{e(q)}" placeholder="{i18n.t("pretraga", lang)}"

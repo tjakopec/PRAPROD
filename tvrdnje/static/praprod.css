@@ -58,7 +58,7 @@ padding:1.4rem 1rem;display:flex;flex-direction:column;gap:.4rem;position:sticky
 .logo-slika{width:100%;max-width:230px;height:auto;background:#fff;border-radius:10px;padding:.45rem .6rem;display:block}
 .prijava .logo-slika{max-width:320px;margin:0 auto 1rem}
 .javni-vrh .logo-slika{max-width:280px}
-.podlogo{color:#d7d8d9;margin-bottom:1.6rem}
+aside .logo{margin-bottom:1.6rem}
 aside nav{display:flex;flex-direction:column;gap:.35rem}
 aside nav a{color:#eeeeee;text-decoration:none;padding:.8rem 1rem;border-radius:12px;font-size:1.05rem}
 aside nav a:hover{background:#55585a}aside nav a.aktivno{background:#cc2229;color:#fff;font-weight:700}

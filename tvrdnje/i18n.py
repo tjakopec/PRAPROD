@@ -8,8 +8,6 @@ JEZICI = ("hr", "en")
 ZADANI = "hr"
 
 PRIJEVODI = {
-    "podlogo": {"hr": "Potvrda tvrdnji o .hr domeni",
-                "en": "Confirming claims about the .hr domain"},
     "pretraga": {"hr": "Pretražite tvrdnje, domene, dokaze…",
                  "en": "Search claims, domains, evidence…"},
     "pretraga_oznaka": {"hr": "Pretraga tvrdnji", "en": "Search claims"},
