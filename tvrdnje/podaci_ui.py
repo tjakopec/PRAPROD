@@ -375,12 +375,33 @@ def _karta_boja(broj_posluzitelja, najvise):
     return _KARTA_BOJE[3]
 
 
-def _karta_posluzitelja(c, lang):
-    """Show/hide panel ispod statistike pobiranja, na početku skriven
-    (bez ``open``): karta s točkama na lon/lat lokacijama poslužitelja,
-    boja i veličina prema broju poslužitelja na lokaciji (ADR 0060).
-    SVG bez vanjskih pločica (lokalni sadržaj, CSP)."""
-    naslov = i18n.t("karta_posluzitelja", lang)
+# Pojednostavljeni obrisi kopna za kartu bez vanjskih plocica
+# (lokalni sadrzaj, CSP): Europa i Hrvatska istaknuta. Koordinate
+# su (lon, lat); dovoljne da se karta prepozna, ne za mjerenje.
+_KOPNO_EUROPA = (
+    (-9.5, 43.0), (-9.0, 37.0), (-6.0, 36.0), (-2.0, 36.7),
+    (3.0, 42.4), (7.5, 43.6), (10.0, 44.0), (12.3, 45.6),
+    (13.6, 45.6), (14.4, 45.3), (15.0, 44.3), (15.9, 43.7),
+    (16.4, 43.5), (17.1, 43.0), (18.1, 42.65), (19.4, 42.0),
+    (19.4, 40.4), (21.7, 40.0), (22.4, 37.0), (23.7, 36.4),
+    (24.0, 38.0), (26.0, 38.4), (27.0, 40.4), (28.0, 41.2),
+    (28.6, 44.0), (30.0, 46.4), (31.9, 46.6), (33.0, 48.0),
+    (35.0, 55.0), (30.0, 60.0), (28.0, 66.0), (25.0, 71.0),
+    (18.0, 69.0), (12.0, 65.0), (5.0, 60.0), (5.0, 58.0),
+    (8.0, 57.5), (8.0, 55.0), (8.0, 53.6), (5.0, 53.4),
+    (3.0, 51.4), (1.5, 50.8), (-1.8, 49.7), (-4.8, 48.4),
+    (-1.8, 46.0), (-1.2, 43.4))
+_HRVATSKA = (
+    (13.5, 45.5), (13.9, 45.65), (14.6, 45.65), (15.0, 45.8),
+    (15.7, 45.9), (16.0, 46.2), (16.4, 46.55), (16.9, 46.3),
+    (17.5, 46.0), (18.5, 45.9), (19.45, 45.85), (19.0, 45.2),
+    (18.0, 45.1), (17.0, 45.4), (16.0, 45.3), (16.5, 44.8),
+    (17.0, 43.9), (17.8, 43.3), (18.0, 42.7), (18.45, 42.45),
+    (18.1, 42.65), (17.1, 43.0), (16.4, 43.5), (15.9, 43.7),
+    (15.0, 44.1), (15.0, 44.9), (14.4, 45.3))
+
+
+def _karta_lokacije(c):
     lokacije = []
     for lok in c.get("lokacije") or []:
         try:
@@ -391,25 +412,37 @@ def _karta_posluzitelja(c, lang):
         lokacije.append({**lok, "lat": lat, "lon": lon,
                          "posluzitelja": int(lok.get("posluzitelja") or 0),
                          "domena": int(lok.get("domena") or 0)})
-    if not lokacije:
-        sadrzaj = f'<p class="meta">{i18n.t("karta_nema_lokacija", lang)}</p>'
-        return (f'<details class="panel karta-panel"><summary>{naslov}'
-                f'</summary>{sadrzaj}</details>')
-    sirina, visina, rub = 640, 400, 36
+    return lokacije
+
+
+def _karta_svg(lokacije, lang):
+    """Velika karta za siroki zaslon (ADR 0061): more, obrisi kopna
+    i Hrvatske, tocke s oznakama gradova; boja i velicina prema
+    broju posluzitelja na lokaciji (ADR 0060)."""
+    naslov = i18n.t("karta_posluzitelja", lang)
+    sirina, visina, rub = 1280, 760, 56
     lon_min = min(l["lon"] for l in lokacije)
     lon_max = max(l["lon"] for l in lokacije)
     lat_min = min(l["lat"] for l in lokacije)
     lat_max = max(l["lat"] for l in lokacije)
-    # okvir oko lokacija s malo zraka; najmanji raspon da jedna
-    # lokacija ne ispuni cijelu kartu
-    raspon_lon = max(lon_max - lon_min, 4.0)
-    raspon_lat = max(lat_max - lat_min, 3.0)
+    # ako je ijedna lokacija u Hrvatskoj/blizu, okvir obuhvaca cijelu
+    # Hrvatsku da se obrisi vide i prepoznaju
+    if any(12.0 <= l["lon"] <= 20.5 and 41.5 <= l["lat"] <= 47.0
+           for l in lokacije):
+        lon_min, lon_max = min(lon_min, 12.4), max(lon_max, 19.9)
+        lat_min, lat_max = min(lat_min, 42.0), max(lat_max, 46.9)
+    raspon_lon = max(lon_max - lon_min, 6.0)
+    raspon_lat = max(lat_max - lat_min, 4.5)
+    # omjer stranica okvira uz cos(lat): obrisi nisu rastegnuti
+    omjer = (sirina - 2 * rub) / (visina - 2 * rub)
+    cos_lat = max(math.cos(math.radians((lat_min + lat_max) / 2)), 0.2)
+    raspon_lon = max(raspon_lon, raspon_lat * omjer / cos_lat)
     sredina_lon = (lon_min + lon_max) / 2
     sredina_lat = (lat_min + lat_max) / 2
-    lon_min = max(-180.0, sredina_lon - raspon_lon * 0.65)
-    lon_max = min(180.0, sredina_lon + raspon_lon * 0.65)
-    lat_min = max(-85.0, sredina_lat - raspon_lat * 0.65)
-    lat_max = min(85.0, sredina_lat + raspon_lat * 0.65)
+    lon_min = max(-180.0, sredina_lon - raspon_lon * 0.58)
+    lon_max = min(180.0, sredina_lon + raspon_lon * 0.58)
+    lat_min = max(-85.0, sredina_lat - raspon_lat * 0.58)
+    lat_max = min(85.0, sredina_lat + raspon_lat * 0.58)
 
     def x(lon):
         return rub + (lon - lon_min) / (lon_max - lon_min) * (sirina - 2 * rub)
@@ -418,9 +451,13 @@ def _karta_posluzitelja(c, lang):
         return visina - rub - (lat - lat_min) / (lat_max - lat_min) \
             * (visina - 2 * rub)
 
+    def poligon(tocke, klasa):
+        pts = " ".join(f"{x(lon):.1f},{y(lat):.1f}" for lon, lat in tocke)
+        return f'<polygon points="{pts}" class="{klasa}"/>'
+
     def korak(raspon):
         for k in (0.5, 1, 2, 5, 10, 20, 30, 60):
-            if raspon / k <= 7:
+            if raspon / k <= 8:
                 return k
         return 60
 
@@ -432,7 +469,7 @@ def _karta_posluzitelja(c, lang):
             f'<line x1="{x(vrijednost):.1f}" y1="{rub}" '
             f'x2="{x(vrijednost):.1f}" y2="{visina - rub}" '
             f'class="karta-mreza"/>'
-            f'<text x="{x(vrijednost):.1f}" y="{visina - rub + 18}" '
+            f'<text x="{x(vrijednost):.1f}" y="{visina - rub + 24}" '
             f'class="karta-oznaka" text-anchor="middle">'
             f'{vrijednost:g}°</text>')
         vrijednost += k
@@ -443,7 +480,7 @@ def _karta_posluzitelja(c, lang):
             f'<line x1="{rub}" y1="{y(vrijednost):.1f}" '
             f'x2="{sirina - rub}" y2="{y(vrijednost):.1f}" '
             f'class="karta-mreza"/>'
-            f'<text x="{rub - 6}" y="{y(vrijednost) + 4:.1f}" '
+            f'<text x="{rub - 8}" y="{y(vrijednost) + 5:.1f}" '
             f'class="karta-oznaka" text-anchor="end">{vrijednost:g}°</text>')
         vrijednost += k
     najvise = max(l["posluzitelja"] for l in lokacije) or 1
@@ -456,12 +493,19 @@ def _karta_posluzitelja(c, lang):
                 f'{broj(lok["domena"], lang)} '
                 f'{i18n.t("karta_domena_broj", lang)} '
                 f'({lok["lat"]:.5f}, {lok["lon"]:.5f})')
-        polumjer = 7 + 13 * math.sqrt(lok["posluzitelja"] / najvise)
+        polumjer = 10 + 18 * math.sqrt(lok["posluzitelja"] / najvise)
+        cx, cy = x(lok["lon"]), y(lok["lat"])
+        sidro = "end" if cx > sirina - 260 else "start"
+        dx = -(polumjer + 8) if sidro == "end" else polumjer + 8
+        oznaka = (f'<text x="{cx + dx:.1f}" y="{cy + 7:.1f}" '
+                  f'class="karta-ime" text-anchor="{sidro}">'
+                  f'{e(mjesto)} · {broj(lok["posluzitelja"], lang)}</text>'
+                  if mjesto else "")
         tocke.append(
-            f'<circle cx="{x(lok["lon"]):.1f}" cy="{y(lok["lat"]):.1f}" '
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" '
             f'r="{polumjer:.1f}" fill="{_karta_boja(lok["posluzitelja"], najvise)}" '
-            f'fill-opacity="0.85" stroke="#fff" stroke-width="2">'
-            f'<title>{e(opis)}</title></circle>')
+            f'fill-opacity="0.88" stroke="#fff" stroke-width="3">'
+            f'<title>{e(opis)}</title></circle>{oznaka}')
     legenda = "".join(
         f'<span class="karta-tocka" style="background:{boja}"></span>'
         for boja in _KARTA_BOJE)
@@ -478,20 +522,54 @@ def _karta_posluzitelja(c, lang):
             f'<span class="meta">({lok["lat"]:.5f}, {lok["lon"]:.5f})</span>'
             f'<strong>{broj(lok["posluzitelja"], lang)} '
             f'{i18n.t("karta_posluzitelja_broj", lang)}</strong></li>')
-    return f"""<details class="panel karta-panel">
-<summary>{naslov}</summary>
-<p class="meta">{i18n.t("karta_opis", lang)}</p>
-<svg class="karta" viewBox="0 0 {sirina} {visina}" role="img"
+    return f"""<p class="meta">{i18n.t("karta_opis", lang)}</p>
+<svg class="karta karta-siroka" viewBox="0 0 {sirina} {visina}" role="img"
  aria-label="{e(naslov)}">
+<defs><clipPath id="karta-okvir"><rect x="{rub}" y="{rub}"
+ width="{sirina - 2 * rub}" height="{visina - 2 * rub}"/></clipPath></defs>
 <rect x="{rub}" y="{rub}" width="{sirina - 2 * rub}"
- height="{visina - 2 * rub}" class="karta-pozadina"/>
-{''.join(mreza)}{''.join(tocke)}
+ height="{visina - 2 * rub}" class="karta-more"/>
+<g clip-path="url(#karta-okvir)">{poligon(_KOPNO_EUROPA, "karta-kopno")}{poligon(_HRVATSKA, "karta-hrvatska")}{''.join(mreza)}{''.join(tocke)}</g>
+<rect x="{rub}" y="{rub}" width="{sirina - 2 * rub}"
+ height="{visina - 2 * rub}" class="karta-rub"/>
 </svg>
 <p class="karta-legenda">{i18n.t("karta_manje", lang)} {legenda}
 {i18n.t("karta_vise", lang)}</p>
-<ul class="karta-lokacije">{''.join(redovi)}</ul>
-</details>"""
+<ul class="karta-lokacije">{''.join(redovi)}</ul>"""
 
+
+def _karta_posluzitelja(c, lang):
+    """Panel pobiranja: poveznica na kartu u novom programu na
+    sirokom zaslonu (ADR 0061); karta u uskom panelu nije bila
+    vidljiva/prepoznatljiva."""
+    return (f'<p class="karta-panel"><a class="gumb-odustani karta-gumb" '
+            f'href="/podaci/pobiranje/{c["id"]}/karta" target="_blank" '
+            f'rel="noopener">{i18n.t("karta_otvori", lang)}</a></p>')
+
+
+def prikazi_kartu(lang, pobiranje, lokacije):
+    """Novi program: karta posluzitelja jednog pobiranja preko
+    cijele sirine zaslona (ADR 0061)."""
+    c = {**pobiranje, "lokacije": lokacije}
+    parsirane = _karta_lokacije(c)
+    sadrzaj = (_karta_svg(parsirane, lang) if parsirane else
+               f'<p class="meta">{i18n.t("karta_nema_lokacija", lang)}</p>')
+    return f"""<h1>{i18n.t("karta_posluzitelja", lang)} — {e(pobiranje["name"])}</h1>
+{_mrvice(lang, ("/podaci", i18n.t("podaci_pobiranja", lang)),
+         (f'/podaci/pobiranje/{pobiranje["id"]}', pobiranje["name"]),
+         (None, i18n.t("karta_posluzitelja", lang)))}
+<section class="panel karta-zaslon">{sadrzaj}</section>"""
+
+
+def ekran_karta(lang, crawling_id):
+    with _spoji() as conn:
+        pobiranje = api.get_crawling(conn, crawling_id)
+        if not pobiranje:
+            return (f'<p class="greska">'
+                    f'{i18n.t("podaci_nema_pobiranja", lang)}</p>')
+        lokacije = api.lokacije_pobiranja(conn, [crawling_id]).get(
+            crawling_id, [])
+    return prikazi_kartu(lang, pobiranje, lokacije)
 
 def _panel_pobiranja(c, lang, sada=None):
     """Jedan panel pobiranja: zaglavlje, statistika, napredak, akcije."""

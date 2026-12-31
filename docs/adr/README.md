@@ -20,3 +20,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0054 Koliko pobiranje u tijeku do sada radi na panelu
 - 0057 HTTP telemetrija: www host, SSL pričuva, ponovna provjera
 - 0060 Karta poslužitelja na panelu pobiranja (show/hide, skrivena)
+- 0061 Karta poslužitelja u novom programu na širokom zaslonu

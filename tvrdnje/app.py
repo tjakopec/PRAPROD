@@ -1705,6 +1705,9 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
             elif len(dijelovi) == 3 and dijelovi[1] == "pobiranje":
                 sadrzaj = podaci_ui.ekran_domene(par, lang, int(dijelovi[2]))
             elif (len(dijelovi) == 4 and dijelovi[1] == "pobiranje"
+                    and dijelovi[3] == "karta"):
+                sadrzaj = podaci_ui.ekran_karta(lang, int(dijelovi[2]))
+            elif (len(dijelovi) == 4 and dijelovi[1] == "pobiranje"
                     and dijelovi[3] == "uredi"):
                 sadrzaj = podaci_ui.ekran_uredi_pobiranje(
                     lang, int(dijelovi[2]))

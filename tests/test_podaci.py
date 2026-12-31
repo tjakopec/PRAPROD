@@ -285,37 +285,45 @@ def test_domene_i_poddomene_broje_se_odvojeno():
     assert "FILTER (WHERE cd.is_subdomain) AS poddomene" in sql
 
 
-def test_karta_posluzitelja_skrivena_hr_en():
-    # ADR 0060: show/hide panel ispod statistike, na početku skriven,
-    # točke obojane prema broju poslužitelja na lokaciji.
+def test_karta_posluzitelja_siroki_zaslon_hr_en():
+    # ADR 0061: panel ima poveznicu na kartu u novom programu
+    # (nova kartica, siroki zaslon); karta se vidi: more, obrisi
+    # kopna i Hrvatske, oznake gradova, boje prema broju.
+    lokacije = [
+        {"latitude": "45.79240", "longitude": "15.96940",
+         "city_name": "Zagreb", "country_code": "HR",
+         "country_name": "Croatia", "posluzitelja": 12, "domena": 30},
+        {"latitude": "45.32710", "longitude": "14.44220",
+         "city_name": "Rijeka", "country_code": "HR",
+         "country_name": "Croatia", "posluzitelja": 2, "domena": 3}]
     rez = _rez([{"id": 16, "name": "Sva HR sveučilišta", "description": None,
                  "status": "active", "levels_crawling": 2,
                  "startdate": "2026-12-31 09:21", "enddate": None,
                  "domene": 9, "poddomene": 40, "stranice": 500,
                  "dokumenti": 10, "resursi": 100, "disk_bajtova": 0,
                  "gotove": 9, "u_redu": 40, "u_tijeku": 0, "pale": 0,
-                 "lokacije": [
-                     {"latitude": "45.79240", "longitude": "15.96940",
-                      "city_name": "Zagreb", "country_code": "HR",
-                      "country_name": "Croatia", "posluzitelja": 12,
-                      "domena": 30},
-                     {"latitude": "45.32710", "longitude": "14.44220",
-                      "city_name": "Rijeka", "country_code": "HR",
-                      "country_name": "Croatia", "posluzitelja": 2,
-                      "domena": 3}]}])
+                 "lokacije": lokacije}])
     hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 10:21")
-    # skrivena na početku: details bez open, ispod statistike
-    assert '<details class="panel karta-panel">' in hr
-    assert '<details class="panel karta-panel" open>' not in hr
+    # poveznica ispod statistike, otvara novu karticu; karte u panelu nema
+    assert 'href="/podaci/pobiranje/16/karta" target="_blank"' in hr
+    assert "Karta poslužitelja — otvori na širokom zaslonu" in hr
     assert hr.index("panel-statistika") < hr.index("karta-panel")
-    assert "Karta poslužitelja" in hr and "Zagreb" in hr
-    assert "12 poslužitelja" in hr and "manje" in hr and "više" in hr
-    # najviše poslužitelja = najtamnija boja, manje = svjetlija
-    assert "#8f161c" in hr and "#e88a8d" in hr
+    assert "<svg" not in hr
     en = ui.prikazi_pobiranja({}, "en", rez, sada="2026-12-31 10:21")
+    assert "Server map — open on a wide screen" in en
+    # siroki zaslon: karta vidljiva s obrisima i oznakama
+    pobiranje = {"id": 16, "name": "Sva HR sveučilišta"}
+    hr = ui.prikazi_kartu("hr", pobiranje, lokacije)
+    assert "Karta poslužitelja — Sva HR sveučilišta" in hr
+    assert 'class="karta karta-siroka"' in hr
+    assert "karta-more" in hr and "karta-kopno" in hr
+    assert "karta-hrvatska" in hr
+    assert "Zagreb, HR · 12" in hr and "Rijeka, HR · 2" in hr
+    assert "12 poslužitelja" in hr and "manje" in hr and "više" in hr
+    # najvise posluzitelja = najtamnija boja, manje = svjetlija
+    assert "#8f161c" in hr and "#e88a8d" in hr
+    en = ui.prikazi_kartu("en", pobiranje, lokacije)
     assert "Server map" in en and "12 servers" in en
-    # bez lokacija: poruka, i dalje skriven panel
-    rez["items"][0]["lokacije"] = []
-    hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 10:21")
+    # bez lokacija: poruka na zaslonu
+    hr = ui.prikazi_kartu("hr", pobiranje, [])
     assert "Još nema geolokacija" in hr
-    assert '<details class="panel karta-panel">' in hr

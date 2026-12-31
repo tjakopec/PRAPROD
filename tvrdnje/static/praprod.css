@@ -171,13 +171,18 @@ border:1px solid #d9dadb}
 aside .eu-vidljivost img{min-width:0}
 footer .eu-vidljivost{max-width:760px}
 .graf{width:100%;height:auto}.svg-tekst{font-size:13px;fill:#26282a}
-.karta-panel{padding:1rem 1.2rem;background:#f7f7f7;box-shadow:none}
-.karta-panel>summary{cursor:pointer;font-weight:700;font-size:1.1rem}
-.karta-panel[open]>summary{margin-bottom:.6rem}
+.karta-panel{margin:.6rem 0}
+.karta-gumb{display:inline-block}
+.karta-zaslon{padding:1.2rem}
 .karta{width:100%;height:auto;display:block}
-.karta-pozadina{fill:#eef1f4;stroke:#c9cbcc}
-.karta-mreza{stroke:#d9dadb;stroke-width:1}
-.karta-oznaka{font-size:12px;fill:#6b6e70}
+.karta-siroka{min-height:420px}
+.karta-more{fill:#cfe3f2}
+.karta-kopno{fill:#e9e4d4;stroke:#b9b09a;stroke-width:1.5}
+.karta-hrvatska{fill:#fff0c2;stroke:#8a6d1a;stroke-width:2.5}
+.karta-rub{fill:none;stroke:#9aa3ab;stroke-width:1.5}
+.karta-mreza{stroke:#ffffff;stroke-opacity:.55;stroke-width:1}
+.karta-oznaka{font-size:15px;fill:#4a5560}
+.karta-ime{font-size:21px;font-weight:700;fill:#26282a;stroke:#fff;stroke-width:4;paint-order:stroke}
 .karta-tocka{display:inline-block;width:.9rem;height:.9rem;border-radius:50%;
 margin:0 .25rem;vertical-align:-.1rem}
 .karta-legenda{color:#6b6e70;margin:.4rem 0}
