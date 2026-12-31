@@ -1799,10 +1799,9 @@ class Handler(BaseHTTPRequestHandler):
         vrijednost = c["jezik"].value if "jezik" in c else ""
         return i18n.jezik_iz_kolacica(urllib.parse.unquote(vrijednost))
 
-    def _okvir(self, slug, naslov, sadrzaj, aktivno, sve, odg, q=""):
+    def _okvir(self, slug, naslov, sadrzaj, aktivno, sve, odg):
         lang = self._jezik()
         st = statistika(sve, odg)
-        postotak = int(100 * st["obradeno"] / max(st["ukupno"], 1))
         stavke = [("/", i18n.t("nav_nadzorna", lang), ""),
                   ("/podaci", i18n.t("nav_podaci", lang), ""),
                   ("/tvrdnje", i18n.t("nav_tvrdnje", lang), st["neobradeno"]),
@@ -1842,12 +1841,7 @@ class Handler(BaseHTTPRequestHandler):
 <div class="okvir"><aside><div class="logo">{branding.LOGO_HTML}</div>
 <nav aria-label="{i18n.t("glavni_izbornik", lang)}">{nav}</nav>
 <div class="dno">{i18n.t("projekt", lang)}</div></aside>
-<main><header>{odabir_pob}<form method="get" action="/tvrdnje" role="search">
-<input type="search" name="q" value="{e(q)}" placeholder="{i18n.t("pretraga", lang)}"
-aria-label="{i18n.t("pretraga_oznaka", lang)}"></form>
-<div class="napredak-omot"><strong>{st['obradeno']}/{st['ukupno']} {i18n.t('obradeno', lang)} ({postotak} %)</strong>
-<div class="napredak" role="progressbar" aria-valuenow="{postotak}" aria-valuemin="0" aria-valuemax="100">
-<div style="width:{postotak}%"></div></div></div>
+<main><header>{odabir_pob}
 <span class="korisnik">{e(ime_strucnjaka(slug))} · {e(STRUCNJACI.get(slug, ("", "", False))[1])}{" · " + e(uloge.ZADANE_ULOGE.get(uloge.uloga_operatera(slug), ("", "", ()))[0 if lang == "hr" else 1]) if uloge.uloga_operatera(slug) else ""}</span>{i18n.prekidac(lang)}<a class="odjava" href="/odjava">{i18n.t("odjava", lang)}</a></header>
 <div class="sadrzaj">{sadrzaj}</div><footer class="sadrzaj">{branding.eu_footer(lang)}</footer></main></div></body></html>"""
 
@@ -2382,8 +2376,7 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
         sadrzaj = (f"<h1>Popis tvrdnji</h1>{self._filtri_obrazac(sve, par, slug)}"
                    f"<p>Prikazano <strong>{len(rez)}</strong> od {len(sve)} tvrdnji.</p>"
                    f"<table><tr><th>#</th><th>Tvrdnja</th><th>Status</th></tr>{redovi}</table>")
-        self._posalji(self._okvir(slug, "Popis tvrdnji", sadrzaj, "/tvrdnje", sve, odg,
-                                  par.get("q", "")))
+        self._posalji(self._okvir(slug, "Popis tvrdnji", sadrzaj, "/tvrdnje", sve, odg))
 
     def _tvrdnja(self, slug, sve, odg, par, id_tekst):
         try:

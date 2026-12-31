@@ -11,7 +11,6 @@ PRIJEVODI = {
     "pretraga": {"hr": "Pretražite tvrdnje, domene, dokaze…",
                  "en": "Search claims, domains, evidence…"},
     "pretraga_oznaka": {"hr": "Pretraga tvrdnji", "en": "Search claims"},
-    "obradeno": {"hr": "obrađeno", "en": "processed"},
     "odjava": {"hr": "Odjava", "en": "Log out"},
     "admin": {"hr": "admin", "en": "admin"},
     "projekt": {"hr": "Projekt 581-UNIOS-66<br>Praćenje i analiza promjena<br>na .hr domeni",

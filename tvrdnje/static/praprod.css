@@ -67,10 +67,9 @@ aside .dno{margin-top:auto;color:#d7d8d9;font-size:.9rem}
 main{flex:1;min-width:0;display:flex;flex-direction:column}
 header{background:#fff;border-bottom:1px solid #d9dadb;padding:.9rem 1.6rem;display:flex;
 align-items:center;gap:1.2rem;flex-wrap:wrap;position:sticky;top:0;z-index:5}
-header form{flex:1;min-width:220px}header input[type=search]{width:100%}
-.napredak-omot{min-width:220px;flex:1}.napredak{background:#e8e9ea;border-radius:99px;height:16px}
+.napredak{background:#e8e9ea;border-radius:99px;height:16px}
 .napredak div{background:linear-gradient(90deg,#cc2229,#cc2229);height:16px;border-radius:99px}
-.korisnik{font-weight:700}.odjava{background:#f4f4f5;border:2px solid #c9cbcc;border-radius:14px;
+.korisnik{font-weight:700;margin-left:auto}.odjava{background:#f4f4f5;border:2px solid #c9cbcc;border-radius:14px;
 padding:.85rem 1.6rem;min-height:3.5rem;display:inline-flex;align-items:center;
 text-decoration:none;color:#26282a;font-weight:700;font-size:1.1rem}
 .odjava:hover{border-color:#cc2229;color:#cc2229}
