@@ -166,3 +166,58 @@ def test_panel_http_greska_vidljiva_hr_en():
     assert "No address associated" in http_dio
     en = ui.prikazi_domenu({}, "en", domena, _rez([]), _rez([]))
     assert "Fetch error" in en.split("HTTP telemetry")[1].split("WHOIS")[0]
+
+
+def test_detektirano_kodiranje():
+    # charset u zaglavlju
+    assert stat._detektirano_kodiranje(
+        "text/html; charset=iso-8859-1", b"<html>") == "iso-8859-1"
+    # bez charseta u zaglavlju: meta oznaka
+    assert stat._detektirano_kodiranje(
+        "text/html", b'<meta charset="windows-1250"><p>x') == "windows-1250"
+    assert stat._detektirano_kodiranje(
+        "text/html",
+        b'<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">'
+    ) == "UTF-8"
+    # bez ikakve oznake: valjan UTF-8 tekst
+    assert stat._detektirano_kodiranje(
+        "text/html", "<p>čćžšđ</p>".encode("utf-8")) == "UTF-8"
+    assert stat._detektirano_kodiranje("", b"\xef\xbb\xbf<html>") == "UTF-8"
+    # binarni sadržaj bez oznake ostaje nepoznat
+    assert stat._detektirano_kodiranje(
+        "application/octet-stream", b"\xff\xd8\xff\x00\x01") is None
+
+
+def test_http_greska_puni_sva_polja(monkeypatch):
+    import email.message
+    import io
+    import urllib.error
+    import urllib.request
+    zaglavlja = email.message.Message()
+    zaglavlja["Content-Type"] = "text/html; charset=us-ascii"
+    zaglavlja["Server"] = "Apache"
+    tijelo = b"Service Unavailable"
+    greska = urllib.error.HTTPError(
+        "https://primjer.hr/", 503, "Service Unavailable",
+        zaglavlja, io.BytesIO(tijelo))
+
+    class Otvarac:
+        def open(self, zahtjev, timeout=None):
+            raise greska
+    monkeypatch.setattr(urllib.request, "build_opener",
+                        lambda *a, **k: Otvarac())
+    rez = stat.http_podaci("primjer.hr")
+    assert rez["status_code"] == 503
+    assert rez["status_reason"] == "Service Unavailable"
+    assert rez["response_time_ms"] is not None
+    assert rez["detected_encoding"] == "us-ascii"
+    assert rez["content_length_bytes"] == len(tijelo)
+
+
+def test_mete_ponovna_provjera_nedostajucih_polja():
+    kod = open(os.path.join(KORIJEN, "scripts", "statistika_domene.py"),
+               encoding="utf-8").read()
+    for polje in ("status_reason", "response_time_ms",
+                  "detected_encoding", "content_length_bytes"):
+        assert f"cd.{polje} IS NULL" in kod
+    assert "interval '24 hours'" in kod
