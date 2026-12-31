@@ -71,3 +71,7 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   (robots.txt + razmak vrijede); interaktivna provjera
   (CAPTCHA/Turnstile) ne rješava se automatski — nalaz se zapiše
   i ide se dalje.
+- **Snimke/Lighthouse red** (ADR 0092): posao po stranici u `page_job`,
+  najviše 3 pokušaja (odgoda 1 h, 6 h), zatim završna greška s
+  razlogom — ništa ne visi zauvijek u redu ni ne blokira završetak
+  pobiranja. Cilj je kompletna .hr domena (cca 150.000 domena).

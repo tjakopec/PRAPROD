@@ -33,14 +33,14 @@ def test_trajni_krug_spava_na_praznom_i_nastavlja_na_punom_batchu():
 
 def test_mete_pauza_vrsta_opseg_i_odgoda_greske():
     snimke = _kod("snimke")
-    assert "c.job_screenshots AND c.status NOT IN ('paused','draft')" in snimke
-    assert "c.screenshot_scope = 'sve' OR p.level = 1" in snimke
-    assert "s.status = 'greska'" in snimke and "interval '1 hour'" in snimke
+    assert "job_screenshots" in open(os.path.join(KORIJEN,"scripts","red_stranica.py")).read()
+    assert "screenshot_scope" in open(os.path.join(KORIJEN,"scripts","red_stranica.py")).read()
+    assert 'red_stranica.preuzmi(conn, "snimke"' in snimke
     assert "pobiranje_obradivo(conn, r[\"crawling_id\"])" in snimke
     lh = _kod("lighthouse")
-    assert "c.job_lighthouse AND c.status NOT IN ('paused','draft')" in lh
-    assert "c.lighthouse_scope = 'sve' OR p.level = 1" in lh
-    assert "l.status = 'greska'" in lh and "interval '1 hour'" in lh
+    assert "job_lighthouse" in open(os.path.join(KORIJEN,"scripts","red_stranica.py")).read()
+    assert "lighthouse_scope" in open(os.path.join(KORIJEN,"scripts","red_stranica.py")).read()
+    assert 'red_stranica.preuzmi(conn, "lighthouse"' in lh
     assert "pobiranje_obradivo(conn, r[\"crawling_id\"])" in lh
 
 

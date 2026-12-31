@@ -51,3 +51,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0089 Popravak 502 na stranici postkvantne spremnosti (panel slabih točaka na pravoj stranici)
 - 0090 Bot zaštita (403 Cloudflare challenge) nije pravo pristupa; fallback pravim preglednikom s poštenim User-Agentom, CAPTCHA se ne rješava
 - 0091 Slabe točke postkvantne spremnosti kao hide/show podpaneli s popisom domena po kriteriju, hr/en
+- 0092 Snimke/Lighthouse: red poslova page_job, završna greška nakon 3 pokušaja, istinita ploča, skala 150k domena

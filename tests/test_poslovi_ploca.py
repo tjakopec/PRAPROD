@@ -29,8 +29,7 @@ def test_pauza_vrijedi_za_sve_vrste_poslova():
     # završeno smije dovršiti embedding/OCR/snimke/Lighthouse.
     korijen = os.path.join(os.path.dirname(__file__), "..")
     for put in ("scripts/embedding_chunkova.py",
-                "scripts/vision_ocr_dokumenata.py", "scripts/snimke.py",
-                "scripts/lighthouse.py"):
+                "scripts/vision_ocr_dokumenata.py", "scripts/red_stranica.py"):
         sadrzaj = open(os.path.join(korijen, put)).read()
         assert "c.status NOT IN ('paused','draft')" in sadrzaj, put
 

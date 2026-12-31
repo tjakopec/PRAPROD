@@ -25,10 +25,11 @@ def test_workeri_po_domeni_fifo_pobiranja():
 
 
 def test_workeri_po_stranici_fifo_pobiranja():
-    for putanja in ("scripts/snimke.py", "scripts/lighthouse.py",
-                    "scripts/w3c_validacija.py"):
-        kod = _kod(putanja)
-        assert "ORDER BY cd.crawling_id, p.id" in kod, putanja
+    # Snimke/Lighthouse: FIFO u redu page_job (ADR 0092).
+    assert "ORDER BY j2.crawling_id, j2.page_id" in _kod(
+        "scripts/red_stranica.py")
+    kod = _kod("scripts/w3c_validacija.py")
+    assert "ORDER BY cd.crawling_id, p.id" in kod
 
 
 def test_ocr_fifo_pobiranja_dokumenti_prije_slika():

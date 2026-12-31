@@ -35,8 +35,8 @@ def test_panel_prikazuje_ocr_greske_hr_en():
               "procjena_sati": 0.0, "greske": 30}]
     for lang, naziv, greske in (
             ("hr", "OCR/vision dokumenata i slika",
-             "greške (ponavljanje za 24 h): 30"),
+             "greške (odgođeno ponavljanje): 30"),
             ("en", "Document and image OCR/vision",
-             "errors (retry after 24 h): 30")):
+             "errors (deferred retry): 30")):
         html = pp.panel(lang, vrste, [])
         assert naziv in html and greske in html

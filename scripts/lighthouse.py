@@ -35,6 +35,8 @@ import argparse, glob, json, os, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "crawler"))
+sys.path.insert(0, os.path.dirname(__file__))
+import red_stranica  # noqa: E402
 try:
     from utils.etika import USER_AGENT
 except Exception:  # izvan repozitorija
@@ -225,34 +227,8 @@ def upisi(conn, r, status, rez=None, greska="", trajanje_ms=None):
 
 
 def mete_iz_pobiranja(conn, limit=0):
-    """Stranice pobiranja s uključenim Lighthouseom (ADR 0019); opseg
-    naslovnice = razina 1, sve = sve stranice. Bez postojećeg rezultata."""
-    sql = """SELECT p.id AS page_id, p.url, d.domainname AS domena,
-                    c.id AS crawling_id
-             FROM page p
-             JOIN crawling_domain cd ON cd.id = p.crawling_domain_id
-             JOIN crawling c ON c.id = cd.crawling_id AND c.job_lighthouse AND c.status NOT IN ('paused','draft')
-             JOIN domain_history dh ON dh.id = cd.domain_history_id
-             JOIN domains d ON d.id = dh.domain_id
-             WHERE p.status_code = 200 AND p.robots_allowed
-               AND (c.lighthouse_scope = 'sve' OR p.level = 1)
-               AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse l
-                               WHERE l.page_id = p.id AND l.status = 'ok')
-               AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse l
-                               WHERE l.page_id = p.id AND l.status = 'greska'
-                                 AND l.ts > now() - interval '1 hour')
-             ORDER BY cd.crawling_id, p.id"""
-    if limit:
-        # Preuzimanje posla advisory lockom (ADR 0063).
-        sql = (f"SELECT * FROM ({sql} LIMIT {int(limit) * 8}) k "
-               "WHERE pg_try_advisory_lock(7102000000000 + k.page_id) "
-               f"LIMIT {int(limit)}")
-    return conn.execute(sql).fetchall()
-
-
-def otkljucaj(conn, mete):
-    for r in mete:
-        conn.execute("SELECT pg_advisory_unlock(7102000000000 + %s)", (r["page_id"],))
+    """Preuzmi poslove iz reda page_job (ADR 0092)."""
+    return red_stranica.preuzmi(conn, "lighthouse", limit or 20)
 
 
 def pobiranje_obradivo(conn, crawling_id):
@@ -293,18 +269,20 @@ def main_iz_pobiranja(limit=0, timeout=180):
         conn.execute(SHEMA)
         mete = mete_iz_pobiranja(conn, limit)
         print(f"meta iz pobiranja: {len(mete)}", flush=True)
-        try:
-            return _obradi_mete(conn, mete, timeout, broj)
-        finally:
-            otkljucaj(conn, mete)
+        return _obradi_mete(conn, mete, timeout, broj)
 
 
 def _obradi_mete(conn, mete, timeout, broj):
     for r in mete:
         if not pobiranje_obradivo(conn, r["crawling_id"]):
+            conn.execute("UPDATE page_job SET status='queued', "
+                         "attempts=attempts-1, next_attempt_at=now() "
+                         "WHERE id=%s", (r["job_id"],))
+            conn.commit()
             print(f"preskačem {r['url']}: pobiranje pauzirano, "
                   "u nacrtu ili je Lighthouse isključen", flush=True)
             continue
+        red_stranica.heartbeat(conn, r["job_id"])
         pocetak = time.time()
         try:
             rez = pokreni_lighthouse(r["url"], timeout=timeout)
@@ -312,11 +290,13 @@ def _obradi_mete(conn, mete, timeout, broj):
                            greska=rez["runtime_greska"][:500],
                            trajanje_ms=int(
                                (time.time() - pocetak) * 1000))
+            red_stranica.zavrsi(conn, r, True)
             broj["ok"] += 1
         except Exception as ex:
             upisi_stranicu(conn, r, "greska", greska=str(ex)[:500],
                            trajanje_ms=int(
                                (time.time() - pocetak) * 1000))
+            red_stranica.zavrsi(conn, r, False, str(ex))
             broj["greska"] += 1
         conn.commit()
     print(f"gotovo iz pobiranja: {broj}", flush=True)

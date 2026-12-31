@@ -383,27 +383,27 @@ _UPITI_ZAVRSETKA = {
         "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
         "WHERE cd.crawling_id = %s"),
     "snimke": (
-        "SELECT count(*) FROM page p "
+        "SELECT count(*) FROM page_job j "
+        "JOIN page p ON p.id = j.page_id "
         "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
         "JOIN crawling c ON c.id = cd.crawling_id "
-        "WHERE cd.crawling_id = %s AND p.status_code = 200 "
-        "AND p.robots_allowed "
-        "AND (c.screenshot_scope = 'sve' OR p.level = 1) "
-        "AND NOT EXISTS (SELECT 1 FROM praprod_snimka s "
-        "WHERE s.page_id = p.id AND s.status = 'ok')",
+        "WHERE cd.crawling_id = %s AND j.kind = 'snimke' "
+        "AND j.status IN ('queued','running') "
+        "AND p.status_code = 200 AND p.robots_allowed "
+        "AND (c.screenshot_scope = 'sve' OR p.level = 1)",
         "SELECT max(s.ts) FROM praprod_snimka s "
         "JOIN page p ON p.id = s.page_id "
         "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
         "WHERE cd.crawling_id = %s"),
     "lighthouse": (
-        "SELECT count(*) FROM page p "
+        "SELECT count(*) FROM page_job j "
+        "JOIN page p ON p.id = j.page_id "
         "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
         "JOIN crawling c ON c.id = cd.crawling_id "
-        "WHERE cd.crawling_id = %s AND p.status_code = 200 "
-        "AND p.robots_allowed "
-        "AND (c.lighthouse_scope = 'sve' OR p.level = 1) "
-        "AND NOT EXISTS (SELECT 1 FROM praprod_lighthouse s "
-        "WHERE s.page_id = p.id AND s.status = 'ok')",
+        "WHERE cd.crawling_id = %s AND j.kind = 'lighthouse' "
+        "AND j.status IN ('queued','running') "
+        "AND p.status_code = 200 AND p.robots_allowed "
+        "AND (c.lighthouse_scope = 'sve' OR p.level = 1)",
         "SELECT max(s.ts) FROM praprod_lighthouse s "
         "JOIN page p ON p.id = s.page_id "
         "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "

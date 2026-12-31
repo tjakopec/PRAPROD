@@ -26,6 +26,11 @@ EMBEDDING_TEMPO_SAT = 1200000
 # inače 1 gotova stranica u satu daje procjenu 10 h za 10 poslova.
 W3C_TEMPO_SAT_MIN = 120
 
+# Izmjereno 2026-12-31 (ADR 0092): snimka ~3,64 s, Lighthouse ~13,85 s
+# po stranici na jednom workeru. Minimum tempa dok satno mjerenje ok
+# rezultata ne skupi uzorak, da 2 greške ne daju procjenu od 1 h.
+TEMPO_MIN = {"snimke": 900, "lighthouse": 240}
+
 
 def w3c_tempo(sat, deset_minuta):
     """Tempo W3C-a: satno mjerenje, ekstrapolacija zadnjih 10 min i
@@ -206,27 +211,40 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                            "now() - interval '10 minutes'",
                       (u)))
         else:
-            ceka = _broj(cur, f"SELECT count(*) FROM page p "
-                              "JOIN crawling_domain cd "
-                              "ON cd.id=p.crawling_domain_id "
-                              "JOIN crawling c ON c.id=cd.crawling_id "
-                              f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
-                              "WHERE p.status_code=200 AND p.robots_allowed "
-                              f"AND (c.{uvjet}='sve' OR p.level=1) "
-                              f"AND NOT EXISTS (SELECT 1 FROM {tablica} s "
-                              "WHERE s.page_id=p.id AND s.status='ok')",
-                         (u))
-            tempo = _broj(cur, f"SELECT count(*) FROM {tablica} s "
-                               "JOIN page p ON p.id=s.page_id "
-                               "JOIN crawling_domain cd "
-                               "ON cd.id=p.crawling_domain_id "
-                               "JOIN crawling c ON c.id=cd.crawling_id "
-                               f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
-                               "WHERE s.ts > now() - interval '1 hour'",
-                          (u))
-        vrsta = {"kljuc": kljuc, "ceka": ceka, "radi": 0,
+            # Red page_job (ADR 0092): ceka = spremno sada, radi =
+            # running, greske = odgođeno ponavljanje (zasebno, kao OCR);
+            # završne greške (failed) ne vise u redu.
+            zajednicki = ("FROM page_job j "
+                          "JOIN page p ON p.id=j.page_id "
+                          "JOIN crawling_domain cd "
+                          "ON cd.id=p.crawling_domain_id "
+                          "JOIN crawling c ON c.id=cd.crawling_id "
+                          f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                          f"WHERE j.kind='{kljuc}' "
+                          "AND p.status_code=200 AND p.robots_allowed "
+                          f"AND (c.{uvjet}='sve' OR p.level=1) ")
+            ceka = _broj(cur, "SELECT count(*) " + zajednicki +
+                         "AND j.status='queued' "
+                         "AND j.next_attempt_at <= now()", (u))
+            radi = _broj(cur, "SELECT count(*) " + zajednicki +
+                         "AND j.status='running'", (u))
+            greske = _broj(cur, "SELECT count(*) " + zajednicki +
+                           "AND j.status='queued' AND j.attempts > 0 "
+                           "AND j.next_attempt_at > now()", (u))
+            tempo = max(_broj(
+                cur, f"SELECT count(*) FROM {tablica} s "
+                     "JOIN page p ON p.id=s.page_id "
+                     "JOIN crawling_domain cd "
+                     "ON cd.id=p.crawling_domain_id "
+                     "JOIN crawling c ON c.id=cd.crawling_id "
+                     f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                     "WHERE s.status='ok' "
+                     "AND s.ts > now() - interval '1 hour'", (u)),
+                TEMPO_MIN[kljuc] if ceka else 0)
+        vrsta = {"kljuc": kljuc, "ceka": ceka,
+                 "radi": radi if kljuc != "ocr" else 0,
                  "tempo_sat": tempo}
-        if kljuc == "ocr":
+        if kljuc in ("ocr", "snimke", "lighthouse"):
             vrsta["greske"] = greske
         vrste.append(vrsta)
     ceka_teh = _broj(cur, "SELECT count(*) FROM crawling_domain cd "
@@ -350,7 +368,7 @@ def _graf_po_satu(po_satu, lang):
 
 
 def _oznaka_vrste(v, lang):
-    """Naziv vrste; OCR uz njega pokazuje i svježe greške (ADR 0048)."""
+    """Naziv vrste; uz njega odgođene greške (ADR 0048/0092)."""
     oznaka = e(i18n.t("poslovi_" + v["kljuc"], lang))
     if v.get("greske"):
         oznaka += (f' <span class="meta">{e(i18n.t("poslovi_greske", lang))}'

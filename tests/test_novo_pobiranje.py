@@ -82,10 +82,9 @@ def test_workeri_postuju_vrste():
     assert "c2.job_crawl" in sadrzaj("crawler/core/engine.py")
     assert "c.job_embedding" in sadrzaj("scripts/embedding_chunkova.py")
     assert "c.job_ocr" in sadrzaj("scripts/vision_ocr_dokumenata.py")
-    snimke = sadrzaj("scripts/snimke.py")
-    assert "c.job_screenshots" in snimke and "screenshot_scope" in snimke
-    lh = sadrzaj("scripts/lighthouse.py")
-    assert "c.job_lighthouse" in lh and "lighthouse_scope" in lh
+    red = sadrzaj("scripts/red_stranica.py")  # ADR 0092
+    assert "job_screenshots" in red and "screenshot_scope" in red
+    assert "job_lighthouse" in red and "lighthouse_scope" in red
     migracija = sadrzaj("migracije/010_vrste_poslova_pobiranja.sql")
     assert "job_embedding BOOLEAN NOT NULL DEFAULT FALSE" in migracija
 
