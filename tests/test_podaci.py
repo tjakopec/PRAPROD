@@ -250,3 +250,36 @@ def test_panel_pobiranja_trajanje_hr_en():
     rez["items"][0]["status"] = "paused"
     hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 08:01")
     assert "Kraj: u tijeku" in hr and "Traje:" not in hr
+
+
+def test_domene_i_poddomene_broje_se_odvojeno():
+    # ADR 0055: "Domene" samo početne domene, "Poddomene" ukupno
+    # poddomene bez domena (1 domena + 25 poddomena = 1 i 25, ne 26 i 25).
+    upiti = []
+
+    class _Cur:
+        description = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, sql, parametri=()):
+            upiti.append(sql)
+
+        def fetchone(self):
+            return (0,)
+
+        def fetchall(self):
+            return []
+
+    class _Conn:
+        def cursor(self):
+            return _Cur()
+
+    api.list_crawlings(_Conn())
+    sql = " ".join(upiti)
+    assert "FILTER (WHERE NOT cd.is_subdomain) AS domene" in sql
+    assert "FILTER (WHERE cd.is_subdomain) AS poddomene" in sql
