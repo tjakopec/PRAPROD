@@ -350,14 +350,10 @@ _UPITI_ZAVRSETKA = {
         "SELECT max(cd.enddate) FROM crawling_domain cd "
         "WHERE cd.crawling_id = %s"),
     "embedding": (
-        "SELECT count(*) FROM text_chunk tc "
-        "LEFT JOIN page p ON p.id = tc.page_id "
-        "LEFT JOIN document_text dt ON dt.id = tc.document_text_id "
-        "LEFT JOIN page_resource pr ON pr.id = dt.page_resource_id "
-        "WHERE tc.embedding IS NULL AND (p.crawling_domain_id IN "
-        "(SELECT id FROM crawling_domain WHERE crawling_id = %s) "
-        "OR pr.crawling_domain_id IN "
-        "(SELECT id FROM crawling_domain WHERE crawling_id = %s))",
+        # Red embedding_job (ADR 0093); zavrsna greska ne blokira
+        # zavrsetak, ali ostaje vidljiva na ploci kao greska.
+        "SELECT count(*) FROM embedding_job "
+        "WHERE crawling_id = %s AND status IN ('queued','running')",
         "SELECT max(tc.embedded_at) FROM text_chunk tc "
         "LEFT JOIN page p ON p.id = tc.page_id "
         "LEFT JOIN document_text dt ON dt.id = tc.document_text_id "

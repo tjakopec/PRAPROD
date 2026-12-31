@@ -110,21 +110,24 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                                 "AND c.job_crawl AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) WHERE cd.status='done' "
                                 "AND cd.enddate > now() - interval '1 hour'",
                            (u))})
-    ceka_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
-                          "LEFT JOIN page p ON p.id=tc.page_id "
-                          "LEFT JOIN document_text dt "
-                          "ON dt.id=tc.document_text_id "
-                          "LEFT JOIN page_resource pr "
-                          "ON pr.id=dt.page_resource_id "
-                          "WHERE tc.embedding IS NULL AND ("
-                          "p.crawling_domain_id IN (SELECT cd.id FROM "
-                          "crawling_domain cd JOIN crawling c "
-                          "ON c.id=cd.crawling_id WHERE c.job_embedding "
-                          "AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s)) "
-                          "OR pr.crawling_domain_id IN (SELECT cd.id FROM "
-                          "crawling_domain cd JOIN crawling c "
-                          "ON c.id=cd.crawling_id WHERE c.job_embedding "
-                          "AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s)))", (u+u))
+    # Red embedding_job (ADR 0093): ceka = spremno sada, radi =
+    # running, greske = odgodjeno ponavljanje + zavrsne greske.
+    # Prije se brojalo skeniranjem text_chunk spajanjem stranica i
+    # dokumenata, a radi je uvijek bilo 0 iako su workeri radili.
+    zajednicki_emb = ("FROM embedding_job j "
+                      "JOIN crawling c ON c.id=j.crawling_id "
+                      "AND c.job_embedding AND c.status=%s "
+                      "AND (%s::int IS NULL OR c.id=%s) "
+                      "AND (%s::int IS NULL OR c.id<>%s) ")
+    ceka_emb = _broj(cur, "SELECT count(*) " + zajednicki_emb +
+                     "WHERE j.status='queued' "
+                     "AND j.next_attempt_at <= now()", (u))
+    radi_emb = _broj(cur, "SELECT count(*) " + zajednicki_emb +
+                     "WHERE j.status='running'", (u))
+    greske_emb = _broj(cur, "SELECT count(*) " + zajednicki_emb +
+                       "WHERE j.status='failed' OR "
+                       "(j.status='queued' AND j.attempts > 0 AND "
+                       "j.next_attempt_at > now())", (u))
     tempo_emb = 0
     try:
         tempo_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
@@ -143,7 +146,8 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                           (u+u))
     except Exception:
         cur.connection.rollback()
-    vrste.append({"kljuc": "embedding", "ceka": ceka_emb, "radi": 0,
+    vrste.append({"kljuc": "embedding", "ceka": ceka_emb,
+                  "radi": radi_emb, "greske": greske_emb,
                   "tempo_sat": tempo_emb or (EMBEDDING_TEMPO_SAT
                                              if status == "active" else 0)})
     for kljuc, stupac, tablica, uvjet in (

@@ -75,3 +75,7 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   najviše 3 pokušaja (odgoda 1 h, 6 h), zatim završna greška s
   razlogom — ništa ne visi zauvijek u redu ni ne blokira završetak
   pobiranja. Cilj je kompletna .hr domena (cca 150.000 domena).
+- **Embedding red** (ADR 0093): posao po chunku u `embedding_job`,
+  deduplikacija samo za hashove preuzete stranice (hash indeks), bez
+  prolaza kroz cijelu tablicu chunkova u ciklusu; mali red ne čeka
+  puni poll. Cilj je kompletna .hr domena (cca 150.000 domena).

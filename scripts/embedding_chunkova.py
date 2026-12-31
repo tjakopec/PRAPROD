@@ -14,9 +14,11 @@ Zato:
   batch 8 sortiran po duljini
   (izmjereno najbrze: batch 8 ~14.300/min po GPU, 256 ~5.700/min);
   dva workera, po jedan na svakoj L40, zajedno ~28.900/min;
-- deduplikacija po hashu teksta: isti chunk (izbornici, podnozja,
-  predlosci) embedda se jednom, vektor se kopira ostalima, ukljucujuci
-  kopiranje vec izracunatog vektora istog teksta iz baze;
+- kandidati su pravi red poslova embedding_job (ADR 0093), FIFO po
+  pobiranju pa chunku, preuzimanje FOR UPDATE SKIP LOCKED;
+- deduplikacija po hashu teksta radi se samo za preuzetu stranicu:
+  isti chunk embedda se jednom, a vec izracunati vektor istog teksta
+  trazi se hash indeksom, bez prolaza kroz cijelu tablicu chunkova;
 - kandidati se dohvacaju u stranicama (ne fetchall svih), upis je
   bulk (executemany), commit po stranici;
 - Ollama ostaje pricuvni backend (PRAPROD_EMBEDDING_BACKEND=ollama),
@@ -81,44 +83,107 @@ def vektor_literal(vektor):
     return "[" + ",".join(repr(float(x)) for x in vektor) + "]"
 
 
-def _uvjet(val_id):
-    """Uvjet kandidata: ukljucen embedding, ne pauzirano/nacrt (ADR 0019/0022)."""
-    uvjet = ("tc.embedding IS NULL AND ("
-             "p.crawling_domain_id IN (SELECT cd.id FROM crawling_domain cd "
-             "JOIN crawling c ON c.id = cd.crawling_id WHERE c.job_embedding AND c.status NOT IN ('paused','draft')) "
-             "OR pr.crawling_domain_id IN (SELECT cd.id FROM crawling_domain cd "
-             "JOIN crawling c ON c.id = cd.crawling_id WHERE c.job_embedding AND c.status NOT IN ('paused','draft')))")
-    parametri = []
-    if val_id:
-        uvjet += (" AND (p.crawling_domain_id IN (SELECT id FROM "
-                  "crawling_domain WHERE crawling_id = %s) OR "
-                  "pr.crawling_domain_id IN (SELECT id FROM "
-                  "crawling_domain WHERE crawling_id = %s))")
-        parametri += [val_id, val_id]
-    return uvjet, parametri
+def _hash(tekst):
+    return hashlib.sha256(tekst.encode()).digest()
 
 
-def _kopiraj_postojece(conn, val_id):
-    """Deduplikacija: vektor istog teksta kopira se iz baze (ADR 0051)."""
-    uvjet, parametri = _uvjet(val_id)
-    # UPDATE ... FROM s LEFT JOIN na ciljnu tablicu nije dopusten; zato
-    # uvjet kandidata ide kroz EXISTS podupit nad istim chunkom.
-    sql = ("UPDATE text_chunk tc SET embedding = src.embedding, "
-           "embedding_model = src.embedding_model "
-           "FROM (SELECT DISTINCT ON (chunk_text) chunk_text, embedding, "
-           "embedding_model FROM text_chunk WHERE embedding IS NOT NULL "
-           "ORDER BY chunk_text, id) src "
-           "WHERE src.chunk_text = tc.chunk_text AND tc.embedding IS NULL "
-           "AND EXISTS (SELECT 1 FROM text_chunk tc2 "
-           "LEFT JOIN page p ON p.id = tc2.page_id "
-           "LEFT JOIN document_text dt ON dt.id = tc2.document_text_id "
-           "LEFT JOIN page_resource pr ON pr.id = dt.page_resource_id "
-           f"WHERE tc2.id = tc.id AND {uvjet.replace('tc.', 'tc2.')})")
+def _oporavi_zaglavljene(conn):
+    """Running bez heartbeat-a 20 min vraca u red (ADR 0093)."""
     with conn.cursor() as cur:
-        cur.execute(sql, parametri)
-        kopirano = cur.rowcount
+        cur.execute(
+            "UPDATE embedding_job SET "
+            "status = CASE WHEN attempts >= 3 THEN 'failed' "
+            "ELSE 'queued' END, "
+            "next_attempt_at = now(), heartbeat_at = NULL, "
+            "last_error = 'worker bez heartbeat-a 20 minuta', "
+            "updated_at = now() "
+            "WHERE status = 'running' AND heartbeat_at < "
+            "now() - interval '20 minutes'")
+        oporavljeno = cur.rowcount
     conn.commit()
-    return kopirano
+    return oporavljeno
+
+
+def _preuzmi(conn, val_id, limit):
+    """Preuzima stranicu poslova FIFO; pauza/nacrt se ne diraju."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "WITH kandidati AS ("
+            "SELECT j.id, j.crawling_id, j.text_chunk_id "
+            "FROM embedding_job j "
+            "JOIN crawling c ON c.id = j.crawling_id "
+            "JOIN text_chunk tc ON tc.id = j.text_chunk_id "
+            "WHERE j.status = 'queued' AND j.next_attempt_at <= now() "
+            "AND tc.embedding IS NULL AND c.job_embedding "
+            "AND c.status NOT IN ('paused','draft') "
+            "AND (%s::int IS NULL OR j.crawling_id = %s) "
+            "ORDER BY j.crawling_id, j.text_chunk_id LIMIT %s "
+            "FOR UPDATE OF j SKIP LOCKED) "
+            "UPDATE embedding_job j SET status = 'running', "
+            "attempts = j.attempts + 1, heartbeat_at = now(), "
+            "updated_at = now() FROM kandidati k "
+            "JOIN text_chunk tc ON tc.id = k.text_chunk_id "
+            "WHERE j.id = k.id "
+            "RETURNING j.id, j.crawling_id, j.text_chunk_id, "
+            "j.attempts, tc.chunk_text",
+            (val_id, val_id, limit))
+        redovi = cur.fetchall()
+    conn.commit()
+    return sorted(redovi, key=lambda r: (r[1], r[2]))
+
+
+def _postojece_vektore(conn, hashevi):
+    """Vektori istih tekstova iz baze, samo za hashove stranice."""
+    if not hashevi:
+        return {}
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT DISTINCT ON (sha256(convert_to(chunk_text, 'UTF8'))) "
+            "sha256(convert_to(chunk_text, 'UTF8')), embedding, "
+            "embedding_model FROM text_chunk "
+            "WHERE embedding IS NOT NULL "
+            "AND sha256(convert_to(chunk_text, 'UTF8')) = ANY(%s) "
+            "ORDER BY sha256(convert_to(chunk_text, 'UTF8')), id",
+            (list(hashevi),))
+        return {bytes(h): (vektor, model)
+                for h, vektor, model in cur.fetchall()}
+
+
+def _zavrsi(conn, upis, job_ids):
+    """Upisuje vektore i uklanja poslove iste stranice."""
+    with conn.cursor() as cur:
+        if upis:
+            cur.executemany(
+                "UPDATE text_chunk SET embedding = %s::vector, "
+                "embedding_model = %s WHERE id = %s", upis)
+        if job_ids:
+            cur.execute("DELETE FROM embedding_job WHERE id = ANY(%s)",
+                        (list(job_ids),))
+    conn.commit()
+
+
+def _odgodi(conn, job_ids, greska, sekundi=60, broji_pokusaj=False):
+    """Prolazna greška backenda: posao se vraća, ne visi running."""
+    if not job_ids:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE embedding_job SET "
+            "status = CASE WHEN %s AND attempts >= 3 THEN 'failed' "
+            "ELSE 'queued' END, "
+            "attempts = CASE WHEN %s THEN attempts "
+            "ELSE greatest(attempts - 1, 0) END, "
+            "next_attempt_at = now() + CASE "
+            "WHEN %s AND attempts >= 3 THEN interval '0 seconds' "
+            "WHEN %s AND attempts = 2 THEN interval '6 hours' "
+            "WHEN %s THEN interval '1 hour' "
+            "ELSE (%s * interval '1 second') END, "
+            "heartbeat_at = NULL, last_error = left(%s, 500), "
+            "updated_at = now() WHERE id = ANY(%s)",
+            (broji_pokusaj, broji_pokusaj, broji_pokusaj,
+             broji_pokusaj, broji_pokusaj, sekundi, str(greska),
+             list(job_ids)))
+    conn.commit()
 
 
 def _embedaj(tekstovi, batch, workera, embed):
@@ -149,61 +214,75 @@ def _embedaj(tekstovi, batch, workera, embed):
 
 def obradjuj(conn, val_id=None, limit=0, batch=8, embed=None,
              workera=4, stranica=4096):
-    """Puni embedding chunkovima bez njega; vraca statistiku."""
+    """Puni embedding chunkovima iz reda; vraca statistiku."""
     statistika = {"kandidata": 0, "upisano": 0, "kopirano": 0,
                   "jedinstvenih": 0, "greske": 0}
-    try:
-        statistika["kopirano"] = _kopiraj_postojece(conn, val_id)
-        statistika["upisano"] += statistika["kopirano"]
-    except Exception as e:
-        conn.rollback()
-        print(f"[-] deduplikacija: {e}", flush=True)
-    uvjet, parametri = _uvjet(val_id)
-    sql = ("SELECT tc.id, tc.chunk_text FROM text_chunk tc "
-           "LEFT JOIN page p ON p.id = tc.page_id "
-           "LEFT JOIN document_text dt ON dt.id = tc.document_text_id "
-           "LEFT JOIN page_resource pr ON pr.id = dt.page_resource_id "
-           f"WHERE {uvjet} ORDER BY tc.id LIMIT %s "
-           "FOR UPDATE OF tc SKIP LOCKED")
+    _oporavi_zaglavljene(conn)
     preostalo = limit
     while True:
         velicina = stranica if not limit else min(stranica, preostalo)
         if velicina <= 0:
             break
-        with conn.cursor() as cur:
-            cur.execute(sql, parametri + [velicina])
-            redovi = cur.fetchall()
+        redovi = _preuzmi(conn, val_id, velicina)
         if not redovi:
             break
         statistika["kandidata"] += len(redovi)
-        # Deduplikacija unutar stranice po hashu teksta.
-        jedinstveni, kljucevi = {}, []
-        for chunk_id, tekst in redovi:
-            kljuc = hashlib.sha256(tekst.encode()).hexdigest()
-            kljucevi.append(kljuc)
-            jedinstveni.setdefault(kljuc, tekst)
-        tekstovi = list(jedinstveni.values())
-        statistika["jedinstvenih"] += len(tekstovi)
+        job_ids = [r[0] for r in redovi]
+        hashevi = [_hash(r[4]) for r in redovi]
         try:
-            vektori = _embedaj(tekstovi, batch, workera, embed)
+            postojeci = _postojece_vektore(conn, set(hashevi))
         except Exception as e:
             conn.rollback()
+            _odgodi(conn, job_ids, e)
             statistika["greske"] += len(redovi)
-            print(f"[-] embedding stranice: {e}", flush=True)
+            print(f"[-] deduplikacija stranice: {e}", flush=True)
             break
+
+        upis, gotovi_jobovi, kopirano = [], [], 0
+        jedinstveni, cekaju = {}, []
+        for red, kljuc in zip(redovi, hashevi):
+            if kljuc in postojeci:
+                vektor, model = postojeci[kljuc]
+                upis.append((vektor, model, red[2]))
+                gotovi_jobovi.append(red[0])
+                kopirano += 1
+            else:
+                jedinstveni.setdefault(kljuc, red[4])
+                cekaju.append((red, kljuc))
+        tekstovi = list(jedinstveni.values())
+        statistika["jedinstvenih"] += len(tekstovi)
+        vektori = []
+        if tekstovi:
+            try:
+                vektori = _embedaj(tekstovi, batch, workera, embed)
+            except Exception as e:
+                # Vec kopirani vektori se ipak upisuju; ostatak se
+                # vraca u red s kratkom odgodom i pokusaj se ne broji
+                # jer je uzrok backend/infrastruktura, ne chunk.
+                _zavrsi(conn, upis, gotovi_jobovi)
+                statistika["kopirano"] += kopirano
+                statistika["upisano"] += len(upis)
+                _odgodi(conn, [r[0] for r, _ in cekaju], e)
+                statistika["greske"] += len(cekaju)
+                print(f"[-] embedding stranice: {e}", flush=True)
+                break
         po_kljucu = dict(zip(jedinstveni.keys(), vektori))
-        upis = []
-        for (chunk_id, _tekst), kljuc in zip(redovi, kljucevi):
+        neispravni = []
+        for red, kljuc in cekaju:
             vektor = po_kljucu.get(kljuc)
             if not vektor or len(vektor) != 1024:
+                neispravni.append(red[0])
                 statistika["greske"] += 1
                 continue
-            upis.append((vektor_literal(vektor), MODEL, chunk_id))
-        with conn.cursor() as cur:
-            cur.executemany(
-                "UPDATE text_chunk SET embedding = %s::vector, "
-                "embedding_model = %s WHERE id = %s", upis)
-        conn.commit()
+            upis.append((vektor_literal(vektor), MODEL, red[2]))
+            gotovi_jobovi.append(red[0])
+        _zavrsi(conn, upis, gotovi_jobovi)
+        if neispravni:
+            # Neispravan vektor je greska sadrzaja/modela za taj chunk:
+            # odgoda raste s pokusajima, nakon treceg je zavrsna.
+            _odgodi(conn, neispravni, "neispravan vektor embeddinga",
+                    sekundi=3600, broji_pokusaj=True)
+        statistika["kopirano"] += kopirano
         statistika["upisano"] += len(upis)
         print(f"    embedding {statistika['upisano']} "
               f"(jedinstvenih {statistika['jedinstvenih']}, "
@@ -217,7 +296,7 @@ def obradjuj(conn, val_id=None, limit=0, batch=8, embed=None,
 
 def run_trajan(limit=8192, poll_s=30, batch=8, workera=4,
                max_ciklusa=None, spavaj=time.sleep, obradi=None):
-    """Trajni worker (ADR 0051): puna stranica odmah nastavlja."""
+    """Trajni worker: rad nastavlja brzo, prazan red ceka poll."""
     if obradi is None:
         import psycopg
 
@@ -237,7 +316,11 @@ def run_trajan(limit=8192, poll_s=30, batch=8, workera=4,
         if limit and obradjeno >= limit:
             continue
         if max_ciklusa is None or ciklusi < max_ciklusa:
-            spavaj(poll_s)
+            # Novi chunkovi nastaju stalno tijekom pobiranja/OCR-a.
+            # Prije se i nakon obradjenih 42 chunka spavalo punih
+            # 30 s pa je red izgledao kao da visi. Kratka pauza skuplja
+            # sljedeci mali batch; puni poll vrijedi samo kad nema posla.
+            spavaj(min(2, poll_s) if obradjeno else poll_s)
     return ukupno
 
 
