@@ -102,3 +102,67 @@ def test_panel_postkvantna_bez_mjerenja():
                    encoding="utf-8").read()
     assert "LEFT JOIN LATERAL" in api_kod and "domain_pq_tls" in api_kod
     assert "pq_mjerenja" in api_kod
+
+
+def test_host_kandidati_www_prije_gole_domene():
+    # unidu.hr: gola domena nema A zapis, postoji samo www
+    assert stat.host_kandidati("unidu.hr", "https://www.unidu.hr/", False) \
+        == ["www.unidu.hr", "unidu.hr"]
+    assert stat.host_kandidati("unidu.hr", None, False) \
+        == ["www.unidu.hr", "unidu.hr"]
+    assert stat.host_kandidati("www.unidu.hr", "https://unidu.hr/", False) \
+        == ["unidu.hr", "www.unidu.hr"]
+    assert stat.host_kandidati("ffos.hr", "https://naklada.ffos.hr/", True) \
+        == ["naklada.ffos.hr"]
+
+
+def test_http_telemetrija_pada_na_www():
+    def dohvat(host, ua, provjeri=True):
+        if host == "www.unidu.hr":
+            return {"status_code": 200, "remarks": "Status Code: 200",
+                    "host": host}
+        return {"status_code": None, "remarks": "Greška: nema adrese",
+                "host": host}
+    rez = stat.http_telemetrija(["unidu.hr", "www.unidu.hr"], dohvat=dohvat)
+    assert rez["status_code"] == 200 and rez["host"] == "www.unidu.hr"
+
+
+def test_http_telemetrija_ssl_pricuvni_dohvat():
+    pozivi = []
+
+    def dohvat(host, ua, provjeri=True):
+        pozivi.append((host, provjeri))
+        if provjeri:
+            return {"status_code": None, "host": host,
+                    "ssl_greska": "CERTIFICATE_VERIFY_FAILED",
+                    "remarks": "Greška: SSL"}
+        return {"status_code": 200, "host": host,
+                "remarks": "Status Code: 200"}
+    rez = stat.http_telemetrija(["www.unizd.hr"], dohvat=dohvat)
+    assert rez["status_code"] == 200
+    assert "SSL greška" in rez["remarks"]
+    assert "bez provjere certifikata" in rez["remarks"]
+    assert pozivi == [("www.unizd.hr", True), ("www.unizd.hr", False)]
+
+
+def test_mete_ponovna_provjera_prazne_telemetrije():
+    kod = open(os.path.join(KORIJEN, "scripts", "statistika_domene.py"),
+               encoding="utf-8").read()
+    assert "cd.status_code IS NULL" in kod
+    assert "interval '24 hours'" in kod
+    assert "remarks = %s" in kod  # stara greška se prepisuje
+
+
+def test_panel_http_greska_vidljiva_hr_en():
+    domena = {"id": 3, "crawling_id": 3, "pobiranje": "Sva HR sveučilišta",
+              "domainname": "arhiva.ffos.hr", "host": "arhiva.ffos.hr",
+              "status": "done", "realurl": "https://arhiva.ffos.hr/",
+              "stranice": 0, "dokumenti": 0, "resursi": 0,
+              "status_code": None,
+              "remarks": "Greška: No address associated with hostname"}
+    hr = ui.prikazi_domenu({}, "hr", domena, _rez([]), _rez([]))
+    http_dio = hr.split("HTTP telemetrija")[1].split("WHOIS")[0]
+    assert "Greška dohvata" in http_dio
+    assert "No address associated" in http_dio
+    en = ui.prikazi_domenu({}, "en", domena, _rez([]), _rez([]))
+    assert "Fetch error" in en.split("HTTP telemetry")[1].split("WHOIS")[0]

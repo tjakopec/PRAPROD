@@ -9,7 +9,7 @@ urllib (HTTP), socket DNS upiti i WHOIS na portu 43.
 Pokretanje: python scripts/statistika_domene.py --trajni [--limit N]
 Okruženje: DATABASE_URL.
 """
-import argparse, json, os, re, socket, struct, time
+import argparse, json, os, re, socket, ssl, struct, time
 import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
@@ -23,6 +23,27 @@ def host_domene(domainname, realurl, is_subdomain):
         if host:
             return host.removeprefix("www.")
     return (domainname or "").strip().lower().removeprefix("www.")
+
+
+def host_kandidati(domainname, realurl, is_subdomain):
+    """Hostovi za HTTP telemetriju redom: host iz realurl-a (stvarni
+    host, npr. www), pa www.<domena>, pa gola domena. Gola domena
+    često nema A zapis pa telemetrija ostaje prazna (unidu.hr)."""
+    registrirani = host_domene(domainname, realurl, is_subdomain)
+    kandidati = []
+    if realurl:
+        host = urllib.parse.urlparse(realurl).hostname
+        if host:
+            kandidati.append(host.lower())
+    if not is_subdomain and registrirani:
+        kandidati.append(f"www.{registrirani}")
+    if registrirani:
+        kandidati.append(registrirani)
+    jedinstveni = []
+    for host in kandidati:
+        if host not in jedinstveni:
+            jedinstveni.append(host)
+    return jedinstveni
 
 
 def tld_i_tip(host):
@@ -227,15 +248,17 @@ class _Preusmjeravanje(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def http_podaci(host, user_agent="PRAPROD"):
+def http_podaci(host, user_agent="PRAPROD", provjeri_certifikat=True):
     rez = {"realurl": None, "status_code": None, "status_reason": None,
            "response_time_ms": None, "detected_encoding": None,
            "content_length_bytes": None, "redirect_chain": [],
            "server_header": None, "content_type_header": None,
            "response_headers_jsonb": "{}", "cookies_jsonb": "[]",
-           "remarks": None}
+           "remarks": None, "ssl_greska": None, "host": host}
     rukovatelj = _Preusmjeravanje()
-    otvarac = urllib.request.build_opener(rukovatelj)
+    kontekst = None if provjeri_certifikat else ssl._create_unverified_context()
+    otvarac = urllib.request.build_opener(
+        rukovatelj, urllib.request.HTTPSHandler(context=kontekst))
     zahtjev = urllib.request.Request(
         f"https://{host}/", headers={"User-Agent": user_agent or "PRAPROD"})
     pocetak = time.monotonic()
@@ -277,7 +300,37 @@ def http_podaci(host, user_agent="PRAPROD"):
                     "remarks": f"Status Code: {greska.code}"})
     except Exception as greska:
         rez["remarks"] = f"Greška: {str(greska)[:200]}"
+        razlog = getattr(greska, "reason", greska)
+        if isinstance(razlog, ssl.SSLError) or "SSL" in str(greska) \
+                or "CERTIFICATE" in str(greska).upper():
+            rez["ssl_greska"] = str(greska)[:200]
     return rez
+
+
+def http_telemetrija(kandidati, user_agent="PRAPROD", dohvat=None):
+    """Prvi kandidat s HTTP statusom pobjeđuje. Kod SSL greške drugi
+    pokušaj bez provjere certifikata samo radi telemetrije, uz
+    napomenu u remarks (nepotpun certifikatni lanac, npr. unizd.hr)."""
+    dohvat = dohvat or http_podaci
+    zadnji = None
+    for host in kandidati:
+        rez = dohvat(host, user_agent)
+        rez.setdefault("host", host)
+        if rez.get("status_code") is not None:
+            return rez
+        if rez.get("ssl_greska"):
+            pricuvni = dohvat(host, user_agent, False)
+            pricuvni.setdefault("host", host)
+            if pricuvni.get("status_code") is not None:
+                pricuvni["remarks"] = (
+                    f"Status Code: {pricuvni['status_code']}; "
+                    f"SSL greška: {rez['ssl_greska']} "
+                    "(telemetrija dohvaćena bez provjere certifikata)")
+                return pricuvni
+            zadnji = pricuvni
+        else:
+            zadnji = rez
+    return zadnji
 
 
 # --------------------------------------------------------------- worker
@@ -291,7 +344,10 @@ def mete(conn, limit=0):
              JOIN domains d ON d.id = dh.domain_id
              WHERE cd.status IN ('done','failed','blocked_robots','skipped')
                AND (cd.domain_stats_checked_at IS NULL
-                    OR cd.domain_stats_checked_at < cd.enddate)
+                    OR cd.domain_stats_checked_at < cd.enddate
+                    OR (cd.status_code IS NULL
+                        AND cd.domain_stats_checked_at
+                            < CURRENT_TIMESTAMP - interval '24 hours'))
              ORDER BY cd.id"""
     if limit:
         sql += f" LIMIT {int(limit)}"
@@ -307,15 +363,28 @@ def pobiranje_obradivo(conn, crawling_id):
 def obradi_domenu(conn, meta):
     host = host_domene(meta["domainname"], meta["realurl"], meta["is_subdomain"])
     tld, tip = tld_i_tip(host)
-    http = http_podaci(host, meta.get("user_agent"))
+    http = http_telemetrija(
+        host_kandidati(meta["domainname"], meta["realurl"],
+                       meta["is_subdomain"]),
+        meta.get("user_agent")) or {}
     dns = dns_podaci(host)
     whois = whois_podaci(host) or {}
-    ipv4 = next((ip for ip in dns["resolved_ips"] if ":" not in ip), None)
-    ipv6 = next((ip for ip in dns["resolved_ips"] if ":" in ip), None)
+    # IP adrese s hosta koji se stvarno dohvaća (npr. www), DNS/WHOIS
+    # ostaju na registriranoj domeni.
+    ips = dns["resolved_ips"]
+    if http.get("host") and http["host"] != host:
+        def sigurno(tip):
+            try:
+                return dns_upit(http["host"], tip)
+            except Exception:
+                return []
+        ips = sigurno("A") + sigurno("AAAA") or ips
+    ipv4 = next((ip for ip in ips if ":" not in ip), None)
+    ipv6 = next((ip for ip in ips if ":" in ip), None)
     conn.execute(
         """UPDATE crawling_domain SET
              realurl = COALESCE(realurl, %s),
-             remarks = COALESCE(remarks, %s),
+             remarks = %s,
              domain_type = %s, tld = %s,
              status_code = %s, status_reason = %s, response_time_ms = %s,
              detected_encoding = %s, content_length_bytes = %s,
@@ -331,12 +400,14 @@ def obradi_domenu(conn, meta):
              spf_record = %s, dmarc_record = %s, dnssec_enabled = %s,
              resolved_ips = %s, domain_stats_checked_at = CURRENT_TIMESTAMP
            WHERE id = %s""",
-        (http["realurl"], http["remarks"], tip, tld,
-         http["status_code"], http["status_reason"], http["response_time_ms"],
-         http["detected_encoding"], http["content_length_bytes"],
-         http["redirect_chain"], http["server_header"],
-         http["content_type_header"], http["response_headers_jsonb"],
-         http["cookies_jsonb"], ipv4, ipv6,
+        (http.get("realurl"), http.get("remarks"), tip, tld,
+         http.get("status_code"), http.get("status_reason"),
+         http.get("response_time_ms"),
+         http.get("detected_encoding"), http.get("content_length_bytes"),
+         http.get("redirect_chain") or [], http.get("server_header"),
+         http.get("content_type_header"),
+         http.get("response_headers_jsonb") or "{}",
+         http.get("cookies_jsonb") or "[]", ipv4, ipv6,
          whois.get("registered_at_carnet"), whois.get("registrant_type"),
          whois.get("whois_server"), whois.get("registrar_url"),
          whois.get("whois_updated_at"), whois.get("whois_expiration_at"),
@@ -345,7 +416,7 @@ def obradi_domenu(conn, meta):
          whois.get("whois_full_dump_jsonb") or "{}",
          dns["ns_records"], dns["mx_records"], dns["txt_records"],
          dns["spf_record"], dns["dmarc_record"], dns["dnssec_enabled"],
-         dns["resolved_ips"], meta["id"]))
+         ips, meta["id"]))
     return host
 
 

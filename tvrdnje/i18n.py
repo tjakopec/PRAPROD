@@ -314,6 +314,7 @@ PRIJEVODI = {
     "stat_provjereno": {"hr": "Statistika provjerena", "en": "Statistics checked"},
     "stat_tehnologije_provjereno": {"hr": "Tehnologije provjerene", "en": "Technologies checked"},
     "stat_status_kod": {"hr": "HTTP status", "en": "HTTP status"},
+    "stat_http_greska": {"hr": "Greška dohvata", "en": "Fetch error"},
     "stat_status_razlog": {"hr": "Razlog statusa", "en": "Status reason"},
     "stat_odziv": {"hr": "Vrijeme odziva (ms)", "en": "Response time (ms)"},
     "stat_kodiranje": {"hr": "Kodiranje", "en": "Encoding"},
