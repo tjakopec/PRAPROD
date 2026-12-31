@@ -147,8 +147,8 @@ def test_akcije_pobiranja_hr_en():
     assert 'value="/podaci/pobiranje/4"' in hr
     en = ui.akcije_pobiranja(pauzirano, "en", "/podaci")
     assert "Resume" in en
-    assert "Novo pobiranje" in ui.obrazac_novo_pobiranje("hr")
-    assert "New crawling" in ui.obrazac_novo_pobiranje("en")
+    assert "Novo pobiranje" in ui.ekran_novo_pobiranje("hr")
+    assert "New crawling" in ui.ekran_novo_pobiranje("en")
 
 
 def test_pobiranja_paneli_umjesto_tablice():

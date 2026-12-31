@@ -46,7 +46,7 @@ def test_predlosci_se_parsiraju():
 
 def test_obrazac_novo_pobiranje_hr_en():
     hr = ui.obrazac_novo_pobiranje("hr")
-    assert "Novo pobiranje" in hr and 'value="1"' in hr
+    assert "Odustani" in hr and 'value="1"' in hr
     assert 'name="vrsta_pobiranje" value="1" checked' in hr
     assert 'name="vrsta_embedding" value="1" checked' not in hr
     assert 'name="vrsta_ocr" value="1" checked' not in hr
@@ -55,7 +55,7 @@ def test_obrazac_novo_pobiranje_hr_en():
     assert "/podaci/predlozak.json" in hr
     assert "Samo naslovnice" in hr and "Sve stranice" in hr
     en = ui.obrazac_novo_pobiranje("en")
-    assert "New crawling" in en and "Job types" in en
+    assert "Cancel" in en and "Job types" in en
     assert "Homepages only" in en
 
 
@@ -103,3 +103,25 @@ def test_multipart_parsiranje():
         tijelo, f"multipart/form-data; boundary={granica}")
     assert podaci["naziv"] == ["Test"]
     assert datoteka[0] == "domene.csv" and "a.hr" in datoteka[1]
+
+
+def test_novo_pobiranje_zaseban_zaslon_s_odustankom():
+    hr = ui.ekran_novo_pobiranje("hr")
+    assert "Novo pobiranje" in hr and "Odustani" in hr
+    assert 'href="/podaci"' in hr and 'class="gumb-odustani"' in hr
+    en = ui.ekran_novo_pobiranje("en")
+    assert "New crawling" in en and "Cancel" in en
+    popis = ui.prikazi_pobiranja({}, "hr",
+                                 {"items": [], "page": 1, "pages": 1,
+                                  "total": 0})
+    assert 'href="/podaci/novo"' in popis
+    assert 'action="/upravljanje/val-novi"' not in popis
+
+
+def test_unosna_polja_veci_stil():
+    korijen = os.path.join(os.path.dirname(__file__), "..")
+    with open(os.path.join(korijen, "tvrdnje/app.py"), encoding="utf-8") as f:
+        app = f.read()
+    assert "input,select,textarea{font:inherit;font-size:1.15rem" in app
+    assert "min-height:3.4rem" in app
+    assert 'dijelovi == ["podaci", "novo"]' in app

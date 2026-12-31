@@ -1087,6 +1087,31 @@ STIL = """
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;
 background:#f4f4f5;color:#26282a;font-size:18px;line-height:1.5}
 a{color:#cc2229}:focus-visible{outline:3px solid #f5b301;outline-offset:2px}
+input,select,textarea{font:inherit;font-size:1.15rem;line-height:1.4;color:#26282a;
+background:#fff;border:2px solid #c9cbcc;border-radius:14px;padding:.85rem 1.1rem;
+min-height:3.4rem;max-width:100%}
+input:focus,select:focus,textarea:focus{border-color:#cc2229;outline:none;
+box-shadow:0 0 0 4px #fbeaea}
+input[type=checkbox],input[type=radio]{width:1.5rem;height:1.5rem;min-height:0;
+padding:0;accent-color:#cc2229;vertical-align:-.3rem}
+input[type=file]{padding:.7rem 1rem;background:#f7f7f7}
+label{font-weight:600}
+.obrazac{display:flex;flex-direction:column;gap:1.1rem}
+.obrazac label{display:flex;flex-direction:column;gap:.45rem;font-size:1.1rem}
+.obrazac input,.obrazac select,.obrazac textarea{width:100%}
+.obrazac fieldset{border:2px solid #e8e9ea;border-radius:14px;padding:1.1rem 1.3rem;
+display:flex;flex-direction:column;gap:.9rem;margin:0}
+.obrazac legend{font-weight:800;font-size:1.15rem;padding:0 .5rem}
+.obrazac fieldset label{flex-direction:row;align-items:center;gap:.7rem}
+.obrazac fieldset label select{width:auto;flex:1}
+.obrazac-panel{max-width:860px}
+.obrazac-gumbi{display:flex;gap:1rem;flex-wrap:wrap;align-items:center;margin:0}
+.gumb-primarni{display:inline-block;font-size:1.15rem;font-weight:800;padding:.9rem 1.8rem;
+border:0;border-radius:14px;background:#cc2229;color:#fff;cursor:pointer;text-decoration:none}
+.gumb-primarni:hover{filter:brightness(1.1)}
+.gumb-odustani{display:inline-block;font-size:1.15rem;font-weight:700;padding:.85rem 1.6rem;
+border:2px solid #c9cbcc;border-radius:14px;background:#f4f4f5;color:#26282a;text-decoration:none}
+.gumb-odustani:hover{border-color:#cc2229;color:#cc2229}
 .okvir{display:flex;min-height:100vh}
 aside{width:250px;flex:0 0 250px;background:linear-gradient(180deg,#3c3f41,#26282a);color:#fff;
 padding:1.4rem 1rem;display:flex;flex-direction:column;gap:.4rem;position:sticky;top:0;height:100vh}
@@ -1103,8 +1128,7 @@ aside .dno{margin-top:auto;color:#d7d8d9;font-size:.9rem}
 main{flex:1;min-width:0;display:flex;flex-direction:column}
 header{background:#fff;border-bottom:1px solid #d9dadb;padding:.9rem 1.6rem;display:flex;
 align-items:center;gap:1.2rem;flex-wrap:wrap;position:sticky;top:0;z-index:5}
-header form{flex:1;min-width:220px}header input[type=search]{width:100%;font-size:1.05rem;
-padding:.7rem 1rem;border:2px solid #c9cbcc;border-radius:12px}
+header form{flex:1;min-width:220px}header input[type=search]{width:100%}
 .napredak-omot{min-width:220px;flex:1}.napredak{background:#e8e9ea;border-radius:99px;height:16px}
 .napredak div{background:linear-gradient(90deg,#cc2229,#cc2229);height:16px;border-radius:99px}
 .korisnik{font-weight:700}.odjava{background:#f4f4f5;border:2px solid #c9cbcc;border-radius:12px;
@@ -1141,7 +1165,7 @@ h1{font-size:2rem;margin:.2rem 0 1rem}h2{margin-top:0}
 padding:.2rem .8rem;margin-right:.4rem;font-size:.95rem}
 .tvrdnja-tekst{font-size:1.65rem;font-weight:700;line-height:1.35;margin:1rem 0}
 .dokaz{background:#f7f7f7;border-left:6px solid #cc2229;border-radius:10px;padding:1rem 1.2rem;margin:1rem 0}
-textarea{width:100%;font-size:1.1rem;min-height:6.5rem;border:2px solid #c9cbcc;border-radius:12px;padding:.8rem}
+textarea{width:100%;min-height:7.5rem;resize:vertical}
 .gumbi{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin-top:1.2rem}
 .gumbi button{font-size:1.5rem;font-weight:800;padding:1.3rem .6rem;border:0;border-radius:16px;
 cursor:pointer;color:#fff}.gumbi button small{display:block;font-size:.95rem;font-weight:500;opacity:.9}
@@ -1162,15 +1186,15 @@ table{width:100%;border-collapse:collapse;background:#fff;border-radius:14px;ove
 th,td{text-align:left;padding:.8rem 1rem;border-bottom:1px solid #e8e9ea;vertical-align:top}
 th{background:#3c3f41;color:#fff}
 .filtri{display:flex;gap:.8rem;flex-wrap:wrap;margin-bottom:1.2rem}
-.filtri select,.filtri input{font-size:1.05rem;padding:.65rem .9rem;border:2px solid #c9cbcc;border-radius:12px}
-.filtri button{font-size:1.05rem;font-weight:700;padding:.65rem 1.4rem;border:0;border-radius:12px;
+.filtri label{display:flex;align-items:center;gap:.6rem}
+.filtri button{font-size:1.1rem;font-weight:700;padding:.85rem 1.6rem;min-height:3.4rem;border:0;border-radius:14px;
 background:#cc2229;color:#fff;cursor:pointer}
 .status-oznaka{font-weight:700;border-radius:99px;padding:.15rem .7rem;white-space:nowrap}
 .s-tocno{background:#dcf2e3;color:#145c28}.s-netocno{background:#fbe3e0;color:#8f1d12}
 .s-ispravak{background:#fdeeda;color:#8a5205}.s-neobradeno{background:#e8edf4;color:#6b6e70}
 .prijava{max-width:480px;margin:8vh auto;background:#fff;border-radius:20px;padding:2.2rem;
 box-shadow:0 4px 24px rgba(38,40,42,.15)}
-.prijava input{width:100%;font-size:1.2rem;padding:.8rem;border:2px solid #c9cbcc;border-radius:12px;margin:.3rem 0 1rem}
+.prijava input{width:100%;font-size:1.25rem;margin:.3rem 0 1rem}
 .prijava button{width:100%;font-size:1.4rem;font-weight:800;padding:1rem;border:0;border-radius:14px;
 background:#1a7f37;color:#fff;cursor:pointer}
 .greska{background:#fbe3e0;color:#8f1d12;border-radius:12px;padding:1rem;font-weight:700}
@@ -1470,6 +1494,8 @@ text-decoration:none">{i18n.t('prijava_aai', lang)}</a></p>
         try:
             if dijelovi == ["podaci"]:
                 sadrzaj = podaci_ui.ekran_pobiranja(par, lang)
+            elif dijelovi == ["podaci", "novo"]:
+                sadrzaj = podaci_ui.ekran_novo_pobiranje(lang)
             elif len(dijelovi) == 3 and dijelovi[1] == "pobiranje":
                 sadrzaj = podaci_ui.ekran_domene(par, lang, int(dijelovi[2]))
             elif len(dijelovi) == 3 and dijelovi[1] == "domena":

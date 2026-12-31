@@ -203,20 +203,28 @@ def polja_vrsta_poslova(lang, pobiranje=None):
 
 
 def obrazac_novo_pobiranje(lang):
-    return f"""<h2>{i18n.t("novo_pobiranje", lang)}</h2>
-<form method="post" action="/upravljanje/val-novi" enctype="multipart/form-data">
-<label>{i18n.t("naziv", lang)} <input name="naziv" required></label>
+    return f"""<form class="obrazac" method="post" action="/upravljanje/val-novi" enctype="multipart/form-data">
+<label>{i18n.t("naziv", lang)} <input name="naziv" required autofocus></label>
 <label>{i18n.t("razine", lang)} <input name="razine" type="number" value="1" min="1" max="6"></label>
 <label>{i18n.t("opis", lang)} <input name="opis"></label>
 {polja_vrsta_poslova(lang)}
 <p class="meta">{i18n.t("vrste_napomena", lang)}</p>
 <label>{i18n.t("domene_pojedinacno", lang)}
-<textarea name="domene" rows="3" cols="40"></textarea></label>
+<textarea name="domene" rows="4"></textarea></label>
 <label>{i18n.t("datoteka_domena", lang)}
 <input type="file" name="datoteka" accept=".csv,.json,.txt"></label>
 <p><a href="/podaci/predlozak.csv">{i18n.t("predlozak_csv", lang)}</a> ·
 <a href="/podaci/predlozak.json">{i18n.t("predlozak_json", lang)}</a></p>
-<button type="submit">{i18n.t("stvori", lang)}</button></form>"""
+<p class="obrazac-gumbi"><button class="gumb-primarni" type="submit">{i18n.t("stvori", lang)}</button>
+<a class="gumb-odustani" href="/podaci">{i18n.t("odustani", lang)}</a></p></form>"""
+
+
+def ekran_novo_pobiranje(lang):
+    """Novo pobiranje na zasebnom zaslonu s mogućnošću odustanka."""
+    return f"""<h1>{i18n.t("novo_pobiranje", lang)}</h1>
+{_mrvice(lang, ("/podaci", i18n.t("podaci_pobiranja", lang)),
+         (None, i18n.t("novo_pobiranje", lang)))}
+<section class="panel obrazac-panel">{obrazac_novo_pobiranje(lang)}</section>"""
 
 
 def obrazac_vrste_poslova(pobiranje, lang):
@@ -305,7 +313,7 @@ def prikazi_pobiranja(par, lang, rez):
                           for s in STATUSI_POBIRANJA])], lang)}
 {paneli}
 {_stranicenje(par, rez, "/podaci", lang)}
-{obrazac_novo_pobiranje(lang)}"""
+<p><a class="gumb-primarni" href="/podaci/novo">{i18n.t("novo_pobiranje", lang)}</a></p>"""
 
 
 def ekran_pobiranja(par, lang):

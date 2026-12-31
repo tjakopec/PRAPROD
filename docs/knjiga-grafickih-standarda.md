@@ -61,7 +61,9 @@ i na crvenoj za velike/gumbe. Fokus vidljiv: obris 3 px crvena.
   primarni crveni ili tamnosivi, semantički prema značenju odluke.
 - **Tablice**: zaglavlje tamna siva/bijeli tekst, redovi odvojeni
   svijetlosivom crtom, statusi kao pilule u semantičkim bojama.
-- **Obrasci**: polja 2 px okvir siva, radijus 12 px, oznaka iznad polja;
+- **Obrasci**: unosna polja velika (font 1,15 rem, visina najmanje
+  3,4 rem), 2 px okvir siva, radijus 14 px, fokus crveni okvir sa
+  svijetlocrvenom sjenom, oznaka iznad polja; checkbox 1,5 rem crven;
   select s više od 7 stavki postaje autocomplete; klik na tekst datuma
   otvara kalendar; search/filter/pagination na svakom popisu.
 - **Statusi**: queued siva, running crvena (napredak), paused

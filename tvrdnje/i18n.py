@@ -101,6 +101,7 @@ PRIJEVODI = {
     "razine": {"hr": "Razine", "en": "Levels"},
     "opis": {"hr": "Opis", "en": "Description"},
     "stvori": {"hr": "Stvori", "en": "Create"},
+    "odustani": {"hr": "Odustani", "en": "Cancel"},
     "pokreni": {"hr": "Pokreni", "en": "Start"},
     "pauziraj": {"hr": "Pauziraj", "en": "Pause"},
     "zavrsi": {"hr": "Završi", "en": "Finish"},
