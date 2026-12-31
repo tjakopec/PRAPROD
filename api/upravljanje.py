@@ -692,39 +692,52 @@ def _chunk_pripada(pobiranje_uvjet):
 def rag_pobiranja(conn):
     """Pobiranja dostupna za RAG (ADR 0029): samo završena (done) i to
     samo kad su svi embedding poslovi tog pobiranja završeni, tj. nijedan
-    njegov chunk više nema embedding IS NULL, a barem jedan ga ima."""
-    def postoji(uvjet_embeddinga):
-        return ("EXISTS (SELECT 1 FROM text_chunk tc "
-                "LEFT JOIN page p ON p.id = tc.page_id "
-                "LEFT JOIN document_text dt ON dt.id = tc.document_text_id "
-                "LEFT JOIN page_resource pr ON pr.id = dt.page_resource_id "
-                f"WHERE {uvjet_embeddinga} AND "
-                + _chunk_pripada("cd.crawling_id = c.id") + ")")
-    sql = ("SELECT c.id, c.name, c.enddate FROM crawling c "
-           "WHERE c.status = 'done' AND "
-           + postoji("tc.embedding IS NOT NULL")
-           + " AND NOT " + postoji("tc.embedding IS NULL")
-           + " ORDER BY c.enddate DESC NULLS LAST, c.id DESC")
+    njegov chunk više nema embedding IS NULL, a barem jedan ga ima.
+    Agregacija sa strane chunkova: EXISTS oblik nad milijunima chunkova
+    trajao je 15+ s, ovaj oko 1,5 s (mjereno na ffosaiju 2026-12-31)."""
+    sql = (
+        "SELECT c.id, c.name, c.enddate FROM crawling c "
+        "JOIN (SELECT crawling_id, bool_or(bez) AS ima_bez, "
+        "bool_or(NOT bez) AS ima_s FROM ("
+        "SELECT cd.crawling_id, tc.embedding IS NULL AS bez "
+        "FROM text_chunk tc JOIN page p ON p.id = tc.page_id "
+        "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "WHERE cd.crawling_id IN "
+        "(SELECT id FROM crawling WHERE status = 'done') "
+        "UNION ALL "
+        "SELECT cd.crawling_id, tc.embedding IS NULL "
+        "FROM text_chunk tc "
+        "JOIN document_text dt ON dt.id = tc.document_text_id "
+        "JOIN page_resource pr ON pr.id = dt.page_resource_id "
+        "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
+        "WHERE cd.crawling_id IN "
+        "(SELECT id FROM crawling WHERE status = 'done')"
+        ") s GROUP BY crawling_id) a ON a.crawling_id = c.id "
+        "WHERE c.status = 'done' AND a.ima_s AND NOT a.ima_bez "
+        "ORDER BY c.enddate DESC NULLS LAST, c.id DESC")
     with conn.cursor() as cur:
         cur.execute(sql)
         stupci = [d.name for d in cur.description]
         return [dict(zip(stupci, r)) for r in cur.fetchall()]
 
 
-def _rag_idjevi(conn, crawling_id=None):
+def _rag_idjevi(conn, crawling_id=None, dostupna=None):
     """Idjevi pobiranja po kojima RAG smije pretraživati: sva dostupna
-    (ADR 0029) ili samo odabrano, ako je dostupno."""
-    dostupna = [r["id"] for r in rag_pobiranja(conn)]
+    (ADR 0029) ili samo odabrano, ako je dostupno. dostupna se može
+    proslijediti da se upit ne ponavlja u istom zahtjevu."""
+    if dostupna is None:
+        dostupna = [r["id"] for r in rag_pobiranja(conn)]
     if crawling_id:
         return [i for i in dostupna if i == int(crawling_id)]
-    return dostupna
+    return list(dostupna)
 
 
-def search_chunks_vector(conn, embedding, limit=20, crawling_id=None):
+def search_chunks_vector(conn, embedding, limit=20, crawling_id=None,
+                         dostupna=None):
     """RAG vektorska pretraga: kosinusna udaljenost (pgvector HNSW).
     Samo završena pobiranja sa završenim embeddingom (ADR 0029);
     crawling_id sužava na jedno takvo pobiranje."""
-    idjevi = _rag_idjevi(conn, crawling_id)
+    idjevi = _rag_idjevi(conn, crawling_id, dostupna)
     if not idjevi:
         return []
     literal = "[" + ",".join(repr(float(x)) for x in embedding) + "]"
@@ -746,10 +759,11 @@ def search_chunks_vector(conn, embedding, limit=20, crawling_id=None):
         return [dict(zip(stupci, r)) for r in cur.fetchall()]
 
 
-def search_chunks(conn, query, page=1, per_page=20, crawling_id=None):
+def search_chunks(conn, query, page=1, per_page=20, crawling_id=None,
+                  dostupna=None):
     """RAG tekstualna pretraga chunkova (rezerva uz vektorsku), s istim
     ograničenjem na završena pobiranja sa završenim embeddingom (ADR 0029)."""
-    idjevi = _rag_idjevi(conn, crawling_id)
+    idjevi = _rag_idjevi(conn, crawling_id, dostupna)
     if not idjevi:
         page, per_page = _stranica(page, per_page)
         return _rezultat([], 0, page, per_page)

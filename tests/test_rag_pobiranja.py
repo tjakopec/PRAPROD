@@ -60,8 +60,8 @@ def test_rag_pobiranja_samo_zavrsena_sa_zavrsenim_embeddingom():
     assert [r["id"] for r in rez] == [7, 3]
     sql = veza.upiti[0][0]
     assert "c.status = 'done'" in sql
-    assert "tc.embedding IS NOT NULL" in sql
-    assert "NOT EXISTS" in sql and "tc.embedding IS NULL" in sql
+    assert "tc.embedding IS NULL AS bez" in sql
+    assert "a.ima_s AND NOT a.ima_bez" in sql
 
 
 def test_rag_sva_pobiranja_znaci_sva_dostupna():
@@ -84,7 +84,7 @@ def test_rag_nedostupno_pobiranje_bez_rezultata():
     assert api.search_chunks_vector(veza, [0.1], crawling_id=99) == []
     assert api.search_chunks(veza, "upit", crawling_id=99)["items"] == []
     # nijedan upit nad chunkovima nije izvršen
-    assert all("FROM text_chunk tc" not in sql or "FROM crawling c" in sql
+    assert all("FROM text_chunk tc" not in sql or "bool_or" in sql
                for sql, _ in veza.upiti)
 
 

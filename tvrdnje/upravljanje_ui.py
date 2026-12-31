@@ -287,11 +287,13 @@ def ekran_rag(par, lang):
             try:
                 rezultati = api.search_chunks_vector(
                     conn, _embedding_upita(upit), limit=20,
-                    crawling_id=crawling_id)
+                    crawling_id=crawling_id,
+                    dostupna=[r["id"] for r in pobiranja])
                 nacin = "bge-m3 vector"
             except Exception:
                 rezultati = api.search_chunks(
-                    conn, upit, crawling_id=crawling_id)["items"]
+                    conn, upit, crawling_id=crawling_id,
+                    dostupna=[r["id"] for r in pobiranja])["items"]
                 nacin = "tekst / text"
         elif upit and odabrano and odabrano not in dostupna:
             poruka = i18n.t("rag_nije_dostupno", lang)
