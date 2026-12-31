@@ -478,7 +478,7 @@ def _srv_json(v, zadano):
             return json.loads(v)
         except ValueError:
             return zadano
-    return v if isinstance(v, type(zadano)) else zadano
+    return v if isinstance(v, (dict, list)) else zadano
 
 
 def prikaz_posluzitelja(zadnje, povijest, par, lang):
@@ -496,11 +496,13 @@ def prikaz_posluzitelja(zadnje, povijest, par, lang):
     disk = _srv_json(zadnje.get("disk"), {})
     particije = disk.get("particije") or []
     direktoriji = disk.get("direktoriji") or []
-    gpu = _srv_json(zadnje.get("gpu"), [])
+    gpu_sirovo = _srv_json(zadnje.get("gpu"), {})
+    gpu = gpu_sirovo if isinstance(gpu_sirovo, list) else []
     modeli = _srv_json(zadnje.get("models"), {})
     aktivnost = _srv_json(zadnje.get("ai_activity"), {})
     servisi = _srv_json(zadnje.get("services"), {})
     cron = _srv_json(zadnje.get("cron"), [])
+    cron = cron if isinstance(cron, list) else []
     mreza = _srv_json(zadnje.get("network"), {})
 
     cpu = zadnje.get("cpu_percent")
@@ -592,6 +594,8 @@ def prikaz_posluzitelja(zadnje, povijest, par, lang):
             + "</div>" for g in gpu if isinstance(g, dict))
     else:
         gpu_tijelo = f'<p class="meta">{t("srv_nema_podatka")}</p>'
+        if isinstance(gpu_sirovo, dict) and gpu_sirovo.get("greska"):
+            gpu_tijelo += f'<p class="greska">{e(gpu_sirovo["greska"])}</p>'
 
     ucitani = modeli.get("ollama_ucitani") or []
     dostupni = modeli.get("ollama_dostupni") or []
@@ -610,9 +614,12 @@ def prikaz_posluzitelja(zadnje, povijest, par, lang):
             f'<details><summary>{t("srv_ollama_dostupni")} '
             f'({len(dostupni)})</summary><p class="meta">'
             f'{e(", ".join(dostupni))}</p></details>')
-    for kljuc in ("ollama_greska", "vllm_greska"):
-        if modeli.get(kljuc):
-            ai_redovi.append(f'<p class="greska">{e(modeli[kljuc])}</p>')
+    # greska se prikazuje samo kad podatka nema (prvi kandidat moze pasti,
+    # a drugi uspjeti pa greska ostane zapisana uz ispravan popis)
+    if modeli.get("ollama_greska") and not ucitani:
+        ai_redovi.append(f'<p class="greska">{e(modeli["ollama_greska"])}</p>')
+    if modeli.get("vllm_greska") and not modeli.get("vllm"):
+        ai_redovi.append(f'<p class="greska">{e(modeli["vllm_greska"])}</p>')
 
     servisi_tijelo = "".join(
         f'<div class="srv-red"><span class="mono">{e(ime)}</span>'

@@ -75,3 +75,12 @@ def test_bez_mjerenja_i_json_string():
                   gpu="[]", services="{}")
     html = ui.prikaz_posluzitelja(zadnje, POVIJEST, {}, "hr")
     assert "nema podatka" in html
+
+
+def test_greske_samo_bez_podatka():
+    zadnje = dict(ZADNJE, gpu={"greska": "nvidia-smi nedostupan"},
+                  models=dict(ZADNJE["models"], vllm_greska="prvi kandidat pao"))
+    html = ui.prikaz_posluzitelja(zadnje, POVIJEST, {}, "hr")
+    assert "nvidia-smi nedostupan" in html
+    assert "prvi kandidat pao" not in html  # vLLM popis postoji
+    assert "nema podatka" in html
