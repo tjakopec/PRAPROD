@@ -4,7 +4,11 @@
    na lokaciji (ADR 0060). Klik na krug pokazuje domene/poddomene
    lokacije, do tri; vise od tri ima poveznicu "Vidi sve" koja
    otvara modalni panel s cijelim popisom i nazivom lokacije u
-   zaglavlju (ADR 0066, popravak ADR 0068). Bez Leafleta/JS-a ostaje popis lokacija. */
+   zaglavlju (ADR 0066, popravak ADR 0068). Nazivi lokacija s
+   brojem domena uz krugove pocetno su skriveni; checkbox
+   "Naziv lokacije" na vrhu karte prikazuje ih/skriva, krugovi
+   se vide cijelo vrijeme (ADR 0108).
+   Bez Leafleta/JS-a ostaje popis lokacija. */
 (function () {
   "use strict";
   var el = document.getElementById("karta-leaflet");
@@ -98,6 +102,7 @@
   }).addTo(karta);
 
   var granice = [];
+  var tocke = [];
   lokacije.forEach(function (lok) {
     var tocka = L.circleMarker([lok.lat, lok.lon], {
       radius: lok.polumjer,
@@ -113,6 +118,7 @@
       });
     }
     tocka.bindPopup(sadrzajPopupa(lok));
+    tocke.push(tocka);
     granice.push([lok.lat, lok.lon]);
   });
 
@@ -121,4 +127,19 @@
   } else {
     karta.fitBounds(granice, { padding: [60, 60] });
   }
+
+  /* Nazivi lokacija s brojem domena (ADR 0108): pocetno skriveni,
+     checkbox na vrhu karte prikazuje ih/skriva; krugovi ostaju. */
+  var nazivLokacije = document.getElementById("karta-naziv-lokacije");
+  function primijeniNazive() {
+    var vidljivo = !!(nazivLokacije && nazivLokacije.checked);
+    tocke.forEach(function (tocka) {
+      if (vidljivo) { tocka.openTooltip(); }
+      else { tocka.closeTooltip(); }
+    });
+  }
+  if (nazivLokacije) {
+    nazivLokacije.addEventListener("change", primijeniNazive);
+  }
+  primijeniNazive();
 })();

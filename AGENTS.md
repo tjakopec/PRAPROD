@@ -156,7 +156,7 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   upravljač opterećenja, systemd restart workera i sinkronizacija
   repozitorija infrastruktura su, ne samostalne provjere podataka.
 
-- **Tvrdnje isključene tijekom pobiranja** (ADR 0107, odluka
+- **Tvrdnje isključene tijekom pobiranja** (ADR 0108, odluka
   vlasnika 2027-01-01): trenutni način kreiranja tvrdnji nije
   dobar i sustav tvrdnji osmislit će se puno pomnije kasnije;
   za sada se tijekom pobiranja ne kreiraju nove tvrdnje, a
@@ -165,3 +165,7 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   pobiranju; kopija u nacrt (postavke, vrste, niti, opsezi, opis,
   početne domene), naslov „Kopija {naziv}“, otvara uređivanje;
   u nacrtu se svaka početna domena može obrisati.
+- **Karta poslužitelja — naziv lokacije** (ADR 0108): na vrhu karte
+  checkbox „Naziv lokacije“, početno isključen; nazivi lokacija s
+  brojem domena uz krugove vide se samo kad je uključen, krugovi
+  se vide cijelo vrijeme.

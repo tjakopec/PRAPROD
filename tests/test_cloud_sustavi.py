@@ -116,7 +116,7 @@ def test_karta_cloud_popis_ispod_karte_hr_en():
               "domene_popis": ["index.hr", "slobodnadalmacija.hr"]}]
     pobiranje = {"id": 16, "name": "Sva HR sveučilišta"}
     hr = ui.prikazi_kartu("hr", pobiranje, lokacije, cloud)
-    assert "Osijek, HR · 4" in hr
+    assert "Osijek, HR · 20" in hr
     assert "San Francisco" not in hr
     assert "Preko cloud sustava (nije na karti)" in hr
     assert "Cloudflare" in hr and "index.hr" in hr

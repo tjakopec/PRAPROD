@@ -325,7 +325,8 @@ def test_karta_posluzitelja_siroki_zaslon_hr_en():
     assert 'src="/static/leaflet-1.9.4/leaflet.js"' in hr
     assert 'src="/static/karta-posluzitelja.js?v=' in hr
     assert "unpkg" not in hr and "cdn" not in hr
-    assert "Zagreb, HR · 12" in hr and "Rijeka, HR · 2" in hr
+    # ADR 0108: oznaka uz krug je naziv lokacije s brojem domena
+    assert "Zagreb, HR · 30" in hr and "Rijeka, HR · 3" in hr
     assert "12 poslužitelja" in hr and "manje" in hr and "više" in hr
     # najvise posluzitelja = najtamnija boja, manje = svjetlija
     assert "#8f161c" in hr and "#e88a8d" in hr
@@ -356,6 +357,38 @@ def test_karta_posluzitelja_siroki_zaslon_hr_en():
     # bez lokacija: poruka na zaslonu
     hr = ui.prikazi_kartu("hr", pobiranje, [])
     assert "Još nema geolokacija" in hr
+
+
+def test_karta_naziv_lokacije_checkbox_pocetno_iskljucen():
+    # ADR 0108: na vrhu karte checkbox "Naziv lokacije", pocetno
+    # iskljucen (nazivi s brojem domena se ne vide); ukljucivanjem
+    # se prikazuju, krugovi se vide cijelo vrijeme.
+    lokacije = [
+        {"latitude": "45.79240", "longitude": "15.96940",
+         "city_name": "Zagreb", "country_code": "HR",
+         "country_name": "Croatia", "posluzitelja": 12, "domena": 30,
+         "domene_popis": ["ffos.hr"]}]
+    pobiranje = {"id": 16, "name": "Sva HR sveučilišta"}
+    for lang, oznaka in (("hr", "Naziv lokacije"),
+                         ("en", "Location name")):
+        html = ui.prikazi_kartu(lang, pobiranje, lokacije)
+        assert '<input type="checkbox" id="karta-naziv-lokacije">' \
+            in html
+        assert "checked" not in html.split(
+            'id="karta-naziv-lokacije"')[1].split(">")[0]
+        assert oznaka in html
+        # checkbox je na vrhu, prije karte
+        assert html.index('id="karta-naziv-lokacije"') < \
+            html.index('id="karta-leaflet"')
+        # oznaka lokacije nosi naziv i broj domena
+        assert "Zagreb, HR · 30" in html
+    js = open("tvrdnje/static/karta-posluzitelja.js",
+              encoding="utf-8").read()
+    assert 'getElementById("karta-naziv-lokacije")' in js
+    assert "openTooltip" in js and "closeTooltip" in js
+    assert "primijeniNazive" in js
+    css = open("tvrdnje/static/praprod.css", encoding="utf-8").read()
+    assert ".karta-opcije label" in css
 
 
 def test_panel_pobiranja_vrste_poslova_skrivene_i_statistika_puna_sirina():

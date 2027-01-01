@@ -496,7 +496,10 @@ def _karta_leaflet(lokacije, lang, cloud=None):
     karte ostaje i bez JavaScripta. Klik na krug pokazuje domene/
     poddomene lokacije (do tri); vise od tri ima poveznicu
     "Vidi sve" koja otvara modalni panel s cijelim popisom i
-    nazivom lokacije u zaglavlju (ADR 0066)."""
+    nazivom lokacije u zaglavlju (ADR 0066). Nazivi lokacija s
+    brojem domena uz krugove pocetno se ne vide; ukljucuju se
+    checkboxom "Naziv lokacije" na vrhu karte, krugovi se vide
+    cijelo vrijeme (ADR 0108)."""
     najvise = max(l["posluzitelja"] for l in lokacije) or 1
     podaci = []
     redovi = []
@@ -521,7 +524,7 @@ def _karta_leaflet(lokacije, lang, cloud=None):
             "boja": _karta_boja(lok["posluzitelja"], najvise),
             "polumjer": round(10 + 18 * math.sqrt(
                 lok["posluzitelja"] / najvise), 1),
-            "oznaka": (f'{mjesto} · {broj(lok["posluzitelja"], lang)}'
+            "oznaka": (f'{mjesto} · {broj(lok["domena"], lang)}'
                        if mjesto else ""),
             "opis": opis})
         redovi.append(
@@ -537,6 +540,9 @@ def _karta_leaflet(lokacije, lang, cloud=None):
     json_podaci = json.dumps(podaci, ensure_ascii=False).replace(
         "</", "<\\/")
     return f"""<p class="meta">{i18n.t("karta_opis", lang)}</p>
+<p class="karta-opcije"><label for="karta-naziv-lokacije">
+<input type="checkbox" id="karta-naziv-lokacije">
+{i18n.t("karta_naziv_lokacije", lang)}</label></p>
 <link rel="stylesheet" href="/static/leaflet-1.9.4/leaflet.css">
 <div id="karta-leaflet" class="karta karta-siroka" role="img"
  aria-label="{e(i18n.t("karta_posluzitelja", lang))}"></div>

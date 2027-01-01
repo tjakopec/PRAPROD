@@ -499,6 +499,8 @@ PRIJEVODI = {
     "karta_posluzitelja_broj": {"hr": "poslužitelja", "en": "servers"},
     "karta_domena_broj": {"hr": "domena/poddomena",
                           "en": "domains/subdomains"},
+    "karta_naziv_lokacije": {"hr": "Naziv lokacije",
+                             "en": "Location name"},
     "karta_vidi_sve": {"hr": "Vidi sve", "en": "See all"},
     "karta_zatvori": {"hr": "Zatvori", "en": "Close"},
     "karta_manje": {"hr": "manje", "en": "fewer"},

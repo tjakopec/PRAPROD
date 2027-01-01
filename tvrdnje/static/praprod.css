@@ -207,6 +207,9 @@ background:rgba(255,255,255,.88);border:0;box-shadow:none}
 .karta-oznaka-leaflet::before{display:none}
 .karta-tocka{display:inline-block;width:.9rem;height:.9rem;border-radius:50%;
 margin:0 .25rem;vertical-align:-.1rem}
+.karta-opcije{margin:.4rem 0}
+.karta-opcije label{display:inline-flex;align-items:center;gap:.5rem;
+font-weight:700;cursor:pointer}
 .karta-legenda{color:#6b6e70;margin:.4rem 0}
 .karta-lokacije{list-style:none;margin:.4rem 0 0;padding:0}
 .karta-lokacije li{display:flex;align-items:center;gap:.4rem;padding:.3rem 0;
