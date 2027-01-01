@@ -290,3 +290,14 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   koncentracijom te HTTP/2 (ALPN) i HTTP/3 najavom (Alt-Svc /
   HTTPS zapis, metoda zapisana). Hide/show panel u Statistici
   domene, javno samo agregati i koncentracija bez naziva domena.
+
+- **Održivost i performanse (Green Web)** (ADR 0126): vrsta posla
+  pobiranja, zadano isključena; težina naslovnice iz već pobranih
+  resursa bez dodatnog dohvata, CO2 procjena po Sustainable Web
+  Design Modelu v4 (0,300 kWh/GB x 494 g CO2e/kWh, ocjena A+..F;
+  zeleni hosting 0,245 kWh/GB) uz jasnu naznaku da je procjena,
+  ne mjerenje; WebP/AVIF i WOFF2 udjeli, Brotli/Zstd/gzip
+  kompresija; zeleni hosting samo iz lokalnog Green Web
+  Foundation skupa po ASN-u (bez API poziva po domeni, bez skupa
+  „nepoznato“, nikad lažno fosilni). Šifrarnik nalaza hr/en,
+  panel u Statistici domene, javno samo agregati bez naziva domena.

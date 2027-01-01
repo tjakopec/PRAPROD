@@ -732,6 +732,7 @@ _SIFRARNICI_ANALIZA_UI = (
     ("port_type", "sifrarnik_portova"),
     ("browser_security_finding_type", "sifrarnik_preglednika"),
     ("ai_finding_type", "sifrarnik_ai"),
+    ("green_finding_type", "sifrarnik_odrzivost"),
 )
 
 

@@ -125,3 +125,10 @@ Ekstenzija `vector` se ne uklanja (koriste je i budući embeddingi).
   `crawling_domain.network_dns_checked_at`/`network_dns_error` i
   `domain_network_dns` (DNS sigurnost pošte objedinjena s IPv6,
   ASN/pružateljem, cloud sustavom i HTTP/2 + HTTP/3 najavom).
+
+## 040_odrzivost_green_web.sql
+
+- ADR 0126: `crawling.job_green_web` (zadano isključeno),
+  `crawling_domain.green_checked_at`/`green_error`, šifrarnik
+  `green_finding_type` hr/en i `domain_green_finding`
+  (s `value_num` za težinu, CO2 i udjele formata).

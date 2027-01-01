@@ -788,6 +788,13 @@ PRIJEVODI = {
                    "en": "AI and machine-reading readiness"},
     "poslovi_mrezna": {"hr": "Mrežna i DNS infrastruktura",
                        "en": "Network and DNS infrastructure"},
+    "poslovi_odrzivost": {"hr": "Održivost i performanse (Green Web)",
+                          "en": "Sustainability and performance (Green Web)"},
+    "stat_odrzivost": {"hr": "Održivost i performanse (Green Web)",
+                       "en": "Sustainability and performance (Green Web)"},
+    "sifrarnik_odrzivost": {
+        "hr": "Vrste nalaza održivosti i performansi",
+        "en": "Sustainability and performance finding types"},
     "stat_mrezna": {"hr": "Mrežna i DNS infrastruktura",
                     "en": "Network and DNS infrastructure"},
     "mrezna_nema": {

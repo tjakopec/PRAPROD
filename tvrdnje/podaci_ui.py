@@ -282,7 +282,8 @@ VRSTE = (("pobiranje", "poslovi_pobiranje", "job_crawl"),
          ("preglednik", "poslovi_preglednik",
           "job_browser_security"),
          ("ai", "poslovi_ai", "job_ai_readiness"),
-         ("mrezna", "poslovi_mrezna", "job_network_dns"))
+         ("mrezna", "poslovi_mrezna", "job_network_dns"),
+         ("odrzivost", "poslovi_odrzivost", "job_green_web"))
 
 
 def _opseg_select(ime, vrijednost, lang):
@@ -1340,6 +1341,7 @@ def _panel_statistike_domene(domena, lang):
     for naslov_kljuc, kljuc in (("stat_semantika", "semantika"),
                                 ("stat_sigurnost", "sigurnost"),
                                 ("stat_ai", "ai"),
+                                ("stat_odrzivost", "odrzivost"),
                                 ("stat_graf", "graf")):
         redovi = []
         for n in domena.get(kljuc) or []:

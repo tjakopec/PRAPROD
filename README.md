@@ -102,6 +102,7 @@ prema potrebi i trošku.
 | Sigurnost preglednika | Crvena Safe Browsing obavijest (virus) u pravom pregledniku + URLhaus lokalni popis, opseg naslovnice/sve |
 | Spremnost za AI i strojno čitanje | Upravljanje AI botovima (robots.txt, ai.txt, llms.txt), omjer sadržaja i šuma, strukturirani podaci, jezik i hreflang |
 | Mrežna i DNS infrastruktura | DNSSEC/SPF/DKIM/DMARC, IPv6, ASN/pružatelj i cloud koncentracija, HTTP/2 i HTTP/3 najava |
+| Održivost i performanse (Green Web) | Težina naslovnice, CO2 procjena po SWD v4 i ocjena A+..F, WebP/AVIF i WOFF2, Brotli/Zstd kompresija, zeleni hosting |
 
 ### Pobiranje
 
@@ -191,6 +192,14 @@ prema potrebi i trošku.
   failure), cloud sustavom te HTTP/2 (ALPN) i HTTP/3 najavom
   (Alt-Svc / HTTPS zapis). Panel u statistici domene, javno samo
   agregati i koncentracija bez naziva domena.
+- **Održivost i performanse (Green Web)** (zadano isključeno):
+  težina naslovnice i broj zahtjeva iz već pobranih resursa,
+  procjena CO2 po posjeti po Sustainable Web Design Modelu v4
+  (0,300 kWh/GB x 494 g CO2e/kWh, ocjena A+..F; procjena, ne
+  mjerenje), udio WebP/AVIF slika i WOFF2 fontova, kompresija
+  Brotli/Zstd/gzip te zeleni hosting iz lokalnog Green Web
+  Foundation skupa po ASN-u (bez skupa nepoznato). Panel u
+  statistici domene, javno samo agregati bez naziva domena.
 - **Statistika domene**: HTTP telemetrija, DNS/WHOIS, IP adrese,
   geolokacija (IP2Location), cloud sustavi (šifrarnik; origin iza
   Cloudflarea ne nagađa se) i svi nalazi vrsta poslova na jednom mjestu.

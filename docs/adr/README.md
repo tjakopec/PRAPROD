@@ -75,3 +75,7 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0120 Cosmograph fetch relativna putanja: JS fetch i bundle relativno zbog /sustav/ prefiksa (sub_filter ne prepisuje fetch), provjera da je odgovor JSON s jasnom porukom hr/en
 - 0121 Cosmograph analize grafa: klik čvora ističe veze i susjede, panel susjeda po jačini, tražilica, filtri .hr/vanjski i najmanja jačina veze, izvoz PNG/CSV/JSON, hr/en, UI po Knjizi standarda
 - 0122 DNS odgoda: prolazni DNS pad odgađa domenu na kraj reda, najviše 3 pokušaja u 15 minuta, zatim završna greška (jedina iznimka od ADR 0105, migracija 037)
+- 0123 UDP portovi: polite stopa 200 paketa/s kao pod i strop (--min-rate/--max-rate), bez ponovnog pokušaja, strop 15 min po protokolu
+- 0124 Spremnost za AI i strojno čitanje: vrsta posla zadano isključena, AI botovi (robots.txt/ai.txt/llms.txt), omjer sadržaja i šuma, strukturirani podaci, jezik/hreflang, javno agregati (migracija 038)
+- 0125 Mrežna i DNS infrastruktura: vrsta posla zadano isključena, DNS sigurnost pošte objedinjena s IPv6, ASN/pružateljem i cloud koncentracijom, HTTP/2 i HTTP/3 najava, javno agregati (migracija 039)
+- 0126 Održivost i performanse (Green Web): vrsta posla zadano isključena, težina naslovnice iz pobranih resursa, CO2 procjena po SWD v4 (0,300 kWh/GB x 494 g/kWh, ocjena A+..F, zeleni hosting 0,245), WebP/AVIF i WOFF2 udjeli, Brotli/Zstd/gzip kompresija, zeleni hosting iz lokalnog skupa po ASN-u (bez skupa nepoznato), javno agregati (migracija 040)

@@ -116,11 +116,13 @@ def test_migracija_i_sifrarnici():
     assert "WARC" not in migracija.replace("bez WARC-a", "")
     # port_type je šifrarnik skeniranja portova (migracija 033),
     # browser_security_finding_type sigurnosti preglednika (034),
-    # ai_finding_type spremnosti za AI (038)
+    # ai_finding_type spremnosti za AI (038),
+        # green_finding_type održivosti (040)
     for tablica in api.SIFRARNICI_ANALIZA:
         if tablica not in ("port_type",
                            "browser_security_finding_type",
-                           "ai_finding_type"):
+                           "ai_finding_type",
+                               "green_finding_type"):
             assert tablica in migracija
 
 

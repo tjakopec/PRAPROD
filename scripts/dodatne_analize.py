@@ -10,6 +10,12 @@
   bez aktivnog traženja ranjivosti;
 - graf poveznica (job_link_graph): čvor domena/poddomena, strelica
   poveznica iz external_link; nazivi samo u sustavu;
+- održivost i performanse / Green Web (job_green_web, ADR 0126):
+  težina naslovnice iz već pobranih resursa, procjena CO2 po
+  Sustainable Web Design Modelu v4 (javna metodologija, procjena
+  ne mjerenje), moderni formati (WebP/AVIF, WOFF2), kompresija
+  (Brotli/Zstd/gzip) i zeleni hosting iz lokalnog skupa podataka
+  ako postoji (bez API poziva po domeni, cilj 150.000 domena);
 - spremnost za AI i strojno čitanje (job_ai_readiness, ADR 0124):
   upravljanje AI botovima (robots.txt pravila za AI crawlere,
   ai.txt, llms.txt), omjer sadržaja i šuma naslovnice,
@@ -46,6 +52,8 @@ VRSTE = {
              "link_graph_error"),
     "ai": ("job_ai_readiness", "ai_readiness_checked_at",
            "ai_readiness_error"),
+    "odrzivost": ("job_green_web", "green_checked_at",
+                  "green_error"),
 }
 
 # ---------------------------------------------------------- semantika
@@ -714,6 +722,278 @@ def _obradi_ai(conn, meta, dohvat=None, razmak_s=2.0,
              n["evidence"]))
 
 
+# --------------------------------- održivost / Green Web (ADR 0126)
+# Sustainable Web Design Model v4 (javna metodologija): energija
+# 0,300 kWh/GB (podatkovni centri 0,067 + mreža 0,072 + uređaji
+# 0,161; operativno i utjelovljeno), intenzitet mreže 494 g
+# CO2e/kWh, prvi posjet bez predmemorije. Zeleni hosting poništava
+# samo operativni dio podatkovnih centara (0,055 kWh/GB), pa je
+# stopa 0,245 kWh/GB. Ocjena A+ do F prema pragovima modela
+# (g CO2e po posjeti). Procjena, ne mjerenje.
+SWD_INACICA = "SWD v4"
+SWD_KWH_PO_GB = 0.300
+SWD_KWH_PO_GB_ZELENI = 0.245
+SWD_G_CO2_PO_KWH = 494
+SWD_PRAGOVI = (("A+", 0.040), ("A", 0.079), ("B", 0.145),
+               ("C", 0.209), ("D", 0.278), ("E", 0.359))
+
+
+def co2_procjena(bajtovi, zeleni_hosting=False):
+    """(g CO2e po posjeti, ocjena A+..F) po SWD v4."""
+    stopa = SWD_KWH_PO_GB_ZELENI if zeleni_hosting else SWD_KWH_PO_GB
+    grama = (bajtovi or 0) / 1e9 * stopa * SWD_G_CO2_PO_KWH
+    ocjena = "F"
+    for slovo, prag in SWD_PRAGOVI:
+        if grama <= prag:
+            ocjena = slovo
+            break
+    return round(grama, 3), ocjena
+
+
+def _kategorija_resursa(resurs):
+    vrsta = (resurs.get("resource_type") or "").lower()
+    mime = (resurs.get("mime_type") or "").lower()
+    datoteka = (resurs.get("file_type") or "").lower().lstrip(".")
+    if vrsta == "script" or "javascript" in mime or datoteka in (
+            "js", "mjs"):
+        return "js"
+    if vrsta == "stylesheet" or mime == "text/css" or datoteka == "css":
+        return "css"
+    if vrsta == "image" or mime.startswith("image/") or datoteka in (
+            "png", "jpg", "jpeg", "gif", "webp", "avif", "svg",
+            "ico", "bmp"):
+        return "slike"
+    if vrsta == "font" or "font" in mime or datoteka in (
+            "woff", "woff2", "ttf", "otf", "eot"):
+        return "fontovi"
+    return "ostalo"
+
+
+def _je_moderna_slika(resurs):
+    mime = (resurs.get("mime_type") or "").lower()
+    datoteka = (resurs.get("file_type") or "").lower().lstrip(".")
+    return mime in ("image/webp", "image/avif") or datoteka in (
+        "webp", "avif")
+
+
+def _je_woff2(resurs):
+    mime = (resurs.get("mime_type") or "").lower()
+    datoteka = (resurs.get("file_type") or "").lower().lstrip(".")
+    return "woff2" in mime or datoteka == "woff2"
+
+
+def _kompresija(encoding):
+    e = (encoding or "").lower()
+    if "br" in e.split(","):
+        return "brotli"
+    if "zstd" in e:
+        return "zstd"
+    if "gzip" in e or "deflate" in e:
+        return "gzip"
+    if e.strip() in ("", "identity"):
+        return "bez"
+    return "nepoznata"
+
+
+def analiziraj_odrzivost(html_bajtovi=0, html_encoding=None,
+                         resursi=(), zeleni_hosting=None,
+                         pruzatelj=""):
+    """Čista analiza održivosti naslovnice: [{code, value, ...}].
+
+    resursi: [{resource_type, file_type, mime_type, bytes,
+    encoding}]. zeleni_hosting True/False/None (nepoznato se ne
+    prikazuje kao fosilni hosting).
+    """
+    nalazi = []
+
+    def dodaj(code, value="", value_num=None, evidence=None):
+        nalazi.append({"code": code, "value": str(value)[:500],
+                       "value_num": value_num,
+                       "evidence": (evidence or "")[:500] or None})
+
+    po_kategoriji = {"html": [1, int(html_bajtovi or 0)],
+                     "js": [0, 0], "css": [0, 0], "slike": [0, 0],
+                     "fontovi": [0, 0], "ostalo": [0, 0]}
+    slike = moderne = slike_b = moderne_b = 0
+    fontovi = woff2 = fontovi_b = woff2_b = 0
+    kompresije = {}
+    # HTML je tekstualni resurs za kompresiju.
+    kompresije[_kompresija(html_encoding)] = 1
+    for resurs in resursi or ():
+        bajtovi = int(resurs.get("bytes") or 0)
+        kategorija = _kategorija_resursa(resurs)
+        po_kategoriji[kategorija][0] += 1
+        po_kategoriji[kategorija][1] += bajtovi
+        if kategorija == "slike":
+            slike += 1
+            slike_b += bajtovi
+            if _je_moderna_slika(resurs):
+                moderne += 1
+                moderne_b += bajtovi
+        if kategorija == "fontovi":
+            fontovi += 1
+            fontovi_b += bajtovi
+            if _je_woff2(resurs):
+                woff2 += 1
+                woff2_b += bajtovi
+        mime = (resurs.get("mime_type") or "").lower()
+        if kategorija in ("js", "css") or mime.startswith("text/") \
+                or "json" in mime or "svg" in mime or "xml" in mime:
+            vrsta_k = _kompresija(resurs.get("encoding"))
+            kompresije[vrsta_k] = kompresije.get(vrsta_k, 0) + 1
+    ukupno_b = sum(v[1] for v in po_kategoriji.values())
+    zahtjeva = sum(v[0] for v in po_kategoriji.values())
+    dodaj("tezina-stranice", f"{ukupno_b / 1e6:.2f} MB", ukupno_b,
+          "HTML + resursi naslovnice iz pobiranja, prvi posjet")
+    dodaj("broj-zahtjeva", zahtjeva, zahtjeva,
+          "HTML + resursi naslovnice")
+    for kategorija in ("html", "js", "css", "slike", "fontovi",
+                       "ostalo"):
+        broj, bajtovi = po_kategoriji[kategorija]
+        if broj:
+            dodaj(f"resursi-{kategorija}",
+                  f"{broj} / {bajtovi / 1e6:.2f} MB", bajtovi,
+                  f"{kategorija}: {broj} resursa")
+    grama, ocjena = co2_procjena(ukupno_b, bool(zeleni_hosting))
+    dodaj("co2-procjena", f"{grama} g CO2e", grama,
+          f"{SWD_INACICA}: {ukupno_b / 1e9:.4f} GB x "
+          f"{SWD_KWH_PO_GB_ZELENI if zeleni_hosting else SWD_KWH_PO_GB}"
+          f" kWh/GB x {SWD_G_CO2_PO_KWH} g/kWh; procjena, ne mjerenje")
+    dodaj("ocjena-ugljika", ocjena,
+          evidence=f"{SWD_INACICA} digital carbon rating")
+    if ocjena == "F":
+        dodaj("tezina-velika", f"{ukupno_b / 1e6:.2f} MB", ukupno_b,
+              "teže od polovice weba po SWD v4 (ocjena F)")
+    if slike:
+        udio = round(100.0 * moderne_b / slike_b, 1) if slike_b else 0.0
+        dodaj("slike-moderni-formati",
+              f"{moderne}/{slike} slika, {udio} % bajtova", udio,
+              "WebP/AVIF udio slika naslovnice")
+        if moderne == 0:
+            dodaj("slike-bez-modernog-formata", slike, slike,
+                  "nijedna slika nije WebP/AVIF")
+    if fontovi:
+        udio = round(100.0 * woff2_b / fontovi_b, 1) if fontovi_b else 0.0
+        dodaj("fontovi-woff2",
+              f"{woff2}/{fontovi} fontova, {udio} % bajtova", udio,
+              "WOFF2 udio fontova naslovnice")
+    for vrsta_k in ("brotli", "zstd", "gzip", "bez", "nepoznata"):
+        if kompresije.get(vrsta_k):
+            dodaj(f"kompresija-{vrsta_k}", kompresije[vrsta_k],
+                  kompresije[vrsta_k],
+                  "tekstualni resursi po Content-Encoding")
+    if kompresije.get("bez") and not (
+            kompresije.get("brotli") or kompresije.get("zstd")
+            or kompresije.get("gzip")):
+        dodaj("kompresija-nema", kompresije["bez"], kompresije["bez"],
+              "nijedan tekstualni resurs nije komprimiran")
+    if zeleni_hosting:
+        dodaj("zeleni-hosting", pruzatelj or "",
+              evidence="lokalni Green Web Foundation skup, ASN")
+    elif zeleni_hosting is False:
+        dodaj("zeleni-hosting-nije-potvrdjen", pruzatelj or "",
+              evidence="pružatelj nije u lokalnom zelenom skupu")
+    else:
+        dodaj("zeleni-hosting-nepoznat", pruzatelj or "",
+              evidence="nema lokalnog Green Web skupa podataka")
+    return nalazi
+
+
+def zeleni_pruzatelji(putanja=None):
+    """{ASN: pružatelj} iz lokalnog CSV skupa; bez skupa prazno.
+
+    Skup se ne dohvaća samostalno (ADR 0105) i nema API poziva po
+    domeni (150.000 domena); čovjek ga stavlja na stroj.
+    """
+    putanja = putanja or os.environ.get(
+        "GREEN_WEB_DATASET", "/opt/praprod/green-web/providers.csv")
+    pruzatelji = {}
+    try:
+        with open(putanja, encoding="utf-8", errors="ignore") as f:
+            for redak in f:
+                dijelovi = [d.strip() for d in redak.split(",")]
+                if len(dijelovi) >= 2 and dijelovi[0].isdigit():
+                    pruzatelji[int(dijelovi[0])] = dijelovi[1]
+    except OSError:
+        pass
+    return pruzatelji
+
+
+def _obradi_odrzivost(conn, meta):
+    cd_id = meta["crawling_domain_id"]
+    stranica = conn.execute(
+        """SELECT id, html_local_path FROM page
+           WHERE crawling_domain_id = %s AND status_code = 200
+             AND html_local_path IS NOT NULL
+           ORDER BY level, id LIMIT 1""", (cd_id,)).fetchone()
+    html_bajtovi, resursi = 0, []
+    if stranica:
+        try:
+            html_bajtovi = os.path.getsize(stranica["html_local_path"])
+        except OSError:
+            html_bajtovi = 0
+        for r in conn.execute(
+                """SELECT resource_type, file_type,
+                          coalesce(detected_mime_type, mime_type)
+                              AS mime_type,
+                          coalesce(file_size_bytes,
+                                   content_length_bytes, 0) AS bytes,
+                          response_headers_jsonb
+                   FROM page_resource WHERE page_id = %s
+                     AND (status_code IS NULL OR status_code = 200)""",
+                (stranica["id"],)).fetchall():
+            zag = r["response_headers_jsonb"] or {}
+            if isinstance(zag, str):
+                try:
+                    zag = json.loads(zag)
+                except ValueError:
+                    zag = {}
+            zag = {str(k).lower(): v for k, v in zag.items()}
+            resursi.append({
+                "resource_type": r["resource_type"],
+                "file_type": r["file_type"],
+                "mime_type": r["mime_type"], "bytes": r["bytes"],
+                "encoding": zag.get("content-encoding")})
+    zaglavlja = meta.get("response_headers_jsonb") or {}
+    if isinstance(zaglavlja, str):
+        try:
+            zaglavlja = json.loads(zaglavlja)
+        except ValueError:
+            zaglavlja = {}
+    zaglavlja = {str(k).lower(): v for k, v in zaglavlja.items()}
+    # ASN iz Mrežne/DNS vrste ako je mjerena; zeleni skup lokalno.
+    zeleni, pruzatelj = None, ""
+    skup = zeleni_pruzatelji()
+    if skup:
+        red = conn.execute(
+            "SELECT asn, asn_name FROM domain_network_dns "
+            "WHERE crawling_domain_id = %s", (cd_id,)).fetchone()
+        if red and red["asn"]:
+            pruzatelj = skup.get(int(red["asn"])) or red["asn_name"] or ""
+            zeleni = int(red["asn"]) in skup
+    nalazi = analiziraj_odrzivost(
+        html_bajtovi, zaglavlja.get("content-encoding"), resursi,
+        zeleni, pruzatelj)
+    conn.execute("DELETE FROM domain_green_finding "
+                 "WHERE crawling_domain_id = %s", (cd_id,))
+    for n in nalazi:
+        tip_id = _sifrarnik_id(
+            conn, "green_finding_type", n["code"],
+            ("name_hr", "name_en"), (n["code"], n["code"]))
+        conn.execute(
+            """INSERT INTO domain_green_finding
+               (crawling_domain_id, finding_type_id, value,
+                value_num, evidence)
+               VALUES (%s,%s,%s,%s,%s)
+               ON CONFLICT (crawling_domain_id, finding_type_id, value)
+               DO UPDATE SET value_num = EXCLUDED.value_num,
+                   evidence = EXCLUDED.evidence,
+                   detected_at = CURRENT_TIMESTAMP""",
+            (cd_id, tip_id, n["value"], n.get("value_num"),
+             n["evidence"]))
+
+
+
 # ------------------------------------------------------------- worker
 def mete(conn, vrsta, limit=0):
     stupac, provjereno, _greska = VRSTE[vrsta]
@@ -869,7 +1149,8 @@ def _obradi_graf(conn, meta):
 _OBRADJIVACI = {"semantika": _obradi_semantiku,
                 "sigurnost": _obradi_sigurnost,
                 "graf": _obradi_graf,
-                "ai": _obradi_ai}
+                "ai": _obradi_ai,
+                "odrzivost": _obradi_odrzivost}
 
 
 def obradi_batch(limit=50):

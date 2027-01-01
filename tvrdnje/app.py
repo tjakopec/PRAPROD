@@ -1041,6 +1041,15 @@ JAVNI_TEKST = {
   "mrezna_http3": "HTTP/3 (QUIC) najava",
   "mrezna_asn": "Koncentracija po pružatelju (ASN)",
   "mrezna_cloud": "Koncentracija po cloud sustavu",
+  "odrzivost": "Održivost i performanse (Green Web)",
+  "odrzivost_mjereno": "Izmjereno domena",
+  "odrzivost_tezina": "Prosječna težina naslovnice (MB)",
+  "odrzivost_co2": "Prosječna procjena CO2 po posjeti (g, SWD v4)",
+  "odrzivost_ocjene": "Ocjene ugljika",
+  "odrzivost_moderne": "Prosječan udio WebP/AVIF slika (% bajtova)",
+  "odrzivost_brotli": "Koristi Brotli ili Zstd kompresiju",
+  "odrzivost_zeleni": "Zeleni hosting potvrđen",
+  "odrzivost_nepoznat": "Zeleni hosting nepoznat",
   "w3c": "W3C valjanost", "w3c_provjereno": "Provjereno stranica",
   "w3c_html": "HTML bez grešaka", "w3c_css": "CSS bez grešaka",
   "lh": "Lighthouse i WCAG",
@@ -1087,6 +1096,7 @@ JAVNI_TEKST = {
   "vrsta_preglednik": "sigurnost preglednika",
   "vrsta_ai": "spremnost za AI i strojno čitanje",
   "vrsta_mrezna": "mrežna i DNS infrastruktura",
+  "vrsta_odrzivost": "održivost i performanse (Green Web)",
   "opseg_naslovnice": "samo naslovnice", "opseg_sve": "sve stranice",
   "azurirano": "Podaci do", "bez_podataka": "Još nema dovršenog pobiranja za javni pregled.",
   "preskoci": "Preskoči na sadržaj", "vrijednost": "Broj domena",
@@ -1145,6 +1155,15 @@ JAVNI_TEKST = {
   "mrezna_http3": "HTTP/3 (QUIC) advertised",
   "mrezna_asn": "Concentration by provider (ASN)",
   "mrezna_cloud": "Concentration by cloud system",
+  "odrzivost": "Sustainability and performance (Green Web)",
+  "odrzivost_mjereno": "Domains measured",
+  "odrzivost_tezina": "Average homepage weight (MB)",
+  "odrzivost_co2": "Average estimated CO2 per visit (g, SWD v4)",
+  "odrzivost_ocjene": "Carbon ratings",
+  "odrzivost_moderne": "Average WebP/AVIF image share (% of bytes)",
+  "odrzivost_brotli": "Uses Brotli or Zstd compression",
+  "odrzivost_zeleni": "Green hosting confirmed",
+  "odrzivost_nepoznat": "Green hosting unknown",
   "w3c": "W3C validity", "w3c_provjereno": "Pages checked",
   "w3c_html": "HTML without errors", "w3c_css": "CSS without errors",
   "lh": "Lighthouse and WCAG",
@@ -1191,6 +1210,7 @@ JAVNI_TEKST = {
   "vrsta_preglednik": "browser security",
   "vrsta_ai": "AI and machine-reading readiness",
   "vrsta_mrezna": "network and DNS infrastructure",
+  "vrsta_odrzivost": "sustainability and performance (Green Web)",
   "opseg_naslovnice": "homepages only", "opseg_sve": "all pages",
   "azurirano": "Data up to", "bez_podataka": "No completed crawling for the public overview yet.",
   "preskoci": "Skip to content", "vrijednost": "Domains",
@@ -1289,7 +1309,7 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                 "job_w3c, job_post_quantum, job_semantics, "
                 "job_security_privacy, job_link_graph, "
                 "job_port_scan, job_browser_security, "
-                "job_ai_readiness, job_network_dns, "
+                "job_ai_readiness, job_network_dns, job_green_web, "
                 "screenshot_scope, lighthouse_scope, w3c_scope, "
                 "browser_security_scope FROM crawling "
                 "WHERE id=%s", (pobiranje_id,)).fetchone()
@@ -1540,6 +1560,49 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
             except Exception:
                 mrezna_st = {"mjereno": 0}
                 mrezna_asn, mrezna_cloud = {}, {}
+            # Održivost (ADR 0126): javno samo agregati.
+            try:
+                odrzivost_st = jedan(
+                    "SELECT count(DISTINCT cd.id) AS mjereno, "
+                    "avg(f.value_num) FILTER "
+                    "(WHERE t.code='tezina-stranice') AS tezina, "
+                    "avg(f.value_num) FILTER "
+                    "(WHERE t.code='co2-procjena') AS co2, "
+                    "avg(f.value_num) FILTER "
+                    "(WHERE t.code='slike-moderni-formati') "
+                    "AS moderne, "
+                    "count(DISTINCT cd.id) FILTER (WHERE t.code IN "
+                    "('kompresija-brotli','kompresija-zstd')) "
+                    "AS brotli, "
+                    "count(DISTINCT cd.id) FILTER "
+                    "(WHERE t.code='zeleni-hosting') AS zeleni, "
+                    "count(DISTINCT cd.id) FILTER "
+                    "(WHERE t.code='zeleni-hosting-nepoznat') "
+                    "AS nepoznat "
+                    "FROM crawling_domain cd "
+                    "LEFT JOIN domain_green_finding f "
+                    "ON f.crawling_domain_id = cd.id "
+                    "LEFT JOIN green_finding_type t "
+                    "ON t.id = f.finding_type_id "
+                    "WHERE cd.crawling_id=%s "
+                    "AND cd.alias_of_id IS NULL "
+                    "AND cd.green_checked_at IS NOT NULL",
+                    pobiranje_id)
+                odrzivost_ocjene = {
+                    r["value"]: r["n"] for r in svi(
+                        "SELECT f.value, count(*) AS n "
+                        "FROM domain_green_finding f "
+                        "JOIN green_finding_type t "
+                        "ON t.id = f.finding_type_id "
+                        "JOIN crawling_domain cd "
+                        "ON cd.id = f.crawling_domain_id "
+                        "WHERE cd.crawling_id=%s "
+                        "AND cd.alias_of_id IS NULL "
+                        "AND t.code='ocjena-ugljika' "
+                        "GROUP BY f.value", pobiranje_id)}
+            except Exception:
+                odrzivost_st = {"mjereno": 0}
+                odrzivost_ocjene = {}
             w3c_st = jedan(
                 "SELECT count(*) AS provjereno,"
                 " count(*) FILTER (WHERE html_errors=0) AS html_valjano,"
@@ -1580,7 +1643,8 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
         ("portovi", "job_port_scan"),
         ("preglednik", "job_browser_security"),
         ("ai", "job_ai_readiness"),
-        ("mrezna", "job_network_dns")) if pob.get(stupac)]
+        ("mrezna", "job_network_dns"),
+        ("odrzivost", "job_green_web")) if pob.get(stupac)]
     return {
         "pobiranje_meta": {"naziv": pob["name"],
                            "pocetak": datum(pob["startdate"]),
@@ -1613,6 +1677,19 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                            if ai_st["hr_udio"] is not None else None)},
         "mrezna": {**dict(mrezna_st), "asn": mrezna_asn,
                    "cloud": mrezna_cloud},
+        "odrzivost": {
+            "mjereno": odrzivost_st["mjereno"],
+            "tezina_mb": (round(odrzivost_st["tezina"] / 1e6, 2)
+                          if odrzivost_st.get("tezina") else None),
+            "co2": (round(odrzivost_st["co2"], 3)
+                    if odrzivost_st.get("co2") is not None else None),
+            "moderne": (round(odrzivost_st["moderne"], 1)
+                        if odrzivost_st.get("moderne") is not None
+                        else None),
+            "brotli": odrzivost_st.get("brotli") or 0,
+            "zeleni": odrzivost_st.get("zeleni") or 0,
+            "nepoznat": odrzivost_st.get("nepoznat") or 0,
+            "ocjene": odrzivost_ocjene},
         "w3c": {"provjereno": w3c_st["provjereno"],
                 "html_valjano": w3c_st["html_valjano"],
                 "css_valjano": w3c_st["css_valjano"]},
@@ -1968,6 +2045,41 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
             + (f'<p>{e(t["mrezna_cloud"])}:</p>'
                f'<ul>{cloud_lista}</ul>' if cloud_lista else "")
             + '</section>')
+    odrzivost = podaci.get("odrzivost") or {}
+    odrzivost_html = ""
+    if odrzivost.get("mjereno"):
+        mjereno_o = odrzivost["mjereno"]
+        ocjene_lista = "".join(
+            f'<li>{e(ocjena)}: <strong>{broj(n)}</strong> '
+            f'({pct(n, mjereno_o)} %)</li>'
+            for ocjena in ("A+", "A", "B", "C", "D", "E", "F")
+            for n in [(odrzivost.get("ocjene") or {}).get(ocjena, 0)]
+            if n)
+        prosjeci = "".join(
+            f'<li>{e(t[kljuc])}: <strong>{broj(odrzivost[polje])}'
+            f'</strong></li>'
+            for kljuc, polje in (
+                ("odrzivost_tezina", "tezina_mb"),
+                ("odrzivost_co2", "co2"),
+                ("odrzivost_moderne", "moderne"))
+            if odrzivost.get(polje) is not None)
+        udjeli = "".join(
+            f'<li>{e(t[kljuc])}: '
+            f'<strong>{broj(odrzivost.get(polje) or 0)}</strong> '
+            f'({pct(odrzivost.get(polje) or 0, mjereno_o)} %)</li>'
+            for kljuc, polje in (
+                ("odrzivost_brotli", "brotli"),
+                ("odrzivost_zeleni", "zeleni"),
+                ("odrzivost_nepoznat", "nepoznat")))
+        odrzivost_html = (
+            f'<section class="panel javni-panel">'
+            f'<h3>{e(t["odrzivost"])}</h3>'
+            f'<p>{e(t["odrzivost_mjereno"])}: '
+            f'<strong>{broj(mjereno_o)}</strong></p>'
+            f'<ul>{prosjeci}{udjeli}</ul>'
+            + (f'<p>{e(t["odrzivost_ocjene"])}:</p>'
+               f'<ul>{ocjene_lista}</ul>' if ocjene_lista else "")
+            + '</section>')
     w3c = podaci.get("w3c") or {}
     w3c_html = ""
     if w3c.get("provjereno"):
@@ -2048,7 +2160,7 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
 {_javna_tablica(t['tls'], podaci['tls'], t, t['tls_opis'])}
 {pq_html}
 {posta_html}
-{portovi_html}{preglednik_html}{ai_html}{mrezna_html}</div>
+{portovi_html}{preglednik_html}{ai_html}{mrezna_html}{odrzivost_html}</div>
 <h2 class="javni-sekcija" id="kvaliteta">{e(t['sek_kvaliteta'])}</h2>
 <section class="panel javni-panel"><h3>{e(t['lh'])}</h3>
 <p>{e(t['lh_opis'])}</p>

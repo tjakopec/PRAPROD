@@ -34,6 +34,7 @@ VRSTE_POSLOVA = {
     "preglednik": "job_browser_security",
     "ai": "job_ai_readiness",
     "mrezna": "job_network_dns",
+    "odrzivost": "job_green_web",
 }
 # Zadano pobiranje i tehnologije (jeftina lokalna analiza, ADR 0033);
 # skupe vrste vlasnik uključuje sam.
@@ -42,7 +43,7 @@ ZADANE_VRSTE = {"pobiranje": True, "embedding": False, "ocr": False,
                 "tehnologije": True, "w3c": False, "postkvantna": False,
                 "semantika": False, "sigurnost": False, "graf": False,
                 "portovi": False, "preglednik": False, "ai": False,
-                "mrezna": False}
+                "mrezna": False, "odrzivost": False}
 OPSEZI = ("naslovnice", "sve")
 
 # Broj niti pobiranja (ADR 0097): koliko domena/poddomena pobiranje
@@ -650,6 +651,14 @@ _UPITI_ZAVRSETKA = {
         "WHERE s.page_id = p.id)",
         "SELECT max(s.checked_at) FROM page_browser_security s "
         "JOIN crawling_domain cd ON cd.id = s.crawling_domain_id "
+        "WHERE cd.crawling_id = %s"),
+    # Održivost i performanse (ADR 0126): kao dodatne analize.
+    "odrzivost": (
+        "SELECT count(*) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s AND cd.status = 'done' AND "
+        "(cd.green_checked_at IS NULL OR "
+        "cd.green_checked_at < cd.enddate)",
+        "SELECT max(cd.green_checked_at) FROM crawling_domain cd "
         "WHERE cd.crawling_id = %s"),
     # Mrežna i DNS infrastruktura (ADR 0125): neprovjerena domena.
     "mrezna": (
@@ -1978,6 +1987,10 @@ SIFRARNICI_ANALIZA = {
     "ai_finding_type": ("domain_ai_finding", "finding_type_id",
                         ("category", "severity", "solution_hr",
                          "solution_en")),
+    # Šifrarnik nalaza održivosti (ADR 0126).
+    "green_finding_type": ("domain_green_finding", "finding_type_id",
+                           ("category", "severity", "solution_hr",
+                            "solution_en")),
 }
 
 
