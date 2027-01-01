@@ -85,7 +85,9 @@ h1{font-size:2rem;margin:.2rem 0 1rem}h2{margin-top:0}
 .panel{background:#fff;border-radius:18px;padding:1.6rem;box-shadow:0 2px 10px rgba(38,40,42,.08)}
 .paneli-pobiranja{display:grid;grid-template-columns:1fr;gap:1.4rem;margin-bottom:1.4rem;width:100%}
 .panel-pobiranje{display:flex;flex-direction:column;gap:.4rem;width:100%}
-.panel-zaglavlje{display:flex;justify-content:space-between;align-items:start;gap:1rem}
+.panel-zaglavlje{display:flex;align-items:baseline;gap:1rem;flex-wrap:wrap}
+.panel-opis{margin:0}
+.panel-vrijeme{margin:0 0 0 auto;text-align:right}
 .panel-zaglavlje h3{margin:0;font-size:1.35rem}
 .panel-zaglavlje a{color:#26282a;text-decoration:none}
 .panel-zaglavlje a:hover{color:#cc2229;text-decoration:underline}
@@ -111,11 +113,12 @@ h1{font-size:2rem;margin:.2rem 0 1rem}h2{margin-top:0}
 .karta-napredak-red p.meta{margin:0}
 .panel-statistika .stat-broj{font-size:1.6rem;font-weight:800;text-align:right}
 .panel-pobiranje .napredak{margin-top:.4rem}
-.panel-podnozje{border-top:1px solid #e8e9ea;padding-top:1rem;margin-top:auto;display:flex;gap:.8rem;flex-wrap:wrap;align-items:center}
-.panel-podnozje button{font-size:1.12rem;font-weight:700;padding:.85rem 1.6rem;min-height:3.5rem;border:2px solid #c9cbcc;border-radius:14px;background:#f4f4f5;color:#26282a;cursor:pointer}
-.panel-podnozje button:hover{border-color:#cc2229;color:#cc2229;filter:none}
-.panel-podnozje button.gumb-opasni{background:#fff;border-color:#cc2229;color:#cc2229}
-.panel-podnozje button.gumb-opasni:hover{background:#cc2229;color:#fff}
+.panel-akcije-red{margin-left:auto;display:flex;gap:.8rem;flex-wrap:wrap;align-items:center}
+.panel-akcije-red button{font-size:1.12rem;font-weight:700;padding:.85rem 1.6rem;min-height:3.5rem;border:2px solid #c9cbcc;border-radius:14px;background:#f4f4f5;color:#26282a;cursor:pointer}
+.panel-akcije-red button:hover{border-color:#cc2229;color:#cc2229;filter:none}
+.panel-akcije-red button.gumb-opasni{background:#fff;border-color:#cc2229;color:#cc2229}
+.panel-akcije-red button.gumb-opasni:hover{background:#cc2229;color:#fff}
+.karta-poveznica{font-weight:700}
 .vrste{margin:.2rem 0}
 .oznaka{display:inline-block;background:#fbeaea;color:#cc2229;font-weight:700;border-radius:99px;
 padding:.2rem .8rem;margin-right:.4rem;font-size:.95rem}
@@ -191,7 +194,6 @@ aside .eu-vidljivost img{min-width:0}
 footer .eu-vidljivost{max-width:760px}
 .graf{width:100%;height:auto}.svg-tekst{font-size:13px;fill:#26282a}
 .karta-panel{margin:.6rem 0}
-.karta-gumb{display:inline-block}
 .karta-zaslon{padding:1.2rem}
 .karta{width:100%;display:block}
 .karta-siroka{height:72vh;min-height:520px;border:1px solid #9aa3ab;

@@ -424,3 +424,44 @@ def test_panel_statistika_hide_show_i_raspored_visine():
                             "praprod.css"), encoding="utf-8").read()
     assert ".naslov-red{display:flex" in css
     assert ".karta-napredak-red{display:flex" in css
+
+
+def test_panel_raspored_opis_vrijeme_karta_poveznica_gumbi_desno():
+    # ADR 0102: opis desno od naziva, vrijeme desno u zaglavlju,
+    # Karta poslužitelja obična poveznica (ne gumb), Pauziraj i
+    # Završi u istom redu s kartom i napretkom, skroz desno.
+    rez = _rez([{"id": 16, "name": "Sva HR sveučilišta",
+                 "description": "opis pobiranja", "status": "active",
+                 "levels_crawling": 2,
+                 "startdate": "2026-12-31 09:21", "enddate": None,
+                 "job_crawl": True,
+                 "domene": 9, "poddomene": 449, "stranice": 9068,
+                 "dokumenti": 10, "resursi": 100, "disk_bajtova": 0,
+                 "gotove": 319, "u_redu": 15, "u_tijeku": 0,
+                 "pale": 7}])
+    hr = ui.prikazi_pobiranja({}, "hr", rez, sada="2026-12-31 10:21")
+    hr = hr[hr.index("panel-pobiranje"):]
+    # zaglavlje: naziv pa opis pa vrijeme pa status
+    assert hr.index("Sva HR sveučilišta") < hr.index("panel-opis") \
+        < hr.index("opis pobiranja") < hr.index("panel-vrijeme") \
+        < hr.index("Početak: 2026-12-31 09:21") \
+        < hr.index("s-pobiranje-active")
+    # karta je poveznica, bez klase gumba
+    assert '<a class="karta-poveznica" ' \
+        'href="/podaci/pobiranje/16/karta" target="_blank"' in hr
+    assert "karta-gumb" not in hr and "gumb-odustani" not in hr
+    # red: karta, napredak, brojevi, akcije skroz desno; bez podnožja
+    assert hr.index("karta-napredak-red") < hr.index("karta-poveznica") \
+        < hr.index('class="napredak"') < hr.index("319 gotove") \
+        < hr.index("panel-akcije-red") < hr.index("Pauziraj") \
+        < hr.index("Završi")
+    assert "panel-podnozje" not in hr
+    en = ui.prikazi_pobiranja({}, "en", rez, sada="2026-12-31 10:21")
+    en = en[en.index("panel-pobiranje"):]
+    assert "Server map" in en and "Pause" in en and "Finish" in en
+    assert en.index("panel-akcije-red") < en.index("Pause")
+    css = open(os.path.join(KORIJEN, "tvrdnje", "static",
+                            "praprod.css"), encoding="utf-8").read()
+    assert ".panel-vrijeme{margin:0 0 0 auto;text-align:right}" in css
+    assert ".panel-akcije-red{margin-left:auto" in css
+    assert ".karta-napredak-red .napredak{flex:1 1 12rem" in css

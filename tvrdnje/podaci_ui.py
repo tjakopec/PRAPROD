@@ -517,7 +517,8 @@ def _karta_posluzitelja(c, lang):
     """Panel pobiranja: poveznica na kartu u novom programu na
     sirokom zaslonu (ADR 0061); karta u uskom panelu nije bila
     vidljiva/prepoznatljiva."""
-    return (f'<p class="karta-panel"><a class="gumb-odustani karta-gumb" '
+    # Obična poveznica, ne gumb (ADR 0102).
+    return (f'<p class="karta-panel"><a class="karta-poveznica" '
             f'href="/podaci/pobiranje/{c["id"]}/karta" target="_blank" '
             f'rel="noopener">{i18n.t("karta_otvori", lang)}</a></p>')
 
@@ -603,14 +604,18 @@ def _panel_pobiranja(c, lang, sada=None):
         f'<summary>{i18n.t("vrste_poslova", lang)}</summary>'
         f'<p class="vrste">{vrste}</p></details>') if vrste else ""
     opis = f' · {e(c["description"])}' if c.get("description") else ""
+    # Raspored (ADR 0102): opis desno od naziva, podaci o vremenu
+    # desno u zaglavlju; Karta poslužitelja obična poveznica;
+    # Pauziraj/Završi u istom redu s kartom i napretkom, skroz
+    # desno, pa je linija napretka uža za prostor gumba.
     return f"""<section class="panel panel-pobiranje">
 <div class="panel-zaglavlje">
 <h3><a href="/podaci/pobiranje/{c["id"]}">{e(c["name"])}</a></h3>
+<span class="panel-opis meta">#{c["id"]}{opis}</span>
+<span class="panel-vrijeme meta">{i18n.t("podaci_pocetak", lang)}: {datum(c["startdate"], lang)} ·
+{kraj_html}</span>
 <span class="status-oznaka s-pobiranje-{e(c["status"])}">{_status(c["status"], lang)}</span>
 </div>
-<p class="meta">#{c["id"]}{opis}</p>
-<p class="meta">{i18n.t("podaci_pocetak", lang)}: {datum(c["startdate"], lang)} ·
-{kraj_html}</p>
 {vrste_html}
 <details class="statistika-panel"><summary>{i18n.t("nav_statistika", lang)}</summary>
 <div class="panel-statistika">{statistika}</div></details>
@@ -621,8 +626,8 @@ def _panel_pobiranja(c, lang, sada=None):
 <p class="meta">{broj(c["gotove"], lang)} {i18n.t("podaci_gotove", lang)} ·
 {broj(c["u_redu"], lang)} {i18n.t("podaci_u_redu", lang)} ·
 {broj(c["pale"], lang)} {i18n.t("podaci_pale", lang)} ({postotak}%)</p>
+<div class="panel-akcije-red">{akcije_pobiranja(c, lang, "/podaci")}</div>
 </div>
-<div class="panel-podnozje">{akcije_pobiranja(c, lang, "/podaci")}</div>
 </section>"""
 
 
