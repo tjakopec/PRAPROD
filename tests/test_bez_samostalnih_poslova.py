@@ -71,7 +71,10 @@ def test_ploca_greske_zavrsne_hr_en():
     assert "greške (završne)" in i18n
     assert "errors (final)" in i18n
     ploca = _kod("tvrdnje/poslovi_ploca.py")
-    assert "next_attempt_at" not in ploca
+    # Samo DNS odgoda (ADR 0122) ima sljedeći pokušaj; ostale
+    # vrste nemaju odgođeno ponavljanje (ADR 0105).
+    assert ploca.count("next_attempt_at") == \
+        ploca.count("dns_next_attempt_at")
     for stupac in ("technologies_error", "semantics_error",
                    "security_error", "link_graph_error"):
         assert stupac in ploca

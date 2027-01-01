@@ -60,9 +60,10 @@ stručnjaka ostaju u sustavu.
   ide na kraj reda, a pauzirano starije pobiranje ne blokira novije.
 - **Bez ponovnih pokušaja**: ako nešto ne uspije, ishod i razlog zapišu se
   u bazu i ide se dalje — stanje je snimka u trenutku pobiranja, a nova
-  provjera dolazi s novim pobiranjem. Jedina kontinuirana iznimka je
-  nadzor zaglavljenih poslova: posao bez napretka dulje od 20 minuta
-  zaustavlja se, razlog se zapisuje u bazu i posao se ne pokreće ponovno.
+  provjera dolazi s novim pobiranjem. Jedina iznimka je prolazni DNS pad:
+  domena se odgađa na kraj reda, najviše 3 pokušaja u 15 minuta, zatim je
+  greška završna. Nadzor zaglavljenih poslova posao bez napretka dulje od
+  20 minuta zaustavlja, razlog zapisuje u bazu i posao se ne pokreće ponovno.
 - Cijela aplikacija vezana je uz jedno globalno odabrano pobiranje
   (tvrdnje, red poslova, RAG, statistika, W3C, postkvantna spremnost…).
   Iznimke su Podaci u bazi (upravljanje svim pobiranjima), Poslužitelj,

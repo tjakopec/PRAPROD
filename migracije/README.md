@@ -102,3 +102,12 @@ Ekstenzija `vector` se ne uklanja (koriste je i budući embeddingi).
   `browser_security_finding_type` hr/en i
   `page_browser_security` (nalaz po stranici, snimka dokaza samo
   za nalaz, potvrda voditelja).
+
+## 037_dns_odgoda.sql
+
+- ADR 0122: `crawling_domain.queue_order` (sekvenca
+  `crawling_domain_queue_order_seq`, postojeći red po id-u),
+  `dns_attempts` (0–3), `dns_first_failed_at`,
+  `dns_next_attempt_at`, `dns_last_error` i indeks reda.
+  Prolazni DNS pad odgađa domenu na kraj reda, najviše
+  3 pokušaja u 15 minuta.

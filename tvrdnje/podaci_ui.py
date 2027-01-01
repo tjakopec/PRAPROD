@@ -1155,6 +1155,12 @@ def _panel_statistike_domene(domena, lang):
             ("stat_kategorija", domena.get("kategorija")),
             ("stat_prioritet", domena.get("priority")),
             ("stat_pokusaji", domena.get("attempts")),
+            ("stat_dns_pokusaji", domena.get("dns_attempts")
+             if domena.get("dns_attempts") else None),
+            ("stat_dns_prvi_pad", domena.get("dns_first_failed_at")),
+            ("stat_dns_sljedeci", domena.get("dns_next_attempt_at")
+             if domena.get("status") == "queued" else None),
+            ("stat_dns_greska", domena.get("dns_last_error")),
             ("stat_zakljucao", domena.get("locked_by")),
             ("stat_zakljucano", domena.get("locked_at")),
             ("podaci_pocetak", domena.get("startdate")),

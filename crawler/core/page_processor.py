@@ -12,7 +12,8 @@ from urllib.parse import urljoin, urlparse
 from core.resource_handler import _upisi_chunkove, process_and_save_resource
 from utils.anonimizator import anonimiziraj
 from utils.dokumenti import dekodiraj_tekst, popravi_mojibake
-from utils.dohvat import (dohvati, dohvati_s_fallbackom, sha256,
+from utils.dohvat import (dohvati, dohvati_s_fallbackom,
+                          je_prolazna_dns_greska, sha256,
                           spremi_content_addressed)
 from utils.html_tools import parse_html
 from utils.http_tools import parse_http_date
@@ -23,6 +24,18 @@ from utils.url_tools import (is_actual_subdomain, is_internal_link,
                              je_datoteka, normalize_url)
 
 _CHARSET = re.compile(rb"charset=[\"']?([\w-]+)", re.I)
+
+
+class ProlaznaDnsGreska(Exception):
+    """Prolazni DNS pad stranice: motor odgađa cijelu domenu na
+    kraj reda (ADR 0122), stranica ostaje nepobrana za sljedeći
+    pokušaj. Ostale greške dohvata završne su (ADR 0105)."""
+
+    def __init__(self, page_id, page_url, greska):
+        super().__init__(str(greska))
+        self.page_id = page_id
+        self.page_url = page_url
+        self.greska = greska
 
 
 def postavke_poddomene(ctx):
@@ -226,6 +239,12 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
             page_url, ctx["user_agent"], ctx["settings"].timeout_s,
             ctx["settings"].max_file_bytes)
     except Exception as e:
+        if je_prolazna_dns_greska(e):
+            # ADR 0122: prolazni DNS pad ne završava stranicu ni
+            # domenu; motor domenu odgađa na kraj reda (najviše
+            # 3 pokušaja u 15 minuta), pa se poddomene ne gube.
+            statistika["greske"] += 1
+            raise ProlaznaDnsGreska(page_id, page_url, e) from e
         cur.execute(
             "UPDATE page SET is_crawled = TRUE, robots_allowed = TRUE, "
             "status_code = 999, remarks = %s, timestamp = CURRENT_TIMESTAMP "

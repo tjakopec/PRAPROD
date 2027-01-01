@@ -248,7 +248,13 @@ def ekran_red(par, lang, pobiranje_id=None):
                 f'<span class="meta">#{j["id"]} · {e(j["val"])} · '
                 f'{e(j["source"] or "")}'
                 f'{"<br>" + e(j["last_error"]) if j["last_error"] else ""}'
-                f'</span></td>'
+                + (f'<br>DNS {j.get("dns_attempts")}/3'
+                   + (f' · {e(i18n.t("stat_dns_sljedeci", lang))}: '
+                      f'{e(str(j.get("dns_next_attempt_at")))}'
+                      if j.get("status") == "queued"
+                      and j.get("dns_next_attempt_at") else "")
+                   if j.get("dns_attempts") else "")
+                + f'</span></td>'
                 f'<td>{_status(j["status"], lang)}</td>'
                 f'<td>{j["stranice_gotove"]}/{j["stranice"]}</td>'
                 f'<td>{j["resursi"]}</td><td>{j["dokumenti"]}</td>'

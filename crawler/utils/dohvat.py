@@ -15,6 +15,7 @@ se nalaz „bot zaštita“ i ide se dalje.
 import gzip
 import hashlib
 import os
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -73,6 +74,48 @@ def je_bot_zastita(status, headers, sadrzaj):
             return True
     tijelo = (sadrzaj or b"")[:65536].decode("utf-8", "ignore").lower()
     return any(oznaka in tijelo for oznaka in _OZNAKE_BOT_ZASTITE)
+
+
+def je_prolazna_dns_greska(greska):
+    """Je li greška prolazni pad DNS razrješenja (ADR 0122)?
+
+    Odgađa se samo privremena nemogućnost razrješenja imena
+    (EAI_AGAIN / Temporary failure, SERVFAIL, odbijen DNS upit),
+    ne i trajno nepostojeća domena (EAI_NONAME / NXDOMAIN),
+    odbijena veza, timeout, SSL ni HTTP status. Time prolazni pad
+    resolvera ne gubi domenu i njezine poddomene, a ostale greške
+    i dalje završavaju bez ponavljanja (ADR 0105).
+    """
+    vidjene = set()
+    trenutna = greska
+    while trenutna is not None and id(trenutna) not in vidjene:
+        vidjene.add(id(trenutna))
+        if isinstance(trenutna, socket.gaierror):
+            if trenutna.errno == socket.EAI_AGAIN:
+                return True
+            tekst = str(trenutna).lower()
+            return any(oznaka in tekst for oznaka in (
+                "temporary failure in name resolution",
+                "temporary failure in name",
+                "servfail",
+                "server failure",
+                "dns query refused",
+                "name resolution timed out",
+            ))
+        sljedeca = getattr(trenutna, "reason", None)
+        if sljedeca is None:
+            sljedeca = getattr(trenutna, "__cause__", None)
+        if sljedeca is None:
+            sljedeca = getattr(trenutna, "__context__", None)
+        trenutna = sljedeca
+    tekst = str(greska).lower()
+    return any(oznaka in tekst for oznaka in (
+        "temporary failure in name resolution",
+        "temporary failure in name",
+        "servfail",
+        "dns query refused",
+        "name resolution timed out",
+    ))
 
 
 def _raspakiraj(headers, sadrzaj):

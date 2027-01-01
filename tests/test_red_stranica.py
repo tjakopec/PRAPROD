@@ -46,7 +46,10 @@ def test_migracija_red_indeksi_okidac_backfill():
 def test_ploca_i_zavrsetak_citaju_red():
     ploca = _kod("tvrdnje/poslovi_ploca.py")
     assert "FROM page_job j" in ploca
-    assert "next_attempt_at" not in ploca
+    # DNS odgoda (ADR 0122) smije imati sljedeći pokušaj;
+    # page_job/embedding odgode i dalje nema (ADR 0105).
+    assert ploca.count("next_attempt_at") == \
+        ploca.count("dns_next_attempt_at")
     assert "j.status='failed'" in ploca  # greške su završne
     assert "j.status='running'" in ploca
     assert "TEMPO_MIN" in ploca

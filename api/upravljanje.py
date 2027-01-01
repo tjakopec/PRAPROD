@@ -981,6 +981,7 @@ def list_jobs(conn, search="", status="", wave_id=None, category="", wave_id_not
         "d.domainname, cd.realurl, "
         "cd.status, cd.source, cd.priority, cd.attempts, cd.locked_by, "
         "cd.locked_at, cd.startdate, cd.enddate, cd.last_error, "
+        "cd.dns_attempts, cd.dns_next_attempt_at, cd.dns_last_error, "
         "kat.code AS kategorija, cd.is_subdomain, "
         "(SELECT count(*) FROM page p WHERE p.crawling_domain_id = cd.id) AS stranice, "
         "(SELECT count(*) FROM page p WHERE p.crawling_domain_id = cd.id "
@@ -1004,11 +1005,28 @@ def set_job_status(conn, job_id, status, actor="sustav"):
         raise ValueError(f"status se iz sučelja ne postavlja: {status}")
     with conn.cursor() as cur:
         cur.execute(
-            "UPDATE crawling_domain SET status = %s, "
+            "UPDATE crawling_domain SET "
+            # Ručni nastavak završne DNS greške resetira brojač
+            # (ADR 0122); pauzirana odgoda zadržava pokušaje.
+            "dns_attempts = CASE WHEN %s = 'queued' "
+            "AND status = 'failed' THEN 0 ELSE dns_attempts END, "
+            "dns_first_failed_at = CASE WHEN %s = 'queued' "
+            "AND status = 'failed' THEN NULL "
+            "ELSE dns_first_failed_at END, "
+            "dns_next_attempt_at = CASE WHEN %s = 'queued' "
+            "AND status = 'failed' THEN NULL "
+            "ELSE dns_next_attempt_at END, "
+            "dns_last_error = CASE WHEN %s = 'queued' "
+            "AND status = 'failed' THEN NULL ELSE dns_last_error END, "
+            "queue_order = CASE WHEN %s = 'queued' THEN nextval("
+            "'crawling_domain_queue_order_seq') ELSE queue_order END, "
+            "status = %s, "
             "locked_by = CASE WHEN %s = 'queued' THEN NULL ELSE locked_by END, "
             "locked_at = CASE WHEN %s = 'queued' THEN NULL ELSE locked_at END, "
             "last_error = CASE WHEN %s = 'queued' THEN NULL ELSE last_error END "
-            "WHERE id = %s", (status, status, status, status, job_id))
+            "WHERE id = %s",
+            (status, status, status, status, status, status,
+             status, status, status, job_id))
         _log(cur, actor, f"status:{status}", "crawling_domain", job_id)
         izmijenjeno = cur.rowcount
     conn.commit()

@@ -29,8 +29,10 @@ BFS pobiranje domena iz reda poslova u bazi. Standardna biblioteka +
   dijeli se u `text_chunk` (embedding se puni u sljedećem koraku).
 - Red poslova: `crawling_domain.status`
   (queued/running/done/failed/blocked_robots/skipped), worker uzima posao
-  s `FOR UPDATE SKIP LOCKED`; zaglavljeni `running` stariji od 6 h
-  ponovno se uzima. Poddomene otkrivene tijekom pobiranja idu u red kao
+  s `FOR UPDATE SKIP LOCKED`; zaglavljeni `running` ne preuzima se
+  (nadzor ga zaustavlja kao završnu grešku, ADR 0105). Prolazni DNS
+  pad odgađa domenu na kraj reda, najviše 3 pokušaja u 15 minuta
+  (ADR 0122), ostale greške završne su bez ponavljanja. Poddomene otkrivene tijekom pobiranja idu u red kao
   zasebni poslovi (`source='poddomena'`) i nasljeđuju od roditeljske
   domene prioritet, kategoriju, tip domene i TLD; vrste poslova,
   razine i opsezi postavljeni na pobiranju vrijede jednako za domene

@@ -520,7 +520,13 @@ def _upit_poslova(kljuc):
                 "cd.startdate, extract(epoch FROM "
                 "(coalesce(cd.enddate, now()) - cd.startdate)), "
                 "coalesce(cd.last_error, cd.remarks), cd.attempts, "
-                "cd.realurl "
+                "coalesce(cd.realurl, '') || "
+                "CASE WHEN cd.dns_attempts > 0 THEN "
+                "' · DNS ' || cd.dns_attempts || '/3' || "
+                "CASE WHEN cd.status = 'queued' AND "
+                "cd.dns_next_attempt_at IS NOT NULL THEN ' · ' || "
+                "to_char(cd.dns_next_attempt_at, "
+                "'YYYY-MM-DD HH24:MI:SS') ELSE '' END ELSE '' END "
                 "FROM crawling_domain cd " + _DOMENA +
                 "WHERE c.job_crawl AND cd.status IN "
                 "('queued','running','paused','failed')",

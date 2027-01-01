@@ -5,10 +5,11 @@ istodobno bez sudaranja. Statusi: queued -> running -> done | failed
 (blocked_robots/skipped postavlja čovjek ili buduća pravila).
 """
 import time
+from datetime import timedelta
 from urllib.parse import urlparse
 
 from config.settings import Settings
-from core.page_processor import crawl_single_page
+from core.page_processor import ProlaznaDnsGreska, crawl_single_page
 from utils.etika import USER_AGENT, EtikaPobiranja
 from utils.url_tools import normalize_url
 
@@ -19,6 +20,33 @@ NOVA_STATISTIKA = {
     "aliasi": 0,
     "greske": 0, "disk_novi_bajtovi": 0,
 }
+
+# ADR 0122: jedina iznimka od bez-ponavljanja (ADR 0105) je
+# prolazni DNS pad. Domena se odgađa na kraj reda, najviše
+# 3 pokušaja ukupno unutar 15 minuta od prvog pada; zatim je
+# greška završna. Bez beskrajnog čekanja i bez blokiranja reda.
+DNS_MAX_POKUSAJA = 3
+DNS_PROZOR = timedelta(minutes=15)
+DNS_RAZMAK = timedelta(minutes=5)
+
+
+def dns_odluka(dns_pokusaja_prije, prvi_pad, sada):
+    """Odluka nakon prolaznog DNS pada (ADR 0122).
+
+    Vraća (pokusaj, prvi_pad, rok, sljedeci_pokusaj, zavrsno).
+    Pokušaji se ciljaju na +5 i +10 minuta od prvog pada, treći
+    najkasnije na roku od 15 minuta. Ako red pokušaj pomakne
+    iza roka, pad nakon roka završan je i prije trećeg pokušaja.
+    """
+    pokusaj = min(int(dns_pokusaja_prije or 0) + 1,
+                  DNS_MAX_POKUSAJA)
+    prvi_pad = prvi_pad or sada
+    rok = prvi_pad + DNS_PROZOR
+    if pokusaj >= DNS_MAX_POKUSAJA or sada >= rok:
+        return pokusaj, prvi_pad, rok, None, True
+    cilj = prvi_pad + DNS_RAZMAK * pokusaj
+    sljedeci = min(max(cilj, sada + DNS_RAZMAK), rok)
+    return pokusaj, prvi_pad, rok, sljedeci, False
 
 
 def _spoji(settings):
@@ -113,6 +141,76 @@ def stavi_u_red(conn, domena, naziv_vala, razine, kategorija="nepoznata",
     return crawling_id, cd_id, True
 
 
+def zabiljezi_dns_pad(conn, crawling_domain_id, worker_id, greska):
+    """Zapiše prolazni DNS pad: odgoda na kraj reda ili završna
+    greška (ADR 0122). Vraća dict s ishodom za statistiku.
+
+    Prijelaz radi samo dok je posao running i u vlasništvu ovog
+    workera; pauza/otkazivanje čovjeka ili nadzor zaglavljenih
+    imaju prednost i ne prepisuju se.
+    """
+    poruka = str(greska.greska)[:1000]
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT status, locked_by, dns_attempts, "
+            "dns_first_failed_at, CURRENT_TIMESTAMP "
+            "FROM crawling_domain WHERE id = %s FOR UPDATE",
+            (crawling_domain_id,))
+        red = cur.fetchone()
+        if not red or red[0] != "running" or red[1] != worker_id:
+            conn.rollback()
+            return {"zaustavljeno": "dns_pad_prekinut"}
+        pokusaj, prvi_pad, rok, sljedeci, zavrsno = dns_odluka(
+            red[2], red[3], red[4])
+        if zavrsno:
+            cur.execute(
+                "UPDATE page SET is_crawled = TRUE, "
+                "robots_allowed = TRUE, status_code = 999, "
+                "remarks = %s, timestamp = CURRENT_TIMESTAMP "
+                "WHERE id = %s",
+                (f"Failed: {poruka[:200]}", greska.page_id))
+            cur.execute(
+                "UPDATE crawling_domain SET status = 'failed', "
+                "enddate = CURRENT_TIMESTAMP, "
+                "last_progress_at = CURRENT_TIMESTAMP, "
+                "locked_by = NULL, locked_at = NULL, "
+                "dns_attempts = %s, dns_first_failed_at = %s, "
+                "dns_next_attempt_at = NULL, dns_last_error = %s, "
+                "last_error = %s WHERE id = %s",
+                (pokusaj, prvi_pad, poruka, poruka,
+                 crawling_domain_id))
+            ishod = {"zaustavljeno": "dns_zavrsna_greska",
+                     "dns_pokusaj": pokusaj, "dns_rok": rok}
+        else:
+            cur.execute(
+                "UPDATE page SET is_crawled = FALSE, "
+                "robots_allowed = TRUE, status_code = NULL, "
+                "remarks = %s, timestamp = CURRENT_TIMESTAMP "
+                "WHERE id = %s",
+                (f"DNS temporary failure, domain deferred "
+                 f"(attempt {pokusaj}/{DNS_MAX_POKUSAJA}, ADR 0122): "
+                 f"{poruka[:160]}", greska.page_id))
+            cur.execute(
+                "UPDATE crawling_domain SET status = 'queued', "
+                "enddate = NULL, "
+                "last_progress_at = CURRENT_TIMESTAMP, "
+                "locked_by = NULL, locked_at = NULL, "
+                "dns_attempts = %s, dns_first_failed_at = %s, "
+                "dns_next_attempt_at = %s, dns_last_error = %s, "
+                "last_error = %s, "
+                "queue_order = nextval("
+                "'crawling_domain_queue_order_seq') "
+                "WHERE id = %s",
+                (pokusaj, prvi_pad, sljedeci, poruka, poruka,
+                 crawling_domain_id))
+            ishod = {"zaustavljeno": "dns_odgodeno",
+                     "dns_pokusaj": pokusaj,
+                     "dns_sljedeci_pokusaj": sljedeci,
+                     "dns_rok": rok}
+    conn.commit()
+    return ishod
+
+
 def uzmi_posao(conn, worker_id, crawling_domain_id=None,
                zastarjelo_minuta=20, crawling_id=None,
                bez_poddomena=False):
@@ -136,6 +234,10 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None,
     advisory lockom da dva workera istodobno ne probiju strop.
     Izričiti crawling_domain_id (ručni posao operatera) strop ne
     primjenjuje.
+
+    Domena odgođena zbog prolaznog DNS pada (ADR 0122) ne uzima
+    se prije dns_next_attempt_at i ide na kraj reda
+    (queue_order); ostale domene rade dalje bez čekanja.
     """
     with conn.cursor() as cur:
         if not crawling_domain_id:
@@ -146,7 +248,10 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None,
             uvjet, parametri = "cd.id = %s AND cd.status IN ('queued','failed','paused')", \
                 (crawling_domain_id,)
         else:
-            uvjet, parametri = "cd.status = 'queued'", ()
+            uvjet, parametri = (
+                "cd.status = 'queued' AND "
+                "(cd.dns_next_attempt_at IS NULL OR "
+                "cd.dns_next_attempt_at <= CURRENT_TIMESTAMP)"), ()
             if crawling_id:
                 uvjet += " AND cd.crawling_id = %s"
                 parametri += (crawling_id,)
@@ -158,7 +263,19 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None,
             "locked_at = CURRENT_TIMESTAMP, "
             "last_progress_at = CURRENT_TIMESTAMP, attempts = attempts + 1, "
             "startdate = COALESCE(cd.startdate, CURRENT_TIMESTAMP), "
-            "enddate = NULL, last_error = NULL "
+            "enddate = NULL, "
+            # Ručno pokretanje završne greške čovjekova je odluka i
+            # resetira DNS brojač; automatski DNS retry ga čuva.
+            "dns_attempts = CASE WHEN cd.status = 'failed' "
+            "THEN 0 ELSE cd.dns_attempts END, "
+            "dns_first_failed_at = CASE WHEN cd.status = 'failed' "
+            "THEN NULL ELSE cd.dns_first_failed_at END, "
+            "dns_next_attempt_at = CASE WHEN cd.status = 'failed' "
+            "THEN NULL ELSE cd.dns_next_attempt_at END, "
+            "dns_last_error = CASE WHEN cd.status = 'failed' "
+            "THEN NULL ELSE cd.dns_last_error END, "
+            "last_error = CASE WHEN cd.status <> 'failed' "
+            "AND cd.dns_attempts > 0 THEN cd.last_error ELSE NULL END "
             "WHERE cd.id = (SELECT cd2.id FROM crawling_domain cd2 "
             "JOIN crawling c2 ON c2.id = cd2.crawling_id "
             f"WHERE c2.status = 'active' AND c2.job_crawl "
@@ -171,7 +288,8 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None,
                "WHERE r.crawling_id = cd2.crawling_id "
                "AND r.status = 'running') "
                "< c2.thread_count ")
-            + "ORDER BY cd2.crawling_id, cd2.priority DESC, cd2.id "
+            + "ORDER BY cd2.crawling_id, cd2.priority DESC, "
+              "cd2.queue_order, cd2.id "
             "FOR UPDATE SKIP LOCKED LIMIT 1) "
             "RETURNING cd.id",
             (worker_id, *parametri))
@@ -275,8 +393,19 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
             cilj = cur.fetchone()
             if not cilj:
                 break
-            crawl_single_page(conn, cur, ctx, cilj[0], cilj[1], cilj[2],
-                              statistika)
+            try:
+                crawl_single_page(conn, cur, ctx, cilj[0], cilj[1],
+                                  cilj[2], statistika)
+            except ProlaznaDnsGreska as e:
+                # ADR 0122: domena ide na kraj reda ili je greška
+                # završna nakon 3 pokušaja / 15 minuta.
+                statistika.update(zabiljezi_dns_pad(
+                    conn, crawling_domain_id, settings.worker_id, e))
+                print(f"[!] DNS pad {root_domain}: "
+                      f"{statistika['zaustavljeno']} "
+                      f"(pokušaj {statistika.get('dns_pokusaj')}/"
+                      f"{DNS_MAX_POKUSAJA})", flush=True)
+                break
             # Heartbeat napretka (ADR 0073): nadzor po njemu razlikuje
             # dugo pobiranje koje radi od posla čiji je worker nestao.
             if time.monotonic() - zadnji_heartbeat >= 30:
@@ -337,6 +466,7 @@ def run_worker(max_jobs=0, crawling_domain_id=None, settings=None,
                     "UPDATE crawling_domain SET status = 'done', "
                     "enddate = CURRENT_TIMESTAMP, "
                     "last_progress_at = CURRENT_TIMESTAMP, "
+                    "dns_next_attempt_at = NULL, "
                     "locked_by = NULL, locked_at = NULL "
                     "WHERE id = %s AND locked_by = %s",
                     (cd_id, settings.worker_id))

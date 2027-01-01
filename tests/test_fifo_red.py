@@ -11,7 +11,8 @@ def _kod(putanja):
 
 def test_crawler_najstarije_pobiranje_prvo():
     kod = _kod("crawler/core/engine.py")
-    assert "ORDER BY cd2.crawling_id, cd2.priority DESC, cd2.id" in kod
+    assert "ORDER BY cd2.crawling_id, cd2.priority DESC, " in kod
+    assert "cd2.queue_order, cd2.id" in kod
     assert "ORDER BY cd2.priority DESC, cd2.id" not in kod
 
 

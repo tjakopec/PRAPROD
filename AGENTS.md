@@ -257,3 +257,10 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   veze, izvoz PNG/CSV/JSON (odabrani čvor sa susjedima, inače
   filtrirano, inače cijeli graf); hr/en, relativni fetch
   (ADR 0120), lokalno bez CDN-a.
+- **DNS odgoda** (ADR 0122): prolazni DNS pad (EAI_AGAIN/
+  Temporary failure, SERVFAIL, odbijen upit) ne završava
+  domenu nego je odgađa na kraj reda (`queue_order`,
+  `dns_next_attempt_at`), najviše 3 pokušaja u 15 minuta,
+  zatim završna greška. Jedina iznimka od ADR 0105; NXDOMAIN,
+  timeout, SSL, HTTP i ostale vrste bez ponavljanja. Pauza/
+  nacrt i čovjekova pauza/otkazivanje imaju prednost.
