@@ -715,8 +715,8 @@ def prikaz_snimke(snimka, naslov="Snimka stranice i opis dizajna"):
     """HTML panel snimke + vision opisa (hrvatski), za detalje."""
     if snimka is None:
         return (f'<div class="panel"><h2>{naslov}</h2>'
-                '<p>Još nema snimke za ovaj snapshot. Snimke se rade '
-                'dnevno nakon pobiranja (04:00).</p></div>')
+                '<p>Još nema snimke. Snimka se radi kao vrsta posla '
+                'pobiranja koje čovjek pokrene.</p></div>')
     if snimka.get("status") == "robots-zabrana":
         return (f'<div class="panel"><h2>{naslov}</h2>'
                 '<p><strong>Nije snimljeno:</strong> robots.txt zabranjuje '
@@ -804,8 +804,8 @@ def prikaz_lighthouse(audit, naslov="Lighthouse i WCAG"):
     """HTML panel Lighthouse ocjena, metrika i WCAG prekršaja."""
     if audit is None:
         return (f'<div class="panel"><h2>{naslov}</h2>'
-                '<p>Još nema Lighthouse audita za ovaj snapshot. Audit se '
-                'radi dnevno nakon snimki (04:30).</p></div>')
+                '<p>Još nema Lighthouse audita. Audit se radi kao vrsta '
+                'posla pobiranja koje čovjek pokrene.</p></div>')
     if audit.get("status") == "robots-zabrana":
         return (f'<div class="panel"><h2>{naslov}</h2>'
                 '<p><strong>Nije auditirano:</strong> robots.txt zabranjuje '
@@ -3000,8 +3000,8 @@ bez WCAG prekršaja: <strong>{lh['wcag_bez_preksaja']}</strong> domena.</p>
             sadrzaj = uvod + f"""<div class="panel"><h2>Još nema usporedbe</h2>
 <p>Za promjene trebaju najmanje <strong>dva dana pobiranja</strong> (ili dva pobiranja
 istog dana), a zasad postoji samo jedan dan: <strong>{e(dani_tekst)}</strong>
-({len(svi)} snapshotova). Dnevno pobiranje pokreće se u 03:15; nakon sljedećeg
-pobiranja ovdje će se prikazati nestale i vraćene domene, promjene sadržaja i
+({len(svi)} snapshotova). Nakon sljedećeg pobiranja koje čovjek pokrene
+ovdje će se prikazati nestale i vraćene domene, promjene sadržaja i
 semantički drift po domeni.</p>
 <p><a class="odjava" href="/pobiranje">Pregled pobiranja</a></p></div>"""
             self._posalji(self._okvir(slug, "Promjene", sadrzaj, "/promjene", sve, odg))
@@ -3177,10 +3177,10 @@ preklapati (npr. promijenjena i drift), pa zbroj kartica može biti veći od bro
 <p>Domene čiji je certifikat viđen u Certificate Transparency logovima
 (CertStream), a u našoj bazi ih još nije bilo. <strong>To nije dokaz nove
 registracije</strong> — certifikat može biti obnova ili prvi certifikat
-stare domene; što dulje pratimo, oznaka je pouzdanija. Sakupljanje je
-stalno (vlastiti CertStream poslužitelj prati CT logove), dnevni nadzor
-i izvještaj rade se cronom u 05:00. Povijest unatrag prije pokretanja
-praćenja nije obuhvaćena.</p>
+stare domene; što dulje pratimo, oznaka je pouzdanija. Sakupljanje
+nije samostalan zakazani posao (ADR 0105): radi samo kad ga čovjek
+pokrene. Povijest unatrag prije pokretanja praćenja nije
+obuhvaćena.</p>
 <div class="kartice">{kartice}</div>
 <div class="detalji">
 <div class="panel"><h2>Statistika po danu prvog viđenja</h2>

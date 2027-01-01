@@ -428,14 +428,12 @@ def _potpis_signala(nalaz):
     return hashlib.sha256(sirovo.encode("utf-8")).hexdigest()
 
 
-_model_iskljucen_do = 0
 
 
 def _model_dokazi(nalazi, timeout=90):
     """Lokalni model pise kljucni sazetak dokaza po tehnologiji,
     strogo iz signala. Vraca {ime: tekst} ili {} na gresku."""
-    global _model_iskljucen_do
-    if not nalazi or not DOKAZ_MODEL or time.time() < _model_iskljucen_do:
+    if not nalazi or not DOKAZ_MODEL:
         return {}
     ulaz = [{"name": n["name"], "version": n.get("version"),
              "confidence": n.get("confidence"),
@@ -463,9 +461,7 @@ def _model_dokazi(nalazi, timeout=90):
         return {str(k): str(v).strip()[:600]
                 for k, v in rez.items() if str(v).strip()}
     except Exception:
-        # osigurac: GPU zauzet (embedding/OCR) -> predlozak dokaza
-        # sljedecih 10 minuta, bez zastoja workera po domeni
-        _model_iskljucen_do = time.time() + 600
+        # Model nije dao dokaz: predložak dokaza, bez pauze/retryja.
         return {}
 
 
@@ -644,8 +640,8 @@ def upisi_nalaze(conn, meta, nalazi, dokazi):
             (cd_id, n["name"], n["category"], n.get("version"),
              n.get("confidence") or 100))
     conn.execute("UPDATE crawling_domain SET "
-                 "technologies_checked_at = CURRENT_TIMESTAMP "
-                 "WHERE id = %s", (cd_id,))
+                 "technologies_checked_at = CURRENT_TIMESTAMP, "
+                 "technologies_error = NULL WHERE id = %s", (cd_id,))
     return nalazi
 
 
@@ -654,25 +650,30 @@ def obradi_batch(limit=50):
     from psycopg.rows import dict_row
     obradjeno = 0
     with psycopg.connect(DB, row_factory=dict_row) as conn:
-        pripremljeni = []
         for meta in mete(conn, limit):
             if not pobiranje_obradivo(conn, meta["crawling_id"]):
                 continue
-            pripremljeni.append((meta, pripremi_nalaze(conn, meta)))
-        # jedinstveni (tehnologija, signali) za dokaz: jedan poziv
-        # lokalnog modela za cijeli batch, ostalo predmemorija/predlozak
-        jedinstveni, vidjeni = [], set()
-        for _meta, nalazi in pripremljeni:
-            for n in nalazi:
-                kljuc = (n["name"], json.dumps(n.get("signals") or []),
-                         n.get("version"))
-                if kljuc not in vidjeni:
-                    vidjeni.add(kljuc)
-                    jedinstveni.append(n)
-        dokazi = dokazi_za_nalaze(conn, jedinstveni)
-        for meta, nalazi in pripremljeni:
-            upisi_nalaze(conn, meta, nalazi, dokazi)
-            conn.commit()
+            try:
+                nalazi = pripremi_nalaze(conn, meta)
+                dokazi = dokazi_za_nalaze(conn, nalazi)
+                upisi_nalaze(conn, meta, nalazi, dokazi)
+                conn.commit()
+            except Exception as e:
+                # Završna greška ovog pobiranja (ADR 0105): zapiši i
+                # idi dalje, bez ponovnog pokušaja u sljedećem ciklusu.
+                conn.rollback()
+                try:
+                    conn.execute(
+                        "UPDATE crawling_domain SET "
+                        "technologies_checked_at = CURRENT_TIMESTAMP, "
+                        "technologies_error = %s WHERE id = %s",
+                        (str(e)[:500], meta["crawling_domain_id"]))
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                print(f"domena {meta['crawling_domain_id']}: "
+                      f"greška tehnologija zapisana: {e}", flush=True)
+                continue
             obradjeno += 1
             print(f"domena {meta['crawling_domain_id']}: "
                   f"{[n['name'] for n in nalazi]}", flush=True)

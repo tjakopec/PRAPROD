@@ -60,16 +60,15 @@ UREDSKI = {"doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods",
            "odp", "rtf"}
 SLIKE = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff",
          "ico"}
-# Prolazne greške smiju se ponoviti nakon 24 h; "ok" (i kratak tekst) i
-# "bez-teksta" završeni su rezultati i ne vrte se u krug (ADR 0042).
-PONOVI_STATUSI = ("ne-moze-renderirati", "nema-datoteke", "greska")
+# Svaki zabilježeni OCR ishod završan je za ovo pobiranje: bez
+# ponavljanja nakon 24 h i bez odgode (ADR 0105). Novo pobiranje je
+# nova provjera.
 # Vision je spori red (ADR 0086): kratak timeout, malo paralelnih
 # poziva globalno (file lock slotovi, svi procesi), kapica stranica
 # po dokumentu i osigurač nakon uzastopnih grešaka (npr. CUDA OOM).
 VISION_TIMEOUT = int(os.environ.get("OCR_VISION_TIMEOUT", "180"))
 VISION_PARALELNO = int(os.environ.get("OCR_VISION_PARALELNO", "3"))
 VISION_MAKS_STRANICA = int(os.environ.get("OCR_VISION_MAKS_STRANICA", "30"))
-_vision_brojac = {"gresaka": 0, "pauza_do": 0.0}
 _vision_brava = threading.Lock()
 
 
@@ -162,28 +161,16 @@ class _VisionSlot:
 
 
 def vision_poziv(model, png):
-    """Vision poziv uz osigurač: 3 uzastopne greške = pauza 10 min."""
-    with _vision_brava:
-        if time.time() < _vision_brojac["pauza_do"]:
-            return ""
+    """Jedan vision poziv; greška se zapisuje kao ishod, bez pauze/retryja."""
     try:
         with _VisionSlot() as slot:
             if not slot:
                 print("  vision slot zauzet, preskačem", flush=True)
                 return ""
-            tekst = ollama_ocr(model, png)
+            return ollama_ocr(model, png)
     except Exception as e:
-        with _vision_brava:
-            _vision_brojac["gresaka"] += 1
-            if _vision_brojac["gresaka"] >= 3:
-                _vision_brojac["pauza_do"] = time.time() + 600
-                _vision_brojac["gresaka"] = 0
-                print("  vision osigurač: pauza 10 min", flush=True)
         print(f"  {model} greška: {e}", flush=True)
         return ""
-    with _vision_brava:
-        _vision_brojac["gresaka"] = 0
-    return tekst
 
 
 def ocr_sve_stranice(stranice, bez_vision=False):
@@ -328,13 +315,13 @@ def trajno_nedostupno(greska):
     brojanja kao OCR greška. Razlog može biti mrežna trulež, pravo
     pristupa ili greška poslužitelja; u svakom slučaju zapisano je
     što je poslužitelj odgovorio. Mrtav host isto je završan.
-    Timeout i SSL ostaju prolazne greške s ponavljanjem.
+    Timeout i SSL također su završan ishod ovog pobiranja (ADR 0105).
     """
     if http_status_greske(greska) is not None:
         return True
     tekst = str(greska).lower()
-    # Mrtav host (npr. arhiva.fthm.hr, 174 dokumenta) neće oživjeti
-    # ponavljanjem za 24 h unutar istog pobiranja (ADR 0086).
+    # Mrtav host (npr. arhiva.fthm.hr, 174 dokumenta) završan je
+    # ishod ovog pobiranja (ADR 0086, 0105).
     return any(oznaka in tekst for oznaka in (
         "name or service not known", "nodename nor servname",
         "name resolution", "no route to host", "host is unreachable",
@@ -361,30 +348,26 @@ def svg_tekst(sadrzaj):
 
 
 def preuzmi(url):
+    """Jedan dohvat dokumenta (60 s), bez ponovnog pokušaja (ADR 0105).
+
+    Iznimka je pričuvna metoda kod neispravnog certifikata: isti
+    dokument čita se bez provjere certifikata i to se bilježi u
+    ishodu/statistici, kao kod statistike domene.
+    """
     req = urllib.request.Request(
         urllib.parse.quote(url, safe=":/?&=%#"),
         headers={"User-Agent": "PRAPROD/1.0 (vision-ocr)"})
-    zadnja = None
-    # 60 s i najviše 2 pokušaja: mrtav host je prije držao nit
-    # 3 x 300 s (ADR 0086). Trajne greške se ne ponavljaju.
-    for _ in range(2):
-        try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read()
+    except Exception as e:
+        if "CERTIFICATE_VERIFY_FAILED" in str(e):
+            import ssl
+            ctx = ssl._create_unverified_context()
+            with urllib.request.urlopen(req, timeout=60,
+                                        context=ctx) as r:
                 return r.read()
-        except Exception as e:  # npr. IncompleteRead na velikom PDF-u
-            zadnja = e
-            if trajno_nedostupno(e):
-                raise
-            if "CERTIFICATE_VERIFY_FAILED" in str(e):
-                # Kao statistika domene (ADR 0058): dokument postoji,
-                # certifikat poslužitelja je neispravan; sadržaj se
-                # samo čita, pa pričuvni dohvat bez provjere.
-                import ssl
-                ctx = ssl._create_unverified_context()
-                with urllib.request.urlopen(req, timeout=60,
-                                            context=ctx) as r:
-                    return r.read()
-    raise zadnja
+        raise
 
 
 def spremi_datoteku(sadrzaj, ext, data_dir):
@@ -406,9 +389,9 @@ def kandidati(conn, limit=0, url_like=None, slike=False,
     uvjet_datoteke = ("" if preuzmi_nedostajuce
                       else "AND pr.local_path IS NOT NULL")
     # Samo resursi pobiranja s uključenim OCR/vision (ADR 0019).
-    # Ploča poslova i automatski završetak broje isti uvjet za
-    # dokumente i slike (ADR 0048): nema gotovog teksta duljeg od
-    # praga i pokušaj nije završen/recentan.
+    # Ploča poslova broji isti uvjet za dokumente i slike: nema
+    # gotovog teksta duljeg od praga i resurs još nije pokušan.
+    # Zabilježena greška završna je za ovo pobiranje (ADR 0105).
     sql = (f"SELECT pr.id, pr.resource_url, pr.local_path, pr.mime_type, "
            f"pr.is_document, pr.content_hash_sha256, pr.status_code "
            f"FROM page_resource pr "
@@ -418,10 +401,7 @@ def kandidati(conn, limit=0, url_like=None, slike=False,
            "AND NOT EXISTS (SELECT 1 FROM document_text dt "
            "WHERE dt.page_resource_id = pr.id AND dt.status = 'done' "
            "AND coalesce(dt.char_count, 0) > %s) "
-           "AND (pr.ocr_checked_at IS NULL OR "
-           "(pr.ocr_status IN ('ne-moze-renderirati','nema-datoteke',"
-           "'greska') AND pr.ocr_checked_at < "
-           "now() - interval '24 hours')) ")
+           "AND pr.ocr_checked_at IS NULL ")
     parametri = [MIN_ZNAKOVA]
     if url_like:
         sql += "AND pr.resource_url ILIKE %s "
@@ -513,7 +493,7 @@ def zabiljezi_tip_dokumenta(conn, pr_id, mime):
 
 
 def oznaci_pokusaj(conn, pr_id, status, greska=None, status_code=None):
-    """Zabilježi OCR pokušaj: red, tempo ploče i ponavljanje (ADR 0042).
+    """Zabilježi završan OCR ishod: red i tempo ploče (ADR 0105).
 
     HTTP status greške zapisuje se na resurs (ADR 0088): status je
     nalaz pobiranja (mrežna trulež / pravo pristupa / greška

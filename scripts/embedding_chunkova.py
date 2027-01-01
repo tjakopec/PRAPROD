@@ -87,23 +87,6 @@ def _hash(tekst):
     return hashlib.sha256(tekst.encode()).digest()
 
 
-def _oporavi_zaglavljene(conn):
-    """Running bez heartbeat-a 20 min vraca u red (ADR 0093)."""
-    with conn.cursor() as cur:
-        cur.execute(
-            "UPDATE embedding_job SET "
-            "status = CASE WHEN attempts >= 3 THEN 'failed' "
-            "ELSE 'queued' END, "
-            "next_attempt_at = now(), heartbeat_at = NULL, "
-            "last_error = 'worker bez heartbeat-a 20 minuta', "
-            "updated_at = now() "
-            "WHERE status = 'running' AND heartbeat_at < "
-            "now() - interval '20 minutes'")
-        oporavljeno = cur.rowcount
-    conn.commit()
-    return oporavljeno
-
-
 def _preuzmi(conn, val_id, limit):
     """Preuzima stranicu poslova FIFO; pauza/nacrt se ne diraju."""
     with conn.cursor() as cur:
@@ -113,7 +96,7 @@ def _preuzmi(conn, val_id, limit):
             "FROM embedding_job j "
             "JOIN crawling c ON c.id = j.crawling_id "
             "JOIN text_chunk tc ON tc.id = j.text_chunk_id "
-            "WHERE j.status = 'queued' AND j.next_attempt_at <= now() "
+            "WHERE j.status = 'queued' "
             "AND tc.embedding IS NULL AND c.job_embedding "
             "AND c.status NOT IN ('paused','draft') "
             "AND (%s::int IS NULL OR j.crawling_id = %s) "
@@ -157,32 +140,23 @@ def _zavrsi(conn, upis, job_ids):
                 "UPDATE text_chunk SET embedding = %s::vector, "
                 "embedding_model = %s WHERE id = %s", upis)
         if job_ids:
-            cur.execute("DELETE FROM embedding_job WHERE id = ANY(%s)",
+            cur.execute("DELETE FROM embedding_job WHERE id = ANY(%s) "
+                        "AND status = 'running'",
                         (list(job_ids),))
     conn.commit()
 
 
-def _odgodi(conn, job_ids, greska, sekundi=60, broji_pokusaj=False):
-    """Prolazna greška backenda: posao se vraća, ne visi running."""
+def _zavrsi_greskom(conn, job_ids, greska):
+    """Greška je odmah završna, bez odgode/ponovnog pokušaja (ADR 0105)."""
     if not job_ids:
         return
     with conn.cursor() as cur:
         cur.execute(
-            "UPDATE embedding_job SET "
-            "status = CASE WHEN %s AND attempts >= 3 THEN 'failed' "
-            "ELSE 'queued' END, "
-            "attempts = CASE WHEN %s THEN attempts "
-            "ELSE greatest(attempts - 1, 0) END, "
-            "next_attempt_at = now() + CASE "
-            "WHEN %s AND attempts >= 3 THEN interval '0 seconds' "
-            "WHEN %s AND attempts = 2 THEN interval '6 hours' "
-            "WHEN %s THEN interval '1 hour' "
-            "ELSE (%s * interval '1 second') END, "
+            "UPDATE embedding_job SET status = 'failed', "
             "heartbeat_at = NULL, last_error = left(%s, 500), "
-            "updated_at = now() WHERE id = ANY(%s)",
-            (broji_pokusaj, broji_pokusaj, broji_pokusaj,
-             broji_pokusaj, broji_pokusaj, sekundi, str(greska),
-             list(job_ids)))
+            "updated_at = now() WHERE id = ANY(%s) "
+            "AND status = 'running'",
+            (str(greska), list(job_ids)))
     conn.commit()
 
 
@@ -217,7 +191,6 @@ def obradjuj(conn, val_id=None, limit=0, batch=8, embed=None,
     """Puni embedding chunkovima iz reda; vraca statistiku."""
     statistika = {"kandidata": 0, "upisano": 0, "kopirano": 0,
                   "jedinstvenih": 0, "greske": 0}
-    _oporavi_zaglavljene(conn)
     preostalo = limit
     while True:
         velicina = stranica if not limit else min(stranica, preostalo)
@@ -233,7 +206,7 @@ def obradjuj(conn, val_id=None, limit=0, batch=8, embed=None,
             postojeci = _postojece_vektore(conn, set(hashevi))
         except Exception as e:
             conn.rollback()
-            _odgodi(conn, job_ids, e)
+            _zavrsi_greskom(conn, job_ids, e)
             statistika["greske"] += len(redovi)
             print(f"[-] deduplikacija stranice: {e}", flush=True)
             break
@@ -256,13 +229,12 @@ def obradjuj(conn, val_id=None, limit=0, batch=8, embed=None,
             try:
                 vektori = _embedaj(tekstovi, batch, workera, embed)
             except Exception as e:
-                # Vec kopirani vektori se ipak upisuju; ostatak se
-                # vraca u red s kratkom odgodom i pokusaj se ne broji
-                # jer je uzrok backend/infrastruktura, ne chunk.
+                # Vec kopirani vektori se ipak upisuju; ostatak je
+                # završna greška ovog pobiranja (ADR 0105).
                 _zavrsi(conn, upis, gotovi_jobovi)
                 statistika["kopirano"] += kopirano
                 statistika["upisano"] += len(upis)
-                _odgodi(conn, [r[0] for r, _ in cekaju], e)
+                _zavrsi_greskom(conn, [r[0] for r, _ in cekaju], e)
                 statistika["greske"] += len(cekaju)
                 print(f"[-] embedding stranice: {e}", flush=True)
                 break
@@ -278,10 +250,8 @@ def obradjuj(conn, val_id=None, limit=0, batch=8, embed=None,
             gotovi_jobovi.append(red[0])
         _zavrsi(conn, upis, gotovi_jobovi)
         if neispravni:
-            # Neispravan vektor je greska sadrzaja/modela za taj chunk:
-            # odgoda raste s pokusajima, nakon treceg je zavrsna.
-            _odgodi(conn, neispravni, "neispravan vektor embeddinga",
-                    sekundi=3600, broji_pokusaj=True)
+            _zavrsi_greskom(conn, neispravni,
+                            "neispravan vektor embeddinga")
         statistika["kopirano"] += kopirano
         statistika["upisano"] += len(upis)
         print(f"    embedding {statistika['upisano']} "

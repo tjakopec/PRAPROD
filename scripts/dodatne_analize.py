@@ -30,9 +30,12 @@ DB = os.environ.get("DATABASE_URL",
                     "dbname=praprod_db user=praprod host=127.0.0.1")
 
 VRSTE = {
-    "semantika": ("job_semantics", "semantics_checked_at"),
-    "sigurnost": ("job_security_privacy", "security_checked_at"),
-    "graf": ("job_link_graph", "link_graph_checked_at"),
+    "semantika": ("job_semantics", "semantics_checked_at",
+                  "semantics_error"),
+    "sigurnost": ("job_security_privacy", "security_checked_at",
+                  "security_error"),
+    "graf": ("job_link_graph", "link_graph_checked_at",
+             "link_graph_error"),
 }
 
 # ---------------------------------------------------------- semantika
@@ -323,7 +326,7 @@ def agregiraj_bridove(poveznice, source_host=""):
 
 # ------------------------------------------------------------- worker
 def mete(conn, vrsta, limit=0):
-    stupac, provjereno = VRSTE[vrsta]
+    stupac, provjereno, _greska = VRSTE[vrsta]
     sql = f"""SELECT cd.id AS crawling_domain_id, cd.crawling_id,
                     cd.realurl, cd.response_headers_jsonb
              FROM crawling_domain cd
@@ -483,21 +486,33 @@ def obradi_batch(limit=50):
     from psycopg.rows import dict_row
     obradjeno = 0
     with psycopg.connect(DB, row_factory=dict_row) as conn:
-        for vrsta, (_stupac, provjereno) in VRSTE.items():
+        for vrsta, (_stupac, provjereno, stupac_greske) in VRSTE.items():
             for meta in mete(conn, vrsta, limit):
                 try:
                     _OBRADJIVACI[vrsta](conn, meta)
                     conn.execute(
                         f"UPDATE crawling_domain SET {provjereno} = "
-                        "CURRENT_TIMESTAMP WHERE id = %s",
+                        f"CURRENT_TIMESTAMP, {stupac_greske} = NULL "
+                        "WHERE id = %s",
                         (meta["crawling_domain_id"],))
                     conn.commit()
                     obradjeno += 1
-                except Exception as e:  # jedna domena ne ruši worker
+                except Exception as e:
+                    # Završna greška ovog pobiranja (ADR 0105).
                     conn.rollback()
+                    try:
+                        conn.execute(
+                            f"UPDATE crawling_domain SET {provjereno} = "
+                            f"CURRENT_TIMESTAMP, {stupac_greske} = %s "
+                            "WHERE id = %s",
+                            (str(e)[:500],
+                             meta["crawling_domain_id"]))
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
                     print(f"{vrsta} domena "
-                          f"{meta['crawling_domain_id']}: greška {e}",
-                          flush=True)
+                          f"{meta['crawling_domain_id']}: "
+                          f"greška zapisana: {e}", flush=True)
     return obradjeno
 
 

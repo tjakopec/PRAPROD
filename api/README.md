@@ -46,11 +46,11 @@ Tablica `server_metric` (migracija 002) čuva povijest mjerenja ffosaija:
 disk po particijama i direktorijima pobiranja, CPU/RAM/swap, obje GPU
 (iskorištenost, VRAM, temperatura, snaga), učitani/dostupni modeli
 Ollama/vLLM, aktivni AI zahtjevi (vLLM metrike), servisi, cron poslovi,
-uptime, mreža. Mjerenje radi `scripts/mjerenje_servera.py` (cron, npr.
-svakih 5 min; tolerantno na nedostupne izvore, bez tajni), a voditelj
-ga na ekranu Poslužitelj može pokrenuti odmah gumbom „Izmjeri sada“
-(ADR 0064).
+uptime, mreža. Mjerenje radi `scripts/mjerenje_servera.py` ručnim
+pokretanjem (ADR 0105: bez cron zakazivanja; tolerantno na
+nedostupne izvore, bez tajni), a voditelj ga na ekranu Poslužitelj
+može pokrenuti odmah gumbom „Izmjeri sada“ (ADR 0064).
 
-API: `spremi_mjerenje_servera` (upis + audit, cron i gumb),
+API: `spremi_mjerenje_servera` (upis + audit, ručna skripta i gumb),
 `latest_server_metric` (uživo), `list_server_metrics` (povijest za
 grafove, filter hostname/od/do + pagination).

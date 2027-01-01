@@ -1,4 +1,4 @@
-"""Red snimki/Lighthousea: završna greška i skala (ADR 0092)."""
+"""Red snimki/Lighthousea: završna greška i skala (ADR 0092, 0105)."""
 import importlib.util
 import os
 
@@ -18,19 +18,19 @@ def _kod(put):
         return f.read()
 
 
-def test_odgoda_i_zavrsna_greska():
-    red = _modul()
-    assert red.odgoda_sati(1) == 1
-    assert red.odgoda_sati(2) == 6
-    assert red.odgoda_sati(3) is None  # 3. pokušaj = završno failed
-    assert red.odgoda_sati(9) is None
+def test_greska_je_odmah_zavrsna_bez_odgode():
+    # ADR 0105: nema odgode ni ponovnog pokušaja.
+    kod = _kod("scripts/red_stranica.py")
+    assert "odgoda" not in kod.replace("bez odgode", "")
+    assert "next_attempt_at" not in kod
+    assert "status='failed'" in kod
 
 
 def test_preuzimanje_skip_locked_fifo_heartbeat():
     kod = _kod("scripts/red_stranica.py")
     assert "FOR UPDATE OF j2 SKIP LOCKED" in kod
     assert "ORDER BY j2.crawling_id, j2.page_id" in kod  # FIFO
-    assert "heartbeat_at < now() - interval '20 minutes'" in kod
+    assert "j2.status='queued'" in kod  # running ne preuzima se
     assert "c.status NOT IN ('paused','draft')" in kod
 
 
@@ -46,7 +46,8 @@ def test_migracija_red_indeksi_okidac_backfill():
 def test_ploca_i_zavrsetak_citaju_red():
     ploca = _kod("tvrdnje/poslovi_ploca.py")
     assert "FROM page_job j" in ploca
-    assert "j.next_attempt_at <= now()" in ploca  # ceka = spremno sada
+    assert "next_attempt_at" not in ploca
+    assert "j.status='failed'" in ploca  # greške su završne
     assert "j.status='running'" in ploca
     assert "TEMPO_MIN" in ploca
     api = _kod("api/upravljanje.py")

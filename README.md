@@ -40,18 +40,19 @@ kontinuiteta, uz lokalnu analizu velikim jezičnim modelima.
   Selthofer vizualno, Hocenski tehničko/autorska prava, Volner povijest,
   Dukić statistika, Jakopec pilot); svaka tvrdnja s dokazom, otprilike svaka
   četvrta namjerno upitna (oznaka samo na poslužitelju)
-- `scripts/snapshot.py` — dnevni snapshot uzorka (cron 03:15)
+- `scripts/snapshot.py` — snapshot uzorka, samo ručno pokretanje
+  (ADR 0105: bez samostalnih zakazanih poslova)
 - `scripts/snimke.py` — snimke naslovnica (headless Chromium/Playwright,
   1280×800 JPEG, datoteke u `SNIMKE_DIR`, zapis i hash u tablici
   `praprod_snimka`) i vision opis dizajna na hrvatskom lokalnim modelom na
-  Ollami (zadano `gemma4:31b`, pričuva `qwen3-vl:8b`); cron 04:00, nakon
-  snapshota. Domene kojima `robots.txt` zabranjuje pobiranje ne snimaju se.
+  Ollami (zadano `gemma4:31b`, pričuva `qwen3-vl:8b`); vrsta posla
+  pobiranja. Domene kojima `robots.txt` zabranjuje pobiranje ne snimaju se.
 - `scripts/lighthouse.py` — Lighthouse audit naslovnica (Node LTS u
   `/opt/praprod/node`, paket u `/opt/praprod/lighthouse`, Chromium iz
   Playwright instalacije preko `CHROME_PATH`): ocjene performance /
   accessibility / best-practices / SEO, metrike LCP/CLS/TBT/FCP/SI/TTI i
   WCAG prekršaji iz axe audita u tablici `praprod_lighthouse` vezanoj uz
-  snapshot; cron 04:30, nakon snimki. Robots-zabrana se poštuje (samo
+  snapshot; vrsta posla pobiranja. Robots-zabrana se poštuje (samo
   zapis, bez audita). U informacijskom sustavu: panel u detalju Pobiranja,
   prosjeci/najbolji/najgori u Statistici pobiranja i filtar najmanje
   Lighthouse ocjene u popisu Pobiranja.
@@ -59,7 +60,8 @@ kontinuiteta, uz lokalnu analizu velikim jezičnim modelima.
   Transparency logova preko vlastitog CertStream poslužitelja na ffosaiju
   (certstream-server-rust, samo localhost, SSE tok filtriran na "hr";
   crt.sh upit za cijeli .hr vraća 502/timeout, provjereno 2026-12-29).
-  Sakupljač radi stalno (systemd), dnevni nadzor/izvještaj cron 05:00;
+  Sakupljač radi samo ručnim pokretanjem (ADR 0105 ukida stalno
+  sakupljanje i dnevni cron izvještaj);
   deduplikacija na registrabilnu domenu i SHA-256 otisak certifikata,
   oznaka domena iz uzorka, tablice `praprod_nova_domena`,
   `praprod_ct_certifikat` i `praprod_ct_dohvat`. "Nova" znači prvi put

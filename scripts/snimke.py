@@ -24,7 +24,7 @@ Okruženje: DATABASE_URL, OLLAMA_URL (zadano http://127.0.0.1:11434),
 VISION_MODEL (zadano gemma4:31b), VISION_MODEL_PRICUVA (zadano
 qwen3-vl:8b), SNIMKE_DIR (zadano /opt/praprod/snimke).
 Idempotentno: snapshot koji već ima uspješnu snimku s opisom preskače se
-(osim uz --ponovno); snimka bez opisa dobiva opis u sljedećem prolazu.
+(osim uz ručni --ponovno); greška je završna za pobiranje (ADR 0105).
 """
 import argparse, base64, hashlib, io, json, os, re, sys, time, urllib.request
 from datetime import datetime, timezone
@@ -233,7 +233,7 @@ def _snimi_mete(conn, mete, dan, broj):
             if not pobiranje_obradivo(conn, r["crawling_id"]):
                 # Pauza usred batcha: posao natrag u red bez kazne.
                 conn.execute("UPDATE page_job SET status='queued', "
-                             "attempts=attempts-1, next_attempt_at=now() "
+                             "attempts=attempts-1 "
                              "WHERE id=%s", (r["job_id"],))
                 conn.commit()
                 print(f"preskačem {r['url']}: pobiranje pauzirano, "

@@ -353,7 +353,7 @@ PRIJEVODI = {
     "poslovi_pobiranje": {"hr": "Pobiranje domena", "en": "Domain crawling"},
     "poslovi_embedding": {"hr": "Embedding chunkova", "en": "Chunk embedding"},
     "poslovi_ocr": {"hr": "OCR/vision dokumenata i slika", "en": "Document and image OCR/vision"},
-    "poslovi_greske": {"hr": "greške (odgođeno ponavljanje)", "en": "errors (deferred retry)"},
+    "poslovi_greske": {"hr": "greške (završne)", "en": "errors (final)"},
     "poslovi_snimke": {"hr": "Snimke naslovnica", "en": "Homepage screenshots"},
     "poslovi_lighthouse": {"hr": "Lighthouse/WCAG", "en": "Lighthouse/WCAG"},
     "poslovi_tehnologije": {"hr": "Tehnologije", "en": "Technologies"},

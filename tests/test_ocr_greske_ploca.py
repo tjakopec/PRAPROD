@@ -16,8 +16,7 @@ class LazniKursor:
 
 def test_ploca_ocr_broji_dokumente_slike_i_greske():
     # Ploča mora brojiti isti skup kao worker (dokumenti i slike) i
-    # zasebno svježe greške; prije je brojila samo dokumente pa je
-    # pokazivala 0 dok je pobiranje ostajalo aktivno (ADR 0048).
+    # zasebno završne greške (ADR 0048, 0105).
     cur = LazniKursor()
     vrste = pp._vrste_za_status(cur, "active", wave_id=14)
     ocr = [v for v in vrste if v["kljuc"] == "ocr"][0]
@@ -27,7 +26,8 @@ def test_ploca_ocr_broji_dokumente_slike_i_greske():
     for sql in ocr_upiti:
         assert "image/%%" in sql
         assert "pr.is_document AND" not in sql
-    assert any("pr.ocr_checked_at >= " in sql for sql in ocr_upiti)
+    assert any("pr.ocr_status IN" in sql for sql in ocr_upiti)
+    assert not any("24 hours" in sql for sql in ocr_upiti)
 
 
 def test_panel_prikazuje_ocr_greske_hr_en():
@@ -35,8 +35,8 @@ def test_panel_prikazuje_ocr_greske_hr_en():
               "procjena_sati": 0.0, "greske": 30}]
     for lang, naziv, greske in (
             ("hr", "OCR/vision dokumenata i slika",
-             "greške (odgođeno ponavljanje): 30"),
+             "greške (završne): 30"),
             ("en", "Document and image OCR/vision",
-             "errors (deferred retry): 30")):
+             "errors (final): 30")):
         html = pp.panel(lang, vrste, [])
         assert naziv in html and greske in html

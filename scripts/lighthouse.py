@@ -29,7 +29,7 @@ LIGHTHOUSE_CLI (zadano /opt/praprod/lighthouse/node_modules/lighthouse/
 cli/index.js), CHROME_PATH (zadano najnoviji Chromium iz
 /opt/praprod/ms-playwright).
 Idempotentno: snapshot koji već ima uspješan audit preskače se
-(osim uz --ponovno); neuspjeli audit ponavlja se u sljedećem prolazu.
+(osim uz ručni --ponovno); greška je završna za pobiranje (ADR 0105).
 """
 import argparse, glob, json, os, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
@@ -276,7 +276,7 @@ def _obradi_mete(conn, mete, timeout, broj):
     for r in mete:
         if not pobiranje_obradivo(conn, r["crawling_id"]):
             conn.execute("UPDATE page_job SET status='queued', "
-                         "attempts=attempts-1, next_attempt_at=now() "
+                         "attempts=attempts-1 "
                          "WHERE id=%s", (r["job_id"],))
             conn.commit()
             print(f"preskačem {r['url']}: pobiranje pauzirano, "

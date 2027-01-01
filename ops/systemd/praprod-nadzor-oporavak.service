@@ -1,5 +1,5 @@
 [Unit]
-Description=PRAPROD nadzor i samostalni oporavak (zaglavljeni poslovi i pali servisi, ADR 0073)
+Description=PRAPROD nadzor zaglavljenih poslova (zaustavlja i zapisuje razlog, bez ponovnog pokušaja, ADR 0105)
 After=network-online.target postgresql.service
 Wants=network-online.target
 

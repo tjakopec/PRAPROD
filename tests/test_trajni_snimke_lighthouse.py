@@ -31,7 +31,7 @@ def test_trajni_krug_spava_na_praznom_i_nastavlja_na_punom_batchu():
         assert spavanja == [7], ime  # pun batch ne spava
 
 
-def test_mete_pauza_vrsta_opseg_i_odgoda_greske():
+def test_mete_pauza_vrsta_opseg_i_zavrsna_greska():
     snimke = _kod("snimke")
     assert "job_screenshots" in open(os.path.join(KORIJEN,"scripts","red_stranica.py")).read()
     assert "screenshot_scope" in open(os.path.join(KORIJEN,"scripts","red_stranica.py")).read()

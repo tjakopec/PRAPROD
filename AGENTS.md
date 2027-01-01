@@ -56,8 +56,8 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   MIME tip + čime se obrađuje) kao „čeka podršku“. Zatim se podrška
   instalira/dodaje na ffosaiju reproducibilno (ops skripta, bez
   tajni), upisuje se obrađivač i status „podržan“, dodaje testni
-  uzorak i pali dokumenti tog tipa vraćaju se u red da sljedeći put
-  prođu. Ako format stvarno ne može proći (šifriran, oštećen,
+  uzorak; pali dokumenti tog tipa prolaze tek s novim pobiranjem
+  (ADR 0105, bez ponovnog pokušaja u istom pobiranju). Ako format stvarno ne može proći (šifriran, oštećen,
   vlasnički bez čitača), razlog se zapiše hr/en u šifrarnik i status
   je „nepodržan“, bez vrtenja u krug ponavljanja.
 - **HTTP status dokumenta** (ADR 0088): dokument koji je povezan, a
@@ -71,10 +71,10 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   (robots.txt + razmak vrijede); interaktivna provjera
   (CAPTCHA/Turnstile) ne rješava se automatski — nalaz se zapiše
   i ide se dalje.
-- **Snimke/Lighthouse red** (ADR 0092): posao po stranici u `page_job`,
-  najviše 3 pokušaja (odgoda 1 h, 6 h), zatim završna greška s
-  razlogom — ništa ne visi zauvijek u redu ni ne blokira završetak
-  pobiranja. Cilj je kompletna .hr domena (cca 150.000 domena).
+- **Snimke/Lighthouse red** (ADR 0092, 0105): posao po stranici u
+  `page_job`, jedan pokušaj; greška je odmah završna s razlogom,
+  bez odgode i ponavljanja. Cilj je kompletna .hr domena
+  (cca 150.000 domena).
 - **Embedding red** (ADR 0093): posao po chunku u `embedding_job`,
   deduplikacija samo za hashove preuzete stranice (hash indeks), bez
   prolaza kroz cijelu tablicu chunkova u ciklusu; mali red ne čeka
@@ -141,3 +141,18 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   vrsti“ na ploči hide/show imaju samo vrste s više od 0 poslova
   (čeka + u tijeku); vrsta s greškama i odabrana vrsta ostaju
   vidljive, glavna tablica vrsta ne mijenja se.
+
+- **Bez samostalnih poslova i retryja** (ADR 0105, odluka vlasnika
+  2027-01-01): nema zakazanih samostalnih provjera sustava ni
+  odgode ponovnog pokušaja ni u jednoj vrsti posla. Čovjek
+  upravlja svim poslovima kroz pobiranje; greška se zapiše u bazu
+  kao završan ishod i ide se dalje, ponovna provjera ide s novim
+  pobiranjem. Jedina kontinuirana iznimka je nadzor zaglavljenih
+  poslova (20 min bez napretka): zaustavlja posao, zapisuje razlog
+  da je bio zaglavljen i prekinut, bez ponovnog pokušaja; ljudi u
+  analizi odlučuju dalje. Ukinuti: CT/CertStream stalno
+  sakupljanje, cron mjerenja poslužitelja, dnevni CT izvještaj,
+  dnevni snapshot, automatski završetak pobiranja i automatsko
+  brisanje datoteka (ručne skripte ostaju). Workeri vrsta poslova,
+  upravljač opterećenja, systemd restart workera i sinkronizacija
+  repozitorija infrastruktura su, ne samostalne provjere podataka.

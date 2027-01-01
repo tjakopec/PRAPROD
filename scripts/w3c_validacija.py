@@ -124,10 +124,36 @@ def obradi_stranice(conn, stranice, obradivo=None):
             if os.path.isfile(local_path):
                 css_po_stranici[page_id].append((resource_url, local_path))
 
-    verzija, html_poruke = pokreni_vnu([s[1] for s in stranice])
-    css_datoteke = sorted({lp for popis in css_po_stranici.values()
-                           for _, lp in popis})
-    _, css_poruke = pokreni_vnu(css_datoteke, css=True)
+    try:
+        verzija, html_poruke = pokreni_vnu([s[1] for s in stranice])
+        css_datoteke = sorted({lp for popis in css_po_stranici.values()
+                               for _, lp in popis})
+        _, css_poruke = pokreni_vnu(css_datoteke, css=True)
+    except Exception as greska:
+        # Validator nije uspio: završna greška svake stranice batcha,
+        # bez ponovnog pokušaja u ovom pobiranju (ADR 0105).
+        obradjeno = 0
+        for page_id, _putanja, crawling_id in stranice:
+            if obradivo is not None and not obradivo(crawling_id):
+                continue
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "INSERT INTO page_w3c_result (page_id, tool, "
+                        "tool_version, html_valid, css_valid, error, "
+                        "checked_at) VALUES (%s,'vnu','',NULL,NULL,%s,"
+                        "CURRENT_TIMESTAMP) "
+                        "ON CONFLICT (page_id, tool, tool_version) "
+                        "DO UPDATE SET error=EXCLUDED.error, "
+                        "checked_at=CURRENT_TIMESTAMP",
+                        (page_id, cisti_tekst(str(greska)[:500])))
+                conn.commit()
+                obradjeno += 1
+            except Exception:
+                conn.rollback()
+        return {"stranice": obradjeno, "css_datoteke": 0,
+                "poruke_ukupno": 0, "vnu": "",
+                "greska": str(greska)[:500]}
 
     ukupno_gresaka = obradjeno = 0
     for page_id, html_putanja, crawling_id in stranice:
@@ -205,7 +231,22 @@ def obradi_stranice(conn, stranice, obradivo=None):
             conn.commit()
         except Exception as greska:
             conn.rollback()
-            print(f"W3C stranica {page_id} preskočena: {greska}",
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "INSERT INTO page_w3c_result (page_id, tool, "
+                        "tool_version, html_valid, css_valid, error, "
+                        "checked_at) VALUES (%s,'vnu','',NULL,NULL,%s,"
+                        "CURRENT_TIMESTAMP) "
+                        "ON CONFLICT (page_id, tool, tool_version) "
+                        "DO UPDATE SET error=EXCLUDED.error, "
+                        "checked_at=CURRENT_TIMESTAMP",
+                        (page_id, cisti_tekst(str(greska)[:500])))
+                conn.commit()
+                obradjeno += 1
+            except Exception:
+                conn.rollback()
+            print(f"W3C stranica {page_id} greška zapisana: {greska}",
                   flush=True)
     return {"stranice": obradjeno, "css_datoteke": len(css_datoteke),
             "poruke_ukupno": ukupno_gresaka, "vnu": verzija}

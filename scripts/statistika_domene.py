@@ -133,8 +133,11 @@ def upisi_geolokaciju(conn, ip, osvjezi=False):
 
 
 def dopuni_geolokacije(conn, limit=200):
-    """IP-ovi domena (ne pauzirano/nacrt) bez geo zapisa, sa starim
-    DB-IP izvorom (prije ADR 0067) ili zapisom starijim od 30 dana."""
+    """IP-ovi domena (ne pauzirano/nacrt) bez geo zapisa.
+
+    Postojeći zapis ne osvježava se po starosti: stanje pobiranja je
+    snimka trenutka, nova provjera ide s novim pobiranjem (ADR 0105).
+    """
     redovi = conn.execute(
         """SELECT DISTINCT ip FROM (
              SELECT cd.ipv4_address AS ip FROM crawling_domain cd
@@ -148,11 +151,11 @@ def dopuni_geolokacije(conn, limit=200):
              WHERE cd.ipv6_address IS NOT NULL) s
            LEFT JOIN ip_geolocation g ON g.ip_address = s.ip
            WHERE g.ip_address IS NULL
-              OR g.source = 'DB-IP City Lite'
-              OR g.checked_at < CURRENT_TIMESTAMP - interval '30 days'
+              OR (g.latitude IS NULL AND g.longitude IS NULL
+                  AND g.checked_at = TIMESTAMP 'epoch')
            LIMIT %s""", (int(limit),)).fetchall()
     return sum(1 for red in redovi
-               if upisi_geolokaciju(conn, red["ip"], osvjezi=True))
+               if upisi_geolokaciju(conn, red["ip"]))
 
 
 def osvjezi_sve_geolokacije(conn, limit=100000):
@@ -291,8 +294,8 @@ def upisi_cloud_ip(conn, ip, kod, izvor):
     if not ip:
         return
     conn.execute(
-        # checked_at u prošlosti: geo zapis još nema koordinata pa
-        # ga dopuni_geolokacije mora pokupiti odmah, ne za 30 dana.
+        # Geo zapis još nema koordinata; dopuni_geolokacije ga puni
+        # jer zapis postoji bez koordinata (checked_at epoch).
         f"""INSERT INTO ip_geolocation
               (ip_address, source, checked_at, cloud_system_id,
                cloud_detection_source, cloud_checked_at)
@@ -306,10 +309,9 @@ def upisi_cloud_ip(conn, ip, kod, izvor):
 
 
 def dopuni_cloud(conn, limit=500):
-    """Naknadna provjera postojećih podataka (ADR 0070): domene
-    sa statistikom bez cloud provjere detektiraju se iz spremljenih
-    HTTP zaglavlja i IP raspona, IP-ovi bez provjere ili stariji
-    od 30 dana iz raspona. Pauzirano/nacrt se ne obrađuje."""
+    """Dopuna nedostajuće cloud provjere (ADR 0070, 0105): samo
+    domene/IP-ovi bez provjere, bez osvježavanja po starosti.
+    Pauzirano/nacrt se ne obrađuje."""
     obradjeno = 0
     redovi = conn.execute(
         """SELECT cd.id, cd.ipv4_address, cd.ipv6_address,
@@ -337,9 +339,6 @@ def dopuni_cloud(conn, limit=500):
     ip_redovi = conn.execute(
         """SELECT ip_address AS ip FROM ip_geolocation
            WHERE cloud_checked_at IS NULL
-              OR (cloud_checked_at
-                  < CURRENT_TIMESTAMP - interval '30 days'
-                  AND coalesce(cloud_detection_source, '') <> 'zaglavlje')
            LIMIT %s""", (int(limit),)).fetchall()
     for red in ip_redovi:
         kod = cloud_iz_ipa(red["ip"])
@@ -794,14 +793,7 @@ def mete(conn, limit=0):
              WHERE cd.status IN ('done','failed','blocked_robots','skipped')
                AND (cd.domain_stats_checked_at IS NULL
                     OR cd.mail_security_checked_at IS NULL
-                    OR cd.domain_stats_checked_at < cd.enddate
-                    OR (cd.domain_stats_checked_at
-                        < CURRENT_TIMESTAMP - interval '24 hours'
-                        AND (cd.status_code IS NULL
-                             OR cd.status_reason IS NULL
-                             OR cd.response_time_ms IS NULL
-                             OR cd.detected_encoding IS NULL
-                             OR cd.content_length_bytes IS NULL)))
+                    OR cd.domain_stats_checked_at < cd.enddate)
              ORDER BY cd.crawling_id, cd.id"""
     if limit:
         sql += f" LIMIT {int(limit)}"
@@ -911,12 +903,23 @@ def obradi_batch(limit=20):
                 host = obradi_domenu(conn, meta)
                 conn.commit()
             except Exception as greska:
-                # Jedna domena ne smije srušiti worker ni blokirati
-                # ostale u batchu (ADR 0082): bilježi i preskoči,
-                # domena se ponovno pokuša u sljedećem ciklusu.
+                # Greška je završan ishod ovog pobiranja (ADR 0105):
+                # zapiši je u remarks + checked_at i idi dalje, bez
+                # ponovnog pokušaja u sljedećem ciklusu.
                 conn.rollback()
+                try:
+                    conn.execute(
+                        "UPDATE crawling_domain SET remarks = %s, "
+                        "domain_stats_checked_at = CURRENT_TIMESTAMP, "
+                        "mail_security_checked_at = CURRENT_TIMESTAMP "
+                        "WHERE id = %s",
+                        (f"Greška statistike domene: {str(greska)[:500]}",
+                         meta["id"]))
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
                 print(f"domena {meta['id']} {meta.get('domainname')}: "
-                      f"greška statistike, preskačem: {greska}",
+                      f"greška statistike zapisana: {greska}",
                       flush=True)
                 continue
             obradjeno += 1
@@ -951,8 +954,8 @@ def run_trajan(limit=20, poll_s=30, max_ciklusa=None, spavaj=time.sleep,
         try:
             obradjeno = obradi() or 0
         except Exception as greska:
-            # Worker ne pada zbog prolazne greške (baza/mreža):
-            # čeka poll i pokuša ponovno umjesto restart petlje.
+            # Greška ciklusa (npr. baza nedostupna) ne ruši worker;
+            # sljedeći ciklus uzima samo još nepokušane poslove.
             print(f"statistika domene: greška ciklusa: {greska}",
                   flush=True)
             obradjeno = 0

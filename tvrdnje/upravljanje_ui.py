@@ -483,11 +483,11 @@ def _srv_json(v, zadano):
 
 
 def izmjeri_posluzitelj_sada(actor, spoj=None, izmjeri=None):
-    """Gumb „Izmjeri sada“ (ADR 0064): isto mjerenje kao cron, odmah.
+    """Gumb „Izmjeri sada“ (ADR 0064): ručno mjerenje, odmah.
 
     Mjeri se prije otvaranja veze na bazu (mjerenje traje nekoliko
     sekundi: uzorak CPU-a, GPU, servisi, direktoriji), pa se rezultat
-    sprema istim API upisom kao cron i bilježi u upravljanje_log.
+    sprema API upisom i bilježi u upravljanje_log.
     """
     if izmjeri is None:
         from scripts.mjerenje_servera import izmjeri as izmjeri

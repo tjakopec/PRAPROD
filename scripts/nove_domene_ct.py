@@ -190,22 +190,20 @@ def zapisi_iz_poruke(poruka):
 
 def sakupljaj(url=CERTSTREAM_URL, trajanje_s=None, suho=False,
               cekanje=time.sleep):
-    """Čita SSE tok, upisuje .hr domene; ponovno spajanje s čekanjem.
+    """Čita jedan SSE tok i upisuje .hr domene (ručno pokretanje).
 
-    Vraća (poruka, zapisa, novih_domena). Bez trajanje_s radi stalno
-    (systemd servis); s trajanjem završava i ispisuje sažetak (test).
+    Vraća (poruka, zapisa, novih_domena). Prekid toka završava
+    sakupljanje bez ponovnog spajanja/retryja (ADR 0105).
     """
     uzorak = domene_uzorka()
     pocetak = time.monotonic()
     poruka = zapisa = novih = 0
-    cekaj = 5
-    while True:
+    if True:
         try:
             zahtjev = urllib.request.Request(
                 url, headers={"User-Agent": USER_AGENT,
                               "Accept": "text/event-stream"})
             with urllib.request.urlopen(zahtjev, timeout=120) as tok:
-                cekaj = 5
                 print(f"spojen na CertStream tok: {url}", flush=True)
                 for sirova in tok:
                     if trajanje_s and time.monotonic() - pocetak >= trajanje_s:
@@ -239,19 +237,16 @@ def sakupljaj(url=CERTSTREAM_URL, trajanje_s=None, suho=False,
                     if poruka % 100 == 0:
                         print(f"poruka={poruka} zapisa={zapisa} "
                               f"novih_domena={novih}", flush=True)
-        except Exception as ex:  # noqa: BLE001 - tok se ponovno spaja
-            if trajanje_s and time.monotonic() - pocetak >= trajanje_s:
-                print(f"sažetak: poruka={poruka} zapisa={zapisa} "
-                      f"novih_domena={novih}", flush=True)
-                return poruka, zapisa, novih
-            print(f"tok prekinut ({str(ex)[:160]}); ponovno spajanje "
-                  f"za {cekaj} s", flush=True)
-            cekanje(cekaj)
-            cekaj = min(cekaj * 2, 300)
+        except Exception as ex:  # noqa: BLE001
+            print(f"tok prekinut ({str(ex)[:160]}); bez ponovnog "
+                  "spajanja (ADR 0105)", flush=True)
+    print(f"sažetak: poruka={poruka} zapisa={zapisa} "
+          f"novih_domena={novih}", flush=True)
+    return poruka, zapisa, novih
 
 
 def dnevni_izvjestaj():
-    """Cron nadzor: zdravlje CertStreama + brojevi zadnja 24 h u dohvat zapis."""
+    """Ručni izvještaj: zdravlje CertStreama + brojevi zadnja 24 h."""
     import psycopg
     zdravlje = ""
     try:
@@ -362,7 +357,7 @@ def main():
     parser.add_argument("--suho", action="store_true",
                         help="bez upisa u bazu")
     parser.add_argument("--dnevni-izvjestaj", action="store_true",
-                        help="cron nadzor: zdravlje + brojevi zadnja 24 h")
+                        help="ručni izvještaj: zdravlje + brojevi zadnja 24 h")
     parser.add_argument("--url", default=CERTSTREAM_URL)
     args = parser.parse_args()
     if args.dnevni_izvjestaj:

@@ -99,7 +99,7 @@ def test_stranicenje_i_sortiranje_po_duljini():
     assert duljine[:6] == sorted(duljine[:6])
 
 
-def test_greska_backenda_vraca_poslove_u_red():
+def test_greska_backenda_zavrsna_bez_odgode():
     conn = LaznaVeza([(1, "tekst")])
 
     def embed(tekstovi):
@@ -108,8 +108,9 @@ def test_greska_backenda_vraca_poslove_u_red():
     statistika = ec.obradjuj(conn, embed=embed)
     assert statistika["greske"] == 1
     assert statistika["upisano"] == 0
-    assert any("next_attempt_at" in sql and "attempts - 1" in sql
-               for sql in conn.sqlovi)
+    # ADR 0105: greška je odmah failed, bez odgode/ponavljanja.
+    assert any("status = 'failed'" in sql for sql in conn.sqlovi)
+    assert not any("next_attempt_at" in sql for sql in conn.sqlovi)
 
 
 def test_trajni_worker_nastavlja_punu_stranicu():

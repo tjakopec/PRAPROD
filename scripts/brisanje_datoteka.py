@@ -6,9 +6,8 @@ pobiranje završeno i sve uključene obrade gotove (embedding, OCR/vision,
 tvrdnje, te tehnologije i W3C jer čitaju HTML/CSS s diska). Slike i
 snimke zaslona nikad se ne brišu. Naznaka u bazi je file_deleted_at.
 
-Trajni worker (servis praprod-brisanje-datoteka) provjerava svakih
-60 sekundi i usput retroaktivno dopunjava veličine s diska i iz
-Content-Length zaglavlja. Jednokratno: --jednom.
+Ručna provjera (ADR 0105 ukida samostalni zakazani posao):
+jedno pokretanje briše spremne datoteke i dopunjava veličine.
 """
 import argparse
 import json
@@ -237,7 +236,7 @@ def obrisi_pobiranje(conn, crawling_id, naziv=""):
         cur.execute(
             "INSERT INTO upravljanje_log "
             "(actor, action, entity, entity_id, details) "
-            "VALUES ('sustav', 'brisanje_datoteka', 'crawling', %s, %s)",
+            "VALUES ('rucna-provjera', 'brisanje_datoteka', 'crawling', %s, %s)",
             (crawling_id, json.dumps({
                 "name": naziv, "stranice": len(stranice),
                 "resursi": len(resursi), "datoteke": len(putanje)})))
@@ -275,32 +274,12 @@ def jedan_ciklus(conn=None):
             conn.close()
 
 
-def run_trajan(poll_seconds=60, max_ciklusa=None, spavaj=time.sleep,
-               ciklus=None):
-    ciklus = ciklus or jedan_ciklus
-    ukupno = 0
-    broj = 0
-    while max_ciklusa is None or broj < max_ciklusa:
-        broj += 1
-        try:
-            ukupno += ciklus()["datoteke"]
-        except Exception as e:  # worker ne pada na grešci ciklusa
-            print(f"  brisanje datoteka greška: {e}", flush=True)
-        if max_ciklusa is None or broj < max_ciklusa:
-            spavaj(poll_seconds)
-    return ukupno
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--trajni", action="store_true")
-    parser.add_argument("--jednom", action="store_true")
-    parser.add_argument("--poll-seconds", type=int, default=60)
-    args = parser.parse_args()
-    if args.trajni:
-        run_trajan(poll_seconds=args.poll_seconds)
-    else:
-        print(jedan_ciklus())
+    parser.add_argument("--jednom", action="store_true",
+                        help="jedna ručna provjera (zadano)")
+    parser.parse_args()
+    print(jedan_ciklus())
 
 
 if __name__ == "__main__":

@@ -93,19 +93,20 @@ def test_prazno_pobiranje_ne_zavrsi_samo():
 
 
 def test_uvjeti_prate_workere_vrsta():
-    # OCR čeka dokumente i slike koje bi worker uzeo sada: nepokušane
-    # ili grešku stariju od 24 sata. Svježa greška čeka ponavljanje i
-    # ne blokira završetak (ADR 0048); pobiranje čeka i pauziran posao.
+    # ADR 0105: OCR čeka samo nepokušane dokumente i slike;
+    # zabilježena greška završna je i ne blokira. Pobiranje čeka i
+    # pauziran posao. Automatski završetak kao servis ukinut je:
+    # skripta je ručna provjera, predložak jedinice ne postoji.
     ocr_upit = api._UPITI_ZAVRSETKA["ocr"][0]
     assert "image/%%" in ocr_upit
     assert "pr.ocr_checked_at IS NULL" in ocr_upit
-    assert "'ne-moze-renderirati','nema-datoteke','greska'" in ocr_upit
-    assert "now() - interval '24 hours'" in ocr_upit
-    assert "NOT IN ('ok','bez-teksta')" not in ocr_upit
+    assert "24 hours" not in ocr_upit
     assert "'queued','running','paused'" in \
         api._UPITI_ZAVRSETKA["pobiranje"][0]
     korijen = os.path.join(os.path.dirname(__file__), "..")
-    unit = open(os.path.join(
-        korijen, "ops/systemd/praprod-zavrsetak.service")).read()
-    assert "zavrsetak_pobiranja.py --trajni" in unit
-    assert "Restart=always" in unit
+    assert not os.path.exists(os.path.join(
+        korijen, "ops/systemd/praprod-zavrsetak.service"))
+    skripta = open(os.path.join(
+        korijen, "scripts/zavrsetak_pobiranja.py"),
+        encoding="utf-8").read()
+    assert "--trajni" not in skripta

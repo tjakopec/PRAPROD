@@ -77,3 +77,11 @@ Ekstenzija `vector` se ne uklanja (koriste je i budući embeddingi).
 - `crawling.claims_generated_at`: faza tvrdnji pobiranja završena.
 - Dopuna veličine resursa/dokumenata iz drugog stupca i iz
   `Content-Length` zaglavlja; `document_text.char_count` iz teksta.
+
+## 032_bez_ponovnih_pokusaja.sql
+
+- ADR 0105: `crawling_domain.technologies_error`,
+  `semantics_error`, `security_error`, `link_graph_error` i
+  `page_w3c_result.error` za završne greške s razlogom.
+- Queued `page_job`/`embedding_job` s budućim `next_attempt_at`
+  (odgođeno ponavljanje) postaju `failed` s razlogom.

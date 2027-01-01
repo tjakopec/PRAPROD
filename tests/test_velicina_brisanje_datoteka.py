@@ -60,18 +60,21 @@ def test_uvjet_spremnosti_sve_faze():
     assert "page_w3c_result" in sql
 
 
-def test_migracija_i_worker():
+def test_migracija_i_rucna_provjera():
     migracija = open(os.path.join(
         KORIJEN, "migracije/017_velicina_brisanje_datoteka.sql"),
         encoding="utf-8").read()
     for objekt in ("file_deleted_at", "claims_generated_at",
                    "content-length", "char_count"):
         assert objekt in migracija
-    unit = open(os.path.join(
-        KORIJEN, "ops/systemd/praprod-brisanje-datoteka.service"),
+    # ADR 0105: automatsko brisanje kao servis ukinuto, skripta je
+    # ručna provjera bez trajne petlje.
+    assert not os.path.exists(os.path.join(
+        KORIJEN, "ops/systemd/praprod-brisanje-datoteka.service"))
+    skripta = open(os.path.join(
+        KORIJEN, "scripts/brisanje_datoteka.py"),
         encoding="utf-8").read()
-    assert "Type=simple" in unit and "Restart=always" in unit
-    assert "brisanje_datoteka.py --trajni" in unit
+    assert "--trajni" not in skripta
 
 
 def test_naznaka_obrisano_hr_en():

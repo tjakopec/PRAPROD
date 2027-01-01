@@ -295,14 +295,14 @@ def main():
     if url:
         import psycopg
         import sys
-        # cron pokreće skriptu iz korijena repozitorija, ali sys.path[0]
+        # ručno pokretanje iz korijena repozitorija; sys.path[0]
         # je scripts/; API sloj je u korijenu (isti upis kao gumb u UI-ju)
         korijen = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         if korijen not in sys.path:
             sys.path.insert(0, korijen)
         from api.upravljanje import spremi_mjerenje_servera
         with psycopg.connect(url) as conn:
-            spremljeno = spremi_mjerenje_servera(conn, mjerenje, actor="cron")
+            spremljeno = spremi_mjerenje_servera(conn, mjerenje, actor="rucno")
         mjerenje["id"] = spremljeno["id"]
         mjerenje["measured_at"] = str(spremljeno["measured_at"])
     print(json.dumps(mjerenje, ensure_ascii=False))

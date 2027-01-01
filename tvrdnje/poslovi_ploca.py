@@ -107,6 +107,10 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
     # upravljač opterećenja dvostruko je brojao poslove u tijeku.
     vrste.append({
         "kljuc": "pobiranje",
+        "greske": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
+                             "JOIN crawling c ON c.id=cd.crawling_id "
+                             "AND c.job_crawl AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                             "WHERE cd.status='failed'", (u)),
         "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                            "JOIN crawling c ON c.id=cd.crawling_id "
                            "AND c.job_crawl AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
@@ -120,8 +124,8 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                                 "AND c.job_crawl AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) WHERE cd.status='done' "
                                 "AND cd.enddate > now() - interval '1 hour'",
                            (u))})
-    # Red embedding_job (ADR 0093): ceka = spremno sada, radi =
-    # running, greske = odgodjeno ponavljanje + zavrsne greske.
+    # Red embedding_job (ADR 0093, 0105): ceka = queued, radi =
+    # running, greske = zavrsne greske (bez odgode/ponavljanja).
     # Prije se brojalo skeniranjem text_chunk spajanjem stranica i
     # dokumenata, a radi je uvijek bilo 0 iako su workeri radili.
     zajednicki_emb = ("FROM embedding_job j "
@@ -130,14 +134,11 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                       "AND (%s::int IS NULL OR c.id=%s) "
                       "AND (%s::int IS NULL OR c.id<>%s) ")
     ceka_emb = _broj(cur, "SELECT count(*) " + zajednicki_emb +
-                     "WHERE j.status='queued' "
-                     "AND j.next_attempt_at <= now()", (u))
+                     "WHERE j.status='queued'", (u))
     radi_emb = _broj(cur, "SELECT count(*) " + zajednicki_emb +
                      "WHERE j.status='running'", (u))
     greske_emb = _broj(cur, "SELECT count(*) " + zajednicki_emb +
-                       "WHERE j.status='failed' OR "
-                       "(j.status='queued' AND j.attempts > 0 AND "
-                       "j.next_attempt_at > now())", (u))
+                       "WHERE j.status='failed'", (u))
     tempo_emb = 0
     try:
         tempo_emb = _broj(cur, "SELECT count(*) FROM text_chunk tc "
@@ -166,13 +167,10 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
             ("lighthouse", "job_lighthouse", "praprod_lighthouse",
              "lighthouse_scope")):
         if kljuc == "ocr":
-            # Isti uvjet kao kandidati workera (ADR 0042/0048):
+            # Isti uvjet kao kandidati workera (ADR 0105):
             # dokumenti i slike veće od 20 kB bez gotovog teksta duljeg
-            # od praga, nepokušani ili greška starija od 24 sata.
-            # Prije je ploča brojila samo dokumente, pa je pokazivala 0
-            # dok su slike i svježe greške držale pobiranje aktivnim.
-            # Svježe greške (ponavljanje za 24 sata) prikazuju se
-            # zasebno, ne kao čekanje.
+            # od praga i još nepokušani. Zabilježena greška završna je
+            # za ovo pobiranje i prikazuje se zasebno.
             uvjet_vrste = ("(pr.is_document OR (pr.mime_type LIKE "
                            "'image/%%' AND "
                            "coalesce(pr.file_size_bytes,0) > 20000))")
@@ -185,11 +183,7 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                               "(SELECT 1 FROM document_text dt WHERE "
                               "dt.page_resource_id=pr.id AND dt.status='done' "
                               "AND coalesce(dt.char_count,0) > 20) "
-                              "AND (pr.ocr_checked_at IS NULL OR "
-                              "(pr.ocr_status IN ('ne-moze-renderirati',"
-                              "'nema-datoteke','greska') AND "
-                              "pr.ocr_checked_at < "
-                              "now() - interval '24 hours'))",
+                              "AND pr.ocr_checked_at IS NULL",
                          (u))
             greske = _broj(cur, "SELECT count(*) FROM page_resource pr "
                                 "JOIN crawling_domain cd "
@@ -202,8 +196,7 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                                 "AND coalesce(dt.char_count,0) > 20) "
                                 "AND pr.ocr_status IN "
                                 "('ne-moze-renderirati','nema-datoteke',"
-                                "'greska') AND pr.ocr_checked_at >= "
-                                "now() - interval '24 hours'",
+                                "'greska')",
                            (u))
             # Tempo iz pokušaja, ne created_at: OCR često ažurira
             # postojeći document_text pa created_at ostane star.
@@ -225,9 +218,8 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                            "now() - interval '10 minutes'",
                       (u)))
         else:
-            # Red page_job (ADR 0092): ceka = spremno sada, radi =
-            # running, greske = odgođeno ponavljanje (zasebno, kao OCR);
-            # završne greške (failed) ne vise u redu.
+            # Red page_job (ADR 0092, 0105): ceka = queued, radi =
+            # running, greske = završne greške (failed).
             zajednicki = ("FROM page_job j "
                           "JOIN page p ON p.id=j.page_id "
                           "JOIN crawling_domain cd "
@@ -238,13 +230,11 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                           "AND p.status_code=200 AND p.robots_allowed "
                           f"AND (c.{uvjet}='sve' OR p.level=1) ")
             ceka = _broj(cur, "SELECT count(*) " + zajednicki +
-                         "AND j.status='queued' "
-                         "AND j.next_attempt_at <= now()", (u))
+                         "AND j.status='queued'", (u))
             radi = _broj(cur, "SELECT count(*) " + zajednicki +
                          "AND j.status='running'", (u))
             greske = _broj(cur, "SELECT count(*) " + zajednicki +
-                           "AND j.status='queued' AND j.attempts > 0 "
-                           "AND j.next_attempt_at > now()", (u))
+                           "AND j.status='failed'", (u))
             tempo = max(_broj(
                 cur, f"SELECT count(*) FROM {tablica} s "
                      "JOIN page p ON p.id=s.page_id "
@@ -274,9 +264,21 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                            "WHERE cd.technologies_checked_at > "
                            "now() - interval '1 hour'", (u))
     vrste.append({"kljuc": "tehnologije", "ceka": ceka_teh, "radi": 0,
+                  "greske": _broj(
+                      cur, "SELECT count(*) FROM crawling_domain cd "
+                           "JOIN crawling c ON c.id=cd.crawling_id "
+                           "AND c.job_technologies AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                           "WHERE cd.technologies_error IS NOT NULL", (u)),
                   "tempo_sat": tempo_teh})
     vrste.append({
         "kljuc": "w3c",
+        "greske": _broj(cur, "SELECT count(*) FROM page_w3c_result r "
+                             "JOIN page p ON p.id=r.page_id "
+                             "JOIN crawling_domain cd "
+                             "ON cd.id=p.crawling_domain_id "
+                             "JOIN crawling c ON c.id=cd.crawling_id "
+                             "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                             "WHERE r.error IS NOT NULL", (u)),
         "ceka": _broj(cur, "SELECT count(*) FROM page p "
                            "JOIN crawling_domain cd "
                            "ON cd.id=p.crawling_domain_id "
@@ -306,6 +308,12 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                   (u)))})
     vrste.append({
         "kljuc": "postkvantna",
+        "greske": _broj(cur, "SELECT count(*) FROM domain_pq_tls q "
+                             "JOIN crawling_domain cd "
+                             "ON cd.id=q.crawling_domain_id "
+                             "JOIN crawling c ON c.id=cd.crawling_id "
+                             "AND c.job_post_quantum AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                             "WHERE q.error IS NOT NULL AND q.error <> ''", (u)),
         "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                            "JOIN crawling c ON c.id=cd.crawling_id "
                            "AND c.job_post_quantum AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
@@ -320,12 +328,20 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                                 "WHERE q.measured_at > now() - interval '1 hour'",
                            (u))})
     # Dodatne analize (ADR 0100): završena domena bez provjere vrste.
-    for kljuc, stupac, provjereno in (
-            ("semantika", "job_semantics", "semantics_checked_at"),
-            ("sigurnost", "job_security_privacy", "security_checked_at"),
-            ("graf", "job_link_graph", "link_graph_checked_at")):
+    for kljuc, stupac, provjereno, stupac_greske in (
+            ("semantika", "job_semantics", "semantics_checked_at",
+             "semantics_error"),
+            ("sigurnost", "job_security_privacy", "security_checked_at",
+             "security_error"),
+            ("graf", "job_link_graph", "link_graph_checked_at",
+             "link_graph_error")):
         vrste.append({
             "kljuc": kljuc,
+            "greske": _broj(
+                cur, "SELECT count(*) FROM crawling_domain cd "
+                     "JOIN crawling c ON c.id=cd.crawling_id "
+                     f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                     f"WHERE cd.{stupac_greske} IS NOT NULL", (u)),
             "ceka": _broj(cur, "SELECT count(*) FROM crawling_domain cd "
                                "JOIN crawling c ON c.id=cd.crawling_id "
                                f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
@@ -437,7 +453,8 @@ def _upit_poslova(kljuc):
         return ("SELECT cd.id, c.name, d.domainname, cd.status, "
                 "cd.startdate, extract(epoch FROM "
                 "(coalesce(cd.enddate, now()) - cd.startdate)), "
-                "cd.remarks, cd.attempts, cd.realurl "
+                "coalesce(cd.last_error, cd.remarks), cd.attempts, "
+                "cd.realurl "
                 "FROM crawling_domain cd " + _DOMENA +
                 "WHERE c.job_crawl AND cd.status IN "
                 "('queued','running','paused','failed')",
@@ -504,42 +521,62 @@ def _upit_poslova(kljuc):
                 "CASE j.status WHEN 'running' THEN 0 "
                 "WHEN 'queued' THEN 1 ELSE 2 END, c.id, j.id")
     if kljuc == "w3c":
-        return ("SELECT p.id, c.name, d.domainname, 'queued', "
-                "p.timestamp, " + _EPOHA % "p.timestamp" + ", '', "
-                "NULL, p.url FROM page p "
+        return ("SELECT p.id, c.name, d.domainname, "
+                "CASE WHEN r.error IS NOT NULL THEN 'failed' "
+                "ELSE 'queued' END, "
+                "coalesce(r.checked_at, p.timestamp), "
+                + _EPOHA % "coalesce(r.checked_at, p.timestamp)" +
+                ", coalesce(r.error, ''), NULL, p.url FROM page p "
                 "JOIN crawling_domain cd "
                 "ON cd.id=p.crawling_domain_id " + _DOMENA +
+                "LEFT JOIN page_w3c_result r ON r.page_id=p.id "
                 "WHERE c.job_w3c AND p.status_code=200 "
                 "AND p.html_local_path IS NOT NULL "
                 "AND (c.w3c_scope='sve' OR p.level=1) "
-                "AND NOT EXISTS (SELECT 1 FROM page_w3c_result r "
-                "WHERE r.page_id=p.id)",
-                "c.id, p.id")
+                "AND (r.id IS NULL OR r.error IS NOT NULL)",
+                "CASE WHEN r.error IS NULL THEN 0 ELSE 1 END, c.id, p.id")
     if kljuc == "postkvantna":
-        return ("SELECT cd.id, c.name, d.domainname, 'queued', "
-                "cd.startdate, extract(epoch FROM "
-                "(now() - cd.startdate)), '', NULL, cd.realurl "
+        return ("SELECT cd.id, c.name, d.domainname, "
+                "CASE WHEN q.error IS NOT NULL THEN 'failed' "
+                "ELSE 'queued' END, "
+                "coalesce(q.measured_at, cd.startdate), "
+                "extract(epoch FROM "
+                "(now() - coalesce(q.measured_at, cd.startdate))), "
+                "coalesce(q.error, ''), NULL, cd.realurl "
                 "FROM crawling_domain cd " + _DOMENA +
-                "WHERE c.job_post_quantum AND NOT EXISTS "
-                "(SELECT 1 FROM domain_pq_tls q "
-                "WHERE q.crawling_domain_id=cd.id)",
-                "c.id, cd.id")
+                "LEFT JOIN LATERAL (SELECT * FROM domain_pq_tls q2 "
+                "WHERE q2.crawling_domain_id=cd.id "
+                "ORDER BY q2.measured_at DESC, q2.id DESC LIMIT 1) q "
+                "ON TRUE "
+                "WHERE c.job_post_quantum "
+                "AND (q.id IS NULL OR q.error IS NOT NULL)",
+                "CASE WHEN q.error IS NULL THEN 0 ELSE 1 END, c.id, cd.id")
     stupci = {"tehnologije": ("job_technologies",
-                               "technologies_checked_at"),
-              "semantika": ("job_semantics", "semantics_checked_at"),
+                               "technologies_checked_at",
+                               "technologies_error"),
+              "semantika": ("job_semantics", "semantics_checked_at",
+                            "semantics_error"),
               "sigurnost": ("job_security_privacy",
-                            "security_checked_at"),
-              "graf": ("job_link_graph", "link_graph_checked_at")}
+                            "security_checked_at", "security_error"),
+              "graf": ("job_link_graph", "link_graph_checked_at",
+                       "link_graph_error")}
     if kljuc in stupci:
-        stupac, provjereno = stupci[kljuc]
-        return ("SELECT cd.id, c.name, d.domainname, 'queued', "
-                "cd.enddate, extract(epoch FROM (now() - cd.enddate)), "
-                "'', NULL, cd.realurl FROM crawling_domain cd "
+        stupac, provjereno, stupac_greske = stupci[kljuc]
+        return ("SELECT cd.id, c.name, d.domainname, "
+                f"CASE WHEN cd.{stupac_greske} IS NOT NULL "
+                "THEN 'failed' ELSE 'queued' END, "
+                f"coalesce(cd.{provjereno}, cd.enddate), "
+                f"extract(epoch FROM (now() - "
+                f"coalesce(cd.{provjereno}, cd.enddate))), "
+                f"coalesce(cd.{stupac_greske}, ''), NULL, cd.realurl "
+                "FROM crawling_domain cd "
                 + _DOMENA +
                 f"WHERE c.{stupac} AND cd.status='done' AND "
-                f"(cd.{provjereno} IS NULL OR "
-                f"cd.{provjereno} < cd.enddate)",
-                "c.id, cd.id")
+                f"((cd.{provjereno} IS NULL OR "
+                f"cd.{provjereno} < cd.enddate) "
+                f"OR cd.{stupac_greske} IS NOT NULL)",
+                f"CASE WHEN cd.{stupac_greske} IS NULL THEN 0 "
+                "ELSE 1 END, c.id, cd.id")
     return None
 
 

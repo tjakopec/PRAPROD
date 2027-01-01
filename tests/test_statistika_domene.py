@@ -145,12 +145,14 @@ def test_http_telemetrija_ssl_pricuvni_dohvat():
     assert pozivi == [("www.unizd.hr", True), ("www.unizd.hr", False)]
 
 
-def test_mete_ponovna_provjera_prazne_telemetrije():
+def test_mete_bez_ponovne_provjere_prazne_telemetrije():
+    # ADR 0105: prazna telemetrija ne provjerava se ponovno nakon
+    # 24 sata; mete su samo neprovjerene domene pobiranja.
     kod = open(os.path.join(KORIJEN, "scripts", "statistika_domene.py"),
                encoding="utf-8").read()
-    assert "cd.status_code IS NULL" in kod
-    assert "interval '24 hours'" in kod
-    assert "remarks = %s" in kod  # stara greška se prepisuje
+    assert "cd.domain_stats_checked_at IS NULL" in kod
+    assert "interval '24 hours'" not in kod
+    assert "remarks = %s" in kod
 
 
 def test_panel_http_greska_vidljiva_hr_en():
@@ -214,13 +216,14 @@ def test_http_greska_puni_sva_polja(monkeypatch):
     assert rez["content_length_bytes"] == len(tijelo)
 
 
-def test_mete_ponovna_provjera_nedostajucih_polja():
+def test_mete_bez_ponovne_provjere_nedostajucih_polja():
+    # ADR 0105: nedostajuća polja ne vraćaju domenu u mete po
+    # starosti; checked_at je završan ishod pobiranja.
     kod = open(os.path.join(KORIJEN, "scripts", "statistika_domene.py"),
                encoding="utf-8").read()
-    for polje in ("status_reason", "response_time_ms",
-                  "detected_encoding", "content_length_bytes"):
-        assert f"cd.{polje} IS NULL" in kod
-    assert "interval '24 hours'" in kod
+    assert "cd.mail_security_checked_at IS NULL" in kod
+    assert "interval '24 hours'" not in kod
+    assert "interval '30 days'" not in kod
 
 
 def test_geo_iz_zapisa():

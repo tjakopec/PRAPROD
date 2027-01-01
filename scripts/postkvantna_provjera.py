@@ -222,7 +222,21 @@ def obradi_jednom(conn, limit=50):
     broj = 0
     for cd_id, realurl, domena in kandidati(conn, limit):
         host = urlparse(realurl).hostname if realurl else f"www.{domena}"
-        _upisi(conn, cd_id, host, izmjeri(host))
+        try:
+            _upisi(conn, cd_id, host, izmjeri(host))
+        except Exception as e:
+            # Završna greška ovog pobiranja (ADR 0105): zapis s
+            # razlogom i dalje, bez ponovnog pokušaja.
+            conn.rollback()
+            try:
+                _upisi(conn, cd_id, host, {
+                    "tls_version": None, "cipher": None,
+                    "pq_supported": False, "pq_groups": [],
+                    "probed_groups": list(PQ_GRUPE),
+                    "error": str(e)[:500]})
+            except Exception:
+                conn.rollback()
+                continue
         broj += 1
     return broj
 

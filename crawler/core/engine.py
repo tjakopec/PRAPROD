@@ -125,10 +125,9 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None,
     Red je FIFO po pobiranju (ADR 0072): najstarije pobiranje
     prvo, novo pobiranje ide na kraj reda i ne preskace starija;
     unutar pobiranja prioritet pa redoslijed stvaranja posla.
-    Posao u statusu 'running' bez napretka (last_progress_at, ADR
-    0073) dulje od zastarjelo_minuta smije preuzeti drugi worker:
-    prijašnji je nestao (restart, pad). Dugo pobiranje koje napreduje
-    heartbeat ga štiti od preuzimanja.
+    Posao u statusu 'running' bez napretka ne preuzima drugi worker:
+    nadzor zaglavljenih ga zaustavlja kao završnu grešku bez ponovnog
+    pokušaja (ADR 0105).
 
     Broj niti pobiranja (ADR 0097, crawling.thread_count) ograničava
     koliko domena istog pobiranja smije istodobno biti u tijeku;
@@ -147,11 +146,7 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None,
             uvjet, parametri = "cd.id = %s AND cd.status IN ('queued','failed','paused')", \
                 (crawling_domain_id,)
         else:
-            uvjet, parametri = (
-                "(cd.status = 'queued' OR (cd.status = 'running' AND "
-                "COALESCE(cd.last_progress_at, cd.locked_at) "
-                "< CURRENT_TIMESTAMP - (%s || ' minutes')::interval))",
-                (str(zastarjelo_minuta),))
+            uvjet, parametri = "cd.status = 'queued'", ()
             if crawling_id:
                 uvjet += " AND cd.crawling_id = %s"
                 parametri += (crawling_id,)
@@ -174,15 +169,12 @@ def uzmi_posao(conn, worker_id, crawling_domain_id=None,
             + ("" if crawling_domain_id else
                "AND (SELECT count(*) FROM crawling_domain r "
                "WHERE r.crawling_id = cd2.crawling_id "
-               "AND r.status = 'running' "
-               "AND COALESCE(r.last_progress_at, r.locked_at) >= "
-               "CURRENT_TIMESTAMP - (%s || ' minutes')::interval) "
+               "AND r.status = 'running') "
                "< c2.thread_count ")
             + "ORDER BY cd2.crawling_id, cd2.priority DESC, cd2.id "
             "FOR UPDATE SKIP LOCKED LIMIT 1) "
             "RETURNING cd.id",
-            (worker_id, *parametri,
-             *(() if crawling_domain_id else (str(zastarjelo_minuta),))))
+            (worker_id, *parametri))
         red = cur.fetchone()
     conn.commit()
     return red[0] if red else None
@@ -252,13 +244,12 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
                 "JOIN crawling c ON c.id = cd.crawling_id WHERE cd.id = %s",
                 (crawling_domain_id,))
             status_posla, status_vala, vlasnik = cur.fetchone()
-            if vlasnik not in (None, settings.worker_id):
-                # Nadzor je posao bez napretka vratio u red i drugi ga
-                # je worker preuzeo (ADR 0073); ovaj worker staje i
-                # ne dira status tuđeg posla.
-                statistika["zaustavljeno"] = "preuzeo_drugi_worker"
-                print("[!] Posao je preuzeo drugi worker "
-                      f"({vlasnik}); ovaj staje.", flush=True)
+            if vlasnik != settings.worker_id or status_posla == "failed":
+                # Nadzor je zaglavljeni posao zaustavio kao završnu
+                # grešku (ADR 0105); ovaj worker staje i ne dira ga.
+                statistika["zaustavljeno"] = "zaglavljen_prekinut"
+                print("[!] Posao je zaustavljen kao zaglavljen; "
+                      "ovaj worker staje.", flush=True)
                 break
             if status_posla in ("paused", "cancelled", "skipped") or status_vala == "paused":
                 statistika["zaustavljeno"] = (
