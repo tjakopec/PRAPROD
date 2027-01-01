@@ -21,7 +21,7 @@ Primjer (ffosai):
   set -a; . /etc/praprod/praprod.env; set +a
   /opt/praprod/venv/bin/python scripts/vision_ocr_dokumenata.py --limit 10
   /opt/praprod/venv/bin/python scripts/vision_ocr_dokumenata.py \
-      --url-like '%Sazetak_M202%' --preuzmi-nedostajuce --tvrdnje
+      --url-like '%Sazetak_M202%' --preuzmi-nedostajuce
 
 Trajni worker (ADR 0042, servis praprod-vision-ocr) neprestano
 provjerava red pobiranja s uključenim OCR/vision: dokumenti idu prije
@@ -555,54 +555,6 @@ def upisi(conn, pr_id, tekst, alat, broj_stranica):
     return dt_id, broj
 
 
-def tvrdnja_za_dokument(conn, pr_id, url, dt_id):
-    """Jedna tvrdnja stručnjaku (Velagić, sadržaj) s FK dokazom."""
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT 1 FROM claim_evidence WHERE document_text_id = %s "
-            "AND evidence_text LIKE 'vision-ocr%%'", (dt_id,))
-        if cur.fetchone():
-            return False
-        cur.execute("SELECT id FROM expert WHERE slug = 'velagic'")
-        expert = cur.fetchone()
-        cur.execute(
-            "SELECT id, chunk_text FROM text_chunk "
-            "WHERE document_text_id = %s ORDER BY chunk_index LIMIT 1",
-            (dt_id,))
-        chunk = cur.fetchone()
-        if not expert or not chunk:
-            return False
-        naziv = url.rsplit("/", 1)[-1]
-        cur.execute(
-            "SELECT cd.crawling_id FROM page_resource pr "
-            "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
-            "WHERE pr.id = %s", (pr_id,))
-        red = cur.fetchone()
-        if not red:
-            return False
-        cur.execute(
-            "INSERT INTO claim (expert_id, area, url, claim_text, "
-            "evidence_text, source, crawling_id) VALUES (%s, "
-            "'Sadržaj i nakladništvo', %s, %s, %s, 'vision-ocr', %s) "
-            "RETURNING id",
-            (expert[0], url,
-             f"Dokument {naziv} sadržava tekst koji počinje: "
-             f"„{chunk[1][:160]}…“",
-             chunk[1][:500], red[0]))
-        claim_id = cur.fetchone()[0]
-        cur.execute(
-            "INSERT INTO claim_evidence (claim_id, document_text_id, "
-            "text_chunk_id, evidence_text) VALUES (%s,%s,%s,%s)",
-            (claim_id, dt_id, chunk[0],
-             "vision-ocr: tekst dobiven vision/OCR modelom"))
-        # Faza tvrdnji pobiranja (ADR 0043): brisanje datoteka čeka je.
-        cur.execute(
-            "UPDATE crawling SET claims_generated_at = CURRENT_TIMESTAMP "
-            "WHERE id = %s", (red[0],))
-    conn.commit()
-    return True
-
-
 def obradi_jedan(red, data_dir, preuzmi_nedostajuce, bez_vision=False):
     """Obrada jednog resursa.
 
@@ -710,13 +662,8 @@ def _obradi_redove(conn, redovi, args, data_dir, statistika):
         oznaci_pokusaj(conn, pr_id, "ok")
         statistika["ocr"] += 1
         statistika["chunkova"] += broj
-        if args.tvrdnje and je_dokument:
-            try:
-                if tvrdnja_za_dokument(conn, pr_id, url, dt_id):
-                    statistika["tvrdnji"] += 1
-            except Exception as e:
-                conn.rollback()
-                print(f"{pr_id} tvrdnja-greska {e}", flush=True)
+        # Tvrdnje se tijekom pobiranja ne kreiraju (ADR 0107):
+        # sustav tvrdnji osmislit ce se pomnije kasnije.
         print(f"{pr_id} {oznaka} {alat} stranica={stranica} "
               f"znakova={len(tekst)} chunkova={broj} {url[:80]}",
               flush=True)
@@ -931,7 +878,8 @@ def main(argv=None):
     p.add_argument("--preuzmi-nedostajuce", action="store_true",
                    help="preuzmi dokumente bez local_path")
     p.add_argument("--tvrdnje", action="store_true",
-                   help="stvori tvrdnju stručnjaku po dokumentu")
+                   help="zastarjelo, bez ucinka: tvrdnje se tijekom "
+                        "pobiranja ne kreiraju (ADR 0107)")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--bez-vision", action="store_true",
                    help="samo Tesseract (npr. slike, da prazne ne troše GPU)")

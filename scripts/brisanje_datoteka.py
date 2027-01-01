@@ -3,7 +3,7 @@
 Baza s metapodacima je relevantna: putanja, veličina i hash ostaju u
 bazi, a fizičke datoteke dokumenata, stranica i resursa brišu se kad je
 pobiranje završeno i sve uključene obrade gotove (embedding, OCR/vision,
-tvrdnje, te tehnologije i W3C jer čitaju HTML/CSS s diska). Slike i
+tehnologije i W3C jer čitaju HTML/CSS s diska). Slike i
 snimke zaslona nikad se ne brišu. Naznaka u bazi je file_deleted_at.
 
 Ručna provjera (ADR 0105 ukida samostalni zakazani posao):
@@ -22,8 +22,6 @@ SLIKOVNE_EKSTENZIJE = {"jpg", "jpeg", "png", "gif", "webp", "svg",
 SQL_SPREMNA = """
 SELECT c.id, c.name FROM crawling c
 WHERE c.status = 'done'
-  AND (c.claims_generated_at IS NOT NULL
-       OR EXISTS (SELECT 1 FROM claim cl WHERE cl.crawling_id = c.id))
   AND (NOT c.job_embedding OR NOT EXISTS (
         SELECT 1 FROM text_chunk tc
         LEFT JOIN page p ON p.id = tc.page_id

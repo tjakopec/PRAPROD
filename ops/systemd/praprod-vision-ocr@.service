@@ -8,7 +8,7 @@ Type=simple
 EnvironmentFile=/etc/praprod/praprod.env
 Environment=OMP_THREAD_LIMIT=1
 WorkingDirectory=/opt/praprod/repo
-ExecStart=/opt/praprod/venv/bin/python scripts/vision_ocr_dokumenata.py --trajni --limit 32 --poll-seconds 30 --preuzmi-nedostajuce --tvrdnje --slike --workers 8
+ExecStart=/opt/praprod/venv/bin/python scripts/vision_ocr_dokumenata.py --trajni --limit 32 --poll-seconds 30 --preuzmi-nedostajuce --slike --workers 8
 Restart=always
 RestartSec=10
 Nice=10

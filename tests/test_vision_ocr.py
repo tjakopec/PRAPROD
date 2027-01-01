@@ -90,7 +90,7 @@ def test_systemd_trajni_ocr_worker():
     assert "Type=simple" in unit
     assert "Restart=always" in unit
     assert "--trajni --limit 32 --poll-seconds 30" in unit
-    assert "--preuzmi-nedostajuce --tvrdnje --slike --workers 8" in unit
+    assert "--preuzmi-nedostajuce --slike --workers 8" in unit
     migracija = open(os.path.join(
         korijen, "migracije/015_ocr_pokusaj.sql")).read()
     assert "ocr_checked_at" in migracija

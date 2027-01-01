@@ -53,7 +53,8 @@ def test_sigurna_putanja_samo_podaci():
 def test_uvjet_spremnosti_sve_faze():
     sql = brisanje.SQL_SPREMNA
     assert "c.status = 'done'" in sql
-    assert "claims_generated_at" in sql and "FROM claim" in sql
+    # ADR 0107: brisanje datoteka ne ceka tvrdnje.
+    assert "claims_generated_at" not in sql and "FROM claim" not in sql
     assert "tc.embedding IS NULL" in sql
     assert "ocr_status" in sql and "bez-teksta" in sql
     assert "technologies_checked_at" in sql

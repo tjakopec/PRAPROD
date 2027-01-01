@@ -155,6 +155,12 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   brisanje datoteka (ručne skripte ostaju). Workeri vrsta poslova,
   upravljač opterećenja, systemd restart workera i sinkronizacija
   repozitorija infrastruktura su, ne samostalne provjere podataka.
+
+- **Tvrdnje isključene tijekom pobiranja** (ADR 0107, odluka
+  vlasnika 2027-01-01): trenutni način kreiranja tvrdnji nije
+  dobar i sustav tvrdnji osmislit će se puno pomnije kasnije;
+  za sada se tijekom pobiranja ne kreiraju nove tvrdnje, a
+  postojeće tvrdnje i ocjene ostaju.
 - **Novi nacrt** (ADR 0106): gumb desno od „Završi“ na svakom
   pobiranju; kopija u nacrt (postavke, vrste, niti, opsezi, opis,
   početne domene), naslov „Kopija {naziv}“, otvara uređivanje;

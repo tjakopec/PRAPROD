@@ -61,3 +61,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0099 DNS sigurnost pošte: DKIM selektori, MTA-STS + policy, TLS-RPT, BIMI, CAA uz MX/SPF/DMARC/DNSSEC; ocjena i slabe točke hr/en u statistici domene, javno samo agregati; promjena kao događaj u backlogu nakon prvog uspješnog pobiranja
 - 0100 Dodatne analize kao vrste poslova: semantika i licence, sigurnost i privatnost, graf poveznica (šifrarnici hr/en, statistika domene, bez WARC-a)
 - 0102 Panel pobiranja: opis desno od naziva, vrijeme desno, karta obična poveznica, Pauziraj/Završi skroz desno uz uži napredak
+- 0107 Tvrdnje se ne kreiraju tijekom pobiranja (OCR worker bez kreiranja tvrdnji, brisanje datoteka ne čeka tvrdnje; sustav tvrdnji osmislit će se pomnije)
