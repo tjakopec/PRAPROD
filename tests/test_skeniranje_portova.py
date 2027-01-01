@@ -64,6 +64,11 @@ def test_obrazac_hr_en():
 def test_nmap_naredba_polite_svi_portovi():
     naredba = sp.nmap_naredba("203.0.113.10")
     assert "--max-rate" in naredba and "200" in naredba
+    # ADR 0123: stopa je i pod i strop, inače UDP visi satima.
+    assert "--min-rate" in naredba
+    assert naredba[naredba.index("--min-rate") + 1] == "200"
+    assert "--initial-rtt-timeout" in naredba
+    assert "--max-rtt-timeout" in naredba
     assert "T:1-65535,U:1-65535" in naredba
     assert "-sS" in naredba and "-sU" in naredba
     assert "-sV" not in naredba
@@ -158,6 +163,12 @@ def test_nmap_tcp_udp_odvojeno_i_paralelno():
     udp = sp.nmap_naredba("203.0.113.10", "udp")
     assert "T:1-65535" in tcp and "-sU" not in tcp
     assert "U:1-65535" in udp and "-sS" not in udp
+    # ADR 0123: UDP bez ponovnog pokušaja, TCP rezerva s jednim;
+    # strop po protokolu 15 minuta, ne 6 sati.
+    assert udp[udp.index("--max-retries") + 1] == "0"
+    assert tcp[tcp.index("--max-retries") + 1] == "1"
+    assert "--min-rate" in udp and "--min-rate" in tcp
+    assert sp.TIMEOUT_S == 900
     pozivi = []
 
     class Proces:

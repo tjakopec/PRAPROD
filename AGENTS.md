@@ -264,3 +264,10 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   zatim završna greška. Jedina iznimka od ADR 0105; NXDOMAIN,
   timeout, SSL, HTTP i ostale vrste bez ponavljanja. Pauza/
   nacrt i čovjekova pauza/otkazivanje imaju prednost.
+- **UDP portovi — stopa kao pod** (ADR 0123): polite 200
+  paketa/s po hostu vrijedi i kao `--min-rate` i kao
+  `--max-rate`; samo strop pušta nmapovu kontrolu zagušenja da
+  na filtriranom UDP hostu spusti stopu i scan visi satima.
+  UDP bez ponovnog pokušaja, RTT rokovi do 1 s, strop po
+  protokolu 15 minuta pa zaglavljen scan završava greškom i
+  oslobađa mjesto (ADR 0105).

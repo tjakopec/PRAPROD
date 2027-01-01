@@ -2,7 +2,7 @@
 
 Opcija na pobiranju, zadano isključena (job_port_scan): vlasnik je
 uključuje u postavkama pobiranja. Skenira se svih 65535 TCP i UDP
-portova polite tempom (nmap --max-rate 200), domena/poddomena zasebno samo
+portova polite tempom (200 paketa/s po hostu), domena/poddomena zasebno samo
 ako ima različit IP u istom pobiranju — isti IP ne skenira se
 dvaput, rezultat se kopira uz naznaku izvora. Ako poslužitelj ili
 vatrozid zabranjuje čitanje portova (filtered, odbijanje,
@@ -36,28 +36,43 @@ DB = os.environ.get("DATABASE_URL",
                     "dbname=praprod_db user=praprod host=127.0.0.1")
 NMAP = os.environ.get("PRAPROD_NMAP") or shutil.which("nmap") or "nmap"
 MASSCAN = os.environ.get("PRAPROD_MASSCAN") or shutil.which("masscan")
-# Polite puno skeniranje (65535 TCP + 65535 UDP) traje dugo; strop
-# je zaštita od vječnog posla, nakon njega ishod je završna greška
-# s razlogom (ADR 0105), bez ponovnog pokušaja.
-TIMEOUT_S = int(os.environ.get("PRAPROD_PORT_SCAN_TIMEOUT_S", "21600"))
+# Strop po protokolu 15 minuta (ADR 0123): pri 200 paketa/s puni
+# opseg traje oko 5,5 min, pa dulje od 15 min znači zaglavljen
+# scan; ishod je završna greška s razlogom (ADR 0105), bez
+# ponovnog pokušaja, i mjesto se oslobađa sljedećem hostu.
+TIMEOUT_S = int(os.environ.get("PRAPROD_PORT_SCAN_TIMEOUT_S", "900"))
 
 
 def nmap_naredba(ip, protokol=None):
     """Polite nmap naredba za svih 65535 portova protokola.
 
     TCP i UDP skeniraju se odvojeno (ADR 0118): TCP završi brzo i
-    rezultat se zapiše odmah, UDP na filtriranom hostu traje dugo
-    pa ne smije držati TCP rezultat nevidljivim satima.
+    rezultat se zapiše odmah, UDP ne smije držati TCP rezultat
+    nevidljivim. Polite stopa je 200 paketa/s po hostu i kao
+    pod i kao strop (ADR 0123): samo --max-rate je strop, pa
+    nmapova kontrola zagušenja na filtriranom UDP hostu (bez
+    odgovora i bez ICMP unreachable) spušta stvarnu stopu daleko
+    ispod 200 i scan visi satima. UDP zato bez ponovnog pokušaja
+    i s RTT rokovima do 1 s: puni opseg najviše oko 5,5 min i na
+    filtriranom hostu. Cijena: izgubljen paket može sakriti
+    otvoren UDP port, odnosno zatvoren prikazati kao
+    open|filtered — što je ionako prevladavajući ishod UDP
+    skeniranja bez odgovora. TCP rezerva (kad nema masscana)
+    zadržava jedan ponovni pokušaj.
     """
     if protokol == "udp":
-        zastavice, portovi = ["-sU"], "U:1-65535"
+        zastavice, portovi, retries = ["-sU"], "U:1-65535", "0"
     elif protokol == "tcp":
-        zastavice, portovi = ["-sS"], "T:1-65535"
+        zastavice, portovi, retries = ["-sS"], "T:1-65535", "1"
     else:
-        zastavice, portovi = ["-sS", "-sU"], "T:1-65535,U:1-65535"
-    naredba = [NMAP, "--max-rate", "200", "-Pn", "-n", "--reason",
+        zastavice, portovi, retries = ["-sS", "-sU"], \
+            "T:1-65535,U:1-65535", "0"
+    naredba = [NMAP, "--min-rate", "200", "--max-rate", "200",
+               "-Pn", "-n", "--reason",
                *zastavice, "-p", portovi,
-               "--max-retries", "1", "-oX", "-"]
+               "--max-retries", retries,
+               "--initial-rtt-timeout", "500ms",
+               "--max-rtt-timeout", "1000ms", "-oX", "-"]
     if ":" in str(ip):
         naredba.insert(1, "-6")
     naredba.append(str(ip))
@@ -249,7 +264,7 @@ def _zapisi_ishod(conn, cd_id, ip, status, sazetak=None, note=None,
          sazetak.get("udp_open_filtered", 0),
          sazetak.get("udp_filtered", 0),
          sazetak.get("udp_closed", 0), duration_s,
-         "nmap --max-rate 200 -sS -sU -p T:1-65535,U:1-65535", note))
+         "nmap --min-rate 200 --max-rate 200 -sS -sU -p T:1-65535,U:1-65535", note))
     conn.execute(
         "UPDATE crawling_domain SET ports_checked_at = "
         "CURRENT_TIMESTAMP, ports_error = %s WHERE id = %s",
@@ -411,7 +426,7 @@ def obradi_domenu(conn, meta, skeniraj=None):
            ON CONFLICT (crawling_domain_id) DO UPDATE SET
             ip_address = EXCLUDED.ip_address, status = 'running',
             started_at = CURRENT_TIMESTAMP, finished_at = NULL""",
-        (cd_id, ip, "nmap --max-rate 200 -sS -sU -p T:1-65535,U:1-65535"))
+        (cd_id, ip, "nmap --min-rate 200 --max-rate 200 -sS -sU -p T:1-65535,U:1-65535"))
     conn.commit()
 
     def nakon_tcp(tcp):
