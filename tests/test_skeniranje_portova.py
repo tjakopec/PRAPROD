@@ -63,7 +63,7 @@ def test_obrazac_hr_en():
 
 def test_nmap_naredba_polite_svi_portovi():
     naredba = sp.nmap_naredba("203.0.113.10")
-    assert "-T2" in naredba
+    assert "--max-rate" in naredba and "200" in naredba
     assert "T:1-65535,U:1-65535" in naredba
     assert "-sS" in naredba and "-sU" in naredba
     assert "-sV" not in naredba

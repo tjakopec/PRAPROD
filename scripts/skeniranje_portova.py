@@ -2,7 +2,7 @@
 
 Opcija na pobiranju, zadano isključena (job_port_scan): vlasnik je
 uključuje u postavkama pobiranja. Skenira se svih 65535 TCP i UDP
-portova polite tempom (nmap -T2), domena/poddomena zasebno samo
+portova polite tempom (nmap --max-rate 200), domena/poddomena zasebno samo
 ako ima različit IP u istom pobiranju — isti IP ne skenira se
 dvaput, rezultat se kopira uz naznaku izvora. Ako poslužitelj ili
 vatrozid zabranjuje čitanje portova (filtered, odbijanje,
@@ -54,7 +54,7 @@ def nmap_naredba(ip, protokol=None):
         zastavice, portovi = ["-sS"], "T:1-65535"
     else:
         zastavice, portovi = ["-sS", "-sU"], "T:1-65535,U:1-65535"
-    naredba = [NMAP, "-T2", "-Pn", "-n", "--reason",
+    naredba = [NMAP, "--max-rate", "200", "-Pn", "-n", "--reason",
                *zastavice, "-p", portovi,
                "--max-retries", "1", "-oX", "-"]
     if ":" in str(ip):
@@ -248,7 +248,7 @@ def _zapisi_ishod(conn, cd_id, ip, status, sazetak=None, note=None,
          sazetak.get("udp_open_filtered", 0),
          sazetak.get("udp_filtered", 0),
          sazetak.get("udp_closed", 0), duration_s,
-         "nmap -T2 -sS -sU -p T:1-65535,U:1-65535", note))
+         "nmap --max-rate 200 -sS -sU -p T:1-65535,U:1-65535", note))
     conn.execute(
         "UPDATE crawling_domain SET ports_checked_at = "
         "CURRENT_TIMESTAMP, ports_error = %s WHERE id = %s",
@@ -369,7 +369,7 @@ def obradi_domenu(conn, meta, skeniraj=None):
            ON CONFLICT (crawling_domain_id) DO UPDATE SET
             ip_address = EXCLUDED.ip_address, status = 'running',
             started_at = CURRENT_TIMESTAMP, finished_at = NULL""",
-        (cd_id, ip, "nmap -T2 -sS -sU -p T:1-65535,U:1-65535"))
+        (cd_id, ip, "nmap --max-rate 200 -sS -sU -p T:1-65535,U:1-65535"))
     conn.commit()
 
     def nakon_tcp(tcp):
@@ -429,7 +429,7 @@ def _obradi_grupu(grupa, skeniraj=None):
 def obradi_batch(limit=64, skeniraj=None, paralelno=16):
     """Batch domena grupiranih po IP-u, skeniranje paralelno.
 
-    Polite tempo vrijedi po hostu (-T2); paralelnost je preko
+    Polite tempo je stopa po hostu; paralelnost je preko
     različitih IP adresa (ADR 0118). Prije je jedan worker
     skenirao jedan IP satima i nijedna domena nije završila.
     """

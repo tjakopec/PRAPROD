@@ -28,7 +28,7 @@ različitim uzorcima i razinama do optimalne učinkovitosti.
 
 1. **Portovi paralelno po IP-u:** batch do 64 domene grupira se
    po (pobiranje, IP), 16 IP adresa skenira se istodobno; polite
-   tempo (-T2, svih 65535 TCP+UDP, bez -sV) vrijedi po hostu.
+   tempo (najviše 200 paketa/s po hostu, svih 65535 TCP+UDP, bez -sV) vrijedi po hostu.
    Isti IP u batchu skenira se jednom, ostale domene kopiraju.
 2. **TCP prije UDP-a:** odvojena nmap pokretanja; otvoreni TCP
    portovi zapisuju se čim TCP završi („TCP završen, UDP u
@@ -44,3 +44,8 @@ različitim uzorcima i razinama do optimalne učinkovitosti.
 
 Bez ponovnih pokušaja (ADR 0105) i bez samostalnih poslova:
 paralelnost je unutar workera vrste, pod kapom pobiranja.
+
+Mjerenje na vlastitom stroju: -T2 je serijski i za 65535
+portova praktično ne završava; polite se zato izražava stopom
+--max-rate 200 paketa/s po hostu (2000 portova u 10 s, puni
+TCP opseg oko 5,5 min po hostu), uz 16 hostova istodobno.

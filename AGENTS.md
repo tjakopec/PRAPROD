@@ -174,7 +174,7 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   poruku u `tvrdnje/i18n.py`; sirovi ključ (npr. `novi_nacrt`) ne smije
   se prikazati korisniku (test `test_i18n_kljucevi_koristeni_u_kodu_postoje`).
 - **Skeniranje portova** (ADR 0109): vrsta posla pobiranja, zadano
-  isključena; svih 65535 TCP+UDP polite tempom (nmap -T2, bez -sV),
+  isključena; svih 65535 TCP+UDP polite tempom (nmap --max-rate 200, bez -sV),
   domena/poddomena zasebno samo uz različit IP (isti IP kopija
   rezultata), šifrarnik portova broj+opis hr/en (nepoznat port
   „čeka opis“), filtered/vatrozid zapisuje se kao podatak ne
@@ -234,7 +234,7 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   log, grešku posla ni bazu — greška dohvata sanitizira se.
 - **Optimizacija vrsta poslova** (ADR 0118): skeniranje portova
   paralelno je po različitim IP adresama (16 istodobno, polite
-  -T2 po hostu, TCP rezultat zapisuje se prije UDP-a, isti IP
+  najviše 200 paketa/s po hostu, TCP rezultat zapisuje se prije UDP-a, isti IP
   jednom pa kopija). Fakultetski DNS pod opterećenjem odbija
   upite — systemd-resolved koristi javne DNS poslužitelje uz
   cache (`ops/dns-javni-fallback.sh`). page_job red stvara se
