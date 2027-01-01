@@ -2077,7 +2077,8 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
             return
         if url.path.startswith("/static/leaflet-1.9.4/") or \
                 url.path.startswith("/static/cosmograph-2.6.1/") or \
-                url.path == "/static/karta-posluzitelja.js":
+                url.path == "/static/karta-posluzitelja.js" or \
+                url.path == "/static/cosmograph-analize.js":
             # Leaflet lokalni asseti (ADR 0062): verzija u putanji,
             # cache dug; samo datoteke ispod tvrdnje/static.
             static_dir = os.path.join(

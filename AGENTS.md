@@ -251,3 +251,9 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   `/sustav/` prefiksa, a nginx `sub_filter` ne prepisuje
   `fetch(...)` u JavaScriptu; apsolutna putanja u fetchu pogađa
   početnu stranicu i vraća HTML umjesto JSON-a.
+- **Cosmograph analize** (ADR 0121): klik čvora ističe veze i
+  susjede, panel analize s izlaznim/ulaznim susjedima po
+  jačini, tražilica, filtri .hr/vanjski i najmanja jačina
+  veze, izvoz PNG/CSV/JSON (odabrani čvor sa susjedima, inače
+  filtrirano, inače cijeli graf); hr/en, relativni fetch
+  (ADR 0120), lokalno bez CDN-a.

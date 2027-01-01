@@ -917,6 +917,43 @@ PRIJEVODI = {
     "graf_pocetak": {"hr": "Početak", "en": "Start"},
     "graf_kraj": {"hr": "Kraj", "en": "End"},
     "graf_status": {"hr": "Status", "en": "Status"},
+    "graf_trazi_cvor": {"hr": "Traži čvor (dio naziva)",
+                        "en": "Search node (part of name)"},
+    "graf_samo_hr": {"hr": ".hr čvorovi", "en": ".hr nodes"},
+    "graf_vanjski": {"hr": "Vanjski čvorovi", "en": "External nodes"},
+    "graf_min_jacina": {"hr": "Najmanja jačina veze",
+                        "en": "Minimum link strength"},
+    "graf_primijeni": {"hr": "Primijeni filtar", "en": "Apply filter"},
+    "graf_ponisti": {"hr": "Poništi", "en": "Reset"},
+    "graf_oznake": {"hr": "Oznake čvorova", "en": "Node labels"},
+    "graf_cijeli": {"hr": "Cijeli graf", "en": "Whole graph"},
+    "graf_izvoz_png": {"hr": "Izvoz PNG", "en": "Export PNG"},
+    "graf_panel": {"hr": "Analiza čvora", "en": "Node analysis"},
+    "graf_klik_uputa": {
+        "hr": "Kliknite čvor: istaknut će se njegove veze i "
+              "susjedi. Klik na prazno poništava odabir.",
+        "en": "Click a node: its links and neighbours will be "
+              "highlighted. Clicking empty space clears it."},
+    "graf_najjaci": {"hr": "Najjači čvorovi", "en": "Strongest nodes"},
+    "graf_izlazne": {"hr": "Izlazne veze", "en": "Outgoing links"},
+    "graf_ulazne": {"hr": "Ulazne veze", "en": "Incoming links"},
+    "graf_susjeda": {"hr": "susjeda", "en": "neighbours"},
+    "graf_poveznica_ukupno": {"hr": "poveznica ukupno",
+                              "en": "links in total"},
+    "graf_vrsta_hr": {"hr": ".hr čvor", "en": ".hr node"},
+    "graf_vrsta_vanjski": {"hr": "vanjski čvor", "en": "external node"},
+    "graf_prikazi_jos": {"hr": "Prikaži još", "en": "Show more"},
+    "graf_nema_rezultata": {"hr": "Nema čvora s tim dijelom naziva.",
+                            "en": "No node matches that text."},
+    "graf_filtar_aktivan": {"hr": "Filtar: {n} čvorova istaknuto",
+                            "en": "Filter: {n} nodes highlighted"},
+    "graf_veza": {"hr": "Veza", "en": "Link"},
+    "graf_jacina": {"hr": "jačina", "en": "strength"},
+    "graf_izvoz_opis": {
+        "hr": "Izvoz obuhvaća odabrani čvor i susjede, inače "
+              "filtrirane čvorove, inače cijeli graf.",
+        "en": "Export covers the selected node and neighbours, "
+              "otherwise filtered nodes, otherwise the whole graph."},
     # izvozi
     "izvoz_csv": {"hr": "Izvoz CSV", "en": "Export CSV"},
     "izvoz_json": {"hr": "Izvoz JSON", "en": "Export JSON"},

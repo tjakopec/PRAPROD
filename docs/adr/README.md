@@ -73,3 +73,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0118 Audit vrsta poslova i optimizacija: portovi paralelno po IP-u (16 istodobno, TCP prije UDP-a, isti IP jednom), DNS javni fallback jer fakultetski DNS odbija upite pod opterećenjem, page_job red samo za stranice u opsegu (migracija 036)
 - 0119 Cosmograph graf poveznica: lokalni bundle 2.6.1 bez CDN-a, dva gumba na vrhu programa (domene/poddomene i stranice), nova kartica pune širine bez izbornika, gore podaci o pobiranju, strop 200.000 najjačih bridova
 - 0120 Cosmograph fetch relativna putanja: JS fetch i bundle relativno zbog /sustav/ prefiksa (sub_filter ne prepisuje fetch), provjera da je odgovor JSON s jasnom porukom hr/en
+- 0121 Cosmograph analize grafa: klik čvora ističe veze i susjede, panel susjeda po jačini, tražilica, filtri .hr/vanjski i najmanja jačina veze, izvoz PNG/CSV/JSON, hr/en, UI po Knjizi standarda

@@ -121,10 +121,18 @@ def test_gumbi_i_stranica_pune_sirine_hr_en(monkeypatch):
         stranica = ui.ekran_cosmograph(lang, 21, "domene")
         assert "Top 1M sve vrste" in stranica
         assert "../static/cosmograph-2.6.1/cosmograph.js" in stranica
-        assert 'fetch("cosmograph.json?vrsta=domene")' in stranica
+        assert "../static/cosmograph-analize.js" in stranica
         assert 'fetch("/' not in stranica
+        for kontrola in ("trazilica", "filtar-hr", "filtar-vanjski",
+                         "filtar-jacina", "gumb-filtar", "oznake",
+                         "izvoz-png", "izvoz-csv", "izvoz-json",
+                         "panel-sadrzaj"):
+            assert f'id="{kontrola}"' in stranica
         assert "cdn" not in stranica.lower()
-        assert "<aside" not in stranica  # bez lijevog izbornika
+        # bez lijevog izbornika; aside je panel analize (ADR 0121)
+        assert "<nav" not in stranica
+        assert f'<aside aria-label="{i18n.t("graf_panel", lang)}">' \
+            in stranica
         assert "100vw" in stranica
 
 
@@ -139,5 +147,25 @@ def test_bundle_lokalan_i_rute():
     assert "/static/cosmograph-2.6.1/" in app
     for kljuc in ("graf_cosmograph_domene", "graf_cosmograph_stranice",
                   "graf_cosmograph_greska"):
+        assert i18n.t(kljuc, "hr") != kljuc
+        assert i18n.t(kljuc, "en") != kljuc
+
+
+def test_analize_js_klik_filtri_izvoz():
+    js = _sadrzaj("tvrdnje", "static", "cosmograph-analize.js")
+    # relativni fetch (ADR 0120), klik istice susjede, panel, izvoz
+    assert 'fetch("cosmograph.json?vrsta="' in js
+    assert 'fetch("/' not in js
+    for dio in ("selectPointOnClick: true", "onPointClick",
+                "onBackgroundClick", "onLinkClick", "selectPoints",
+                "resetSelection", "zoomToPoint", "fitView",
+                "captureScreenshot", "izvozCsv", "izvozJson",
+                "panelCvor", "primijeniFiltar", "trazi"):
+        assert dio in js, dio
+    app = _sadrzaj("tvrdnje", "app.py")
+    assert "/static/cosmograph-analize.js" in app
+    for kljuc in ("graf_trazi_cvor", "graf_min_jacina",
+                  "graf_klik_uputa", "graf_najjaci", "graf_izlazne",
+                  "graf_ulazne", "graf_izvoz_png", "graf_panel"):
         assert i18n.t(kljuc, "hr") != kljuc
         assert i18n.t(kljuc, "en") != kljuc

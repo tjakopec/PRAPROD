@@ -824,10 +824,10 @@ def podaci_cosmograph(lang, pobiranje_id, vrsta):
 
 
 def ekran_cosmograph(lang, pobiranje_id, vrsta):
-    """Cosmograph pregled (ADR 0119): nova kartica, puna sirina,
-    bez lijevog izbornika; gore podaci o pobiranju, ispod graf
-    preko cijelog zaslona. Cosmograph je lokalni bundle
-    (tvrdnje/static/cosmograph-2.6.1), bez CDN-a."""
+    """Cosmograph pregled (ADR 0119, analize ADR 0121): nova
+    kartica, puna sirina, bez lijevog izbornika; gore podaci o
+    pobiranju i alatna traka (trazilica, filtri, izvoz), graf
+    lijevo, panel analize desno. Lokalni bundle, bez CDN-a."""
     if vrsta not in ("domene", "stranice"):
         vrsta = "domene"
     with _spoji() as conn:
@@ -848,58 +848,125 @@ def ekran_cosmograph(lang, pobiranje_id, vrsta):
     skraceno = (f'<span class="meta">'
                 f'{i18n.t("graf_skraceno", lang)}</span>'
                 if graf["skraceno"] else "")
+    oznake = {
+        "klik_uputa": i18n.t("graf_klik_uputa", lang),
+        "najjaci": i18n.t("graf_najjaci", lang),
+        "izlazne": i18n.t("graf_izlazne", lang),
+        "ulazne": i18n.t("graf_ulazne", lang),
+        "susjeda": i18n.t("graf_susjeda", lang),
+        "poveznica_ukupno": i18n.t("graf_poveznica_ukupno", lang),
+        "vrsta_hr": i18n.t("graf_vrsta_hr", lang),
+        "vrsta_vanjski": i18n.t("graf_vrsta_vanjski", lang),
+        "prikazi_jos": i18n.t("graf_prikazi_jos", lang),
+        "nema_rezultata": i18n.t("graf_nema_rezultata", lang),
+        "filtar_aktivan": i18n.t("graf_filtar_aktivan", lang),
+        "veza": i18n.t("graf_veza", lang),
+        "jacina": i18n.t("graf_jacina", lang),
+        "greska": i18n.t("graf_cosmograph_greska", lang),
+    }
+    postavke = json.dumps(
+        {"vrsta": vrsta, "lang": lang, "labels": oznake},
+        ensure_ascii=False)
+    t = lambda k: i18n.t(k, lang)  # noqa: E731
     return f"""<!DOCTYPE html><html lang="{lang}"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{e(naslov)} — {e(pob["name"])} — PRAPROD</title>
 <style>
-html,body{{margin:0;height:100%;font-family:system-ui,sans-serif}}
-header{{padding:.6rem 1rem;border-bottom:3px solid #cc2229;
+*{{box-sizing:border-box}}
+html,body{{margin:0;height:100%;font-family:system-ui,-apple-system,
+"Segoe UI",sans-serif;font-size:18px;color:#26282a;background:#f4f4f5}}
+body{{display:flex;flex-direction:column}}
+header{{padding:.6rem 1rem;border-bottom:3px solid #cc2229;background:#fff;
 display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;align-items:baseline}}
 header h1{{font-size:1.3rem;margin:0}}
 .meta{{color:#555}}
-#graf{{width:100vw;height:calc(100vh - 7.5rem)}}
-#stanje{{padding:.4rem 1rem;color:#555}}
+#alatna{{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:end;
+padding:.6rem 1rem;background:#fff;border-bottom:1px solid #d8d9da}}
+#alatna label{{display:flex;flex-direction:column;gap:.2rem;
+font-size:.95rem;font-weight:600}}
+#alatna label.okvir{{flex-direction:row;align-items:center;gap:.45rem;
+min-height:3.2rem;font-weight:400}}
+#alatna input[type=search],#alatna input[type=number]{{
+font-size:1.05rem;min-height:3.2rem;padding:.4rem .7rem;
+border:2px solid #929496;border-radius:14px;background:#fff}}
+#alatna input[type=checkbox]{{width:1.5rem;height:1.5rem;
+accent-color:#cc2229}}
+#alatna button{{font-size:1.05rem;font-weight:700;min-height:3.2rem;
+padding:.4rem 1rem;border:2px solid #cc2229;border-radius:14px;
+background:#cc2229;color:#fff;cursor:pointer}}
+#alatna button.sekundarni{{background:#f4f4f5;color:#26282a;
+border-color:#929496}}
+#alatna button:hover{{filter:brightness(1.08)}}
+:focus-visible{{outline:3px solid #cc2229;outline-offset:2px}}
+.trazilica-okvir{{position:relative}}
+#rezultati{{position:absolute;top:100%;left:0;right:0;z-index:20;
+background:#fff;border:1px solid #929496;border-radius:0 0 14px 14px;
+max-height:22rem;overflow:auto}}
+#rezultati:empty{{border:none}}
+#rezultati .rezultat{{display:block;width:100%;text-align:left;
+background:#fff;color:#26282a;border:none;border-radius:0;
+min-height:2.8rem;font-weight:400;word-break:break-all}}
+#rezultati .rezultat:hover{{background:#f4f4f5}}
+main{{flex:1;display:flex;min-height:0;width:100vw}}
+#graf{{flex:1;min-width:0;background:#fff}}
+aside{{width:24rem;max-width:40vw;overflow:auto;background:#fff;
+border-left:1px solid #d8d9da;padding:1rem}}
+aside h2{{font-size:1.2rem;margin:.2rem 0 .6rem}}
+aside h3{{font-size:1.05rem;margin:1rem 0 .4rem}}
+.cvor-naziv{{word-break:break-all}}
+.uputa{{color:#555}}
+.susjedi{{list-style:none;margin:0;padding:0}}
+.susjedi li{{border-bottom:1px solid #ececed}}
+.susjed,.jos{{display:flex;justify-content:space-between;gap:1rem;
+width:100%;text-align:left;background:none;border:none;cursor:pointer;
+font-size:1rem;padding:.55rem .2rem;color:#26282a}}
+.susjed:hover,.jos:hover{{background:#f4f4f5}}
+.susjed .naziv{{word-break:break-all}}
+.susjed .tezina{{font-variant-numeric:tabular-nums;font-weight:700;
+text-align:right}}
+#stanje{{padding:.4rem 1rem;color:#555;background:#fff;
+border-top:1px solid #d8d9da}}
+@media (max-width:760px){{main{{flex-direction:column}}
+#graf{{min-height:55vh}}aside{{width:100%;max-width:none;
+border-left:none;border-top:1px solid #d8d9da}}}}
 </style></head><body>
 <header><h1>{e(naslov)}: {e(pob["name"])}</h1>
 <span>{meta}</span>{skraceno}</header>
-<div id="stanje">{i18n.t("graf_ucitavanje", lang)}</div>
-<div id="graf"></div>
+<div id="alatna" role="toolbar">
+<span class="trazilica-okvir"><label>{t("graf_trazi_cvor")}
+<input type="search" id="trazilica" autocomplete="off"
+placeholder="ffos.hr"></label><span id="rezultati"></span></span>
+<label class="okvir"><input type="checkbox" id="filtar-hr" checked>
+{t("graf_samo_hr")}</label>
+<label class="okvir"><input type="checkbox" id="filtar-vanjski" checked>
+{t("graf_vanjski")}</label>
+<label>{t("graf_min_jacina")}
+<input type="number" id="filtar-jacina" value="1" min="1" step="1">
+</label>
+<button type="button" id="gumb-filtar">{t("graf_primijeni")}</button>
+<button type="button" id="gumb-ponisti" class="sekundarni">
+{t("graf_ponisti")}</button>
+<label class="okvir"><input type="checkbox" id="oznake" checked>
+{t("graf_oznake")}</label>
+<button type="button" id="gumb-cijeli" class="sekundarni">
+{t("graf_cijeli")}</button>
+<button type="button" id="izvoz-png" class="sekundarni">
+{t("graf_izvoz_png")}</button>
+<button type="button" id="izvoz-csv" class="sekundarni">
+{t("izvoz_csv")}</button>
+<button type="button" id="izvoz-json" class="sekundarni">
+{t("izvoz_json")}</button>
+<span class="meta">{t("graf_izvoz_opis")}</span>
+</div>
+<main><div id="graf"></div>
+<aside aria-label="{t("graf_panel")}"><div id="panel-sadrzaj">
+<p class="uputa">{t("graf_klik_uputa")}</p></div></aside></main>
+<div id="stanje">{t("graf_ucitavanje")}</div>
+<script>window.PRAPROD_COSMOGRAPH = {postavke};</script>
 <script src="../static/cosmograph-2.6.1/cosmograph.js"></script>
-<script>
-fetch("cosmograph.json?vrsta={vrsta}")
- .then(r => {{
-   const vrstaSadrzaja = r.headers.get("content-type") || "";
-   if (!r.ok || !vrstaSadrzaja.includes("application/json")) {{
-     throw new Error("{i18n.t("graf_cosmograph_greska", lang)}");
-   }}
-   return r.json();
- }})
- .then(async podaci => {{
-   const config = {{
-     points: {{ pointIdBy: "id", pointLabelBy: "naziv",
-       pointColorBy: "vrsta",
-       pointColorByMap: {{ hr: "#cc2229", vanjski: "#666666" }},
-       pointSizeBy: "tezina" }},
-     links: {{ linkSourceBy: "izvor", linkTargetsBy: ["cilj"],
-       linkWidthBy: "tezina" }},
-   }};
-   const result = await prepareCosmographData(
-     config, podaci.cvorovi, podaci.bridovi);
-   document.getElementById("stanje").textContent =
-     podaci.cvorovi.length + " / " + podaci.bridovi.length;
-   if (result) {{
-     new Cosmograph(document.getElementById("graf"),
-       {{ points: result.points, links: result.links,
-          ...result.cosmographConfig,
-          showLabels: true, showDynamicLabels: true }});
-   }}
- }})
- .catch(err => {{
-   document.getElementById("stanje").textContent = String(err);
- }});
-</script></body></html>"""
-
+<script src="../static/cosmograph-analize.js"></script>
+</body></html>"""
 
 
 def ekran_sifrarnici(par, lang, pobiranje_id=None):
