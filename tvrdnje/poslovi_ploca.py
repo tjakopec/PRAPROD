@@ -650,6 +650,21 @@ def _vrsta_hide_show(lang, v, odabrana, popis_html=""):
             + (popis_html if otvoreno else "") + "</details>")
 
 
+def _popis_vrsta_html(lang, vrste, odabrana, popis):
+    """Hide/show popis samo vrsta s više od 0 poslova (ADR 0104).
+
+    Vrsta s odgođenim/završnim greškama i trenutačno odabrana vrsta
+    ostaju vidljive da se popis i greške ne izgube; glavna tablica
+    vrsta ostaje kakva je."""
+    vidljive = [v for v in vrste
+                if _preostalo(v) > 0 or v.get("greske")
+                or v["kljuc"] == odabrana]
+    if not vidljive:
+        return f'<p class="meta">{e(i18n.t("poslovi_nema_poslova", lang))}</p>'
+    return "".join(_vrsta_hide_show(lang, v, odabrana, popis or "")
+                   for v in vidljive)
+
+
 def _hide_panel(lang, naslov_kljuc, vrste):
     if not vrste:
         return ""
@@ -707,7 +722,7 @@ def panel(lang, vrste=None, po_satu=None, dodatno=None, wave_id=None,
 <th style="text-align:right">{e(i18n.t("poslovi_procjena", lang))}</th></tr>
 {redovi}</table></div>
 <h3>{e(i18n.t("poslovi_popis", lang))}</h3>
-{"".join(_vrsta_hide_show(lang, v, odabrana, popis or "") for v in vrste)}
+{_popis_vrsta_html(lang, vrste, odabrana, popis)}
 <h3>{e(i18n.t("poslovi_graf_preostalo", lang))}</h3>
 {_graf_preostalo(vrste, lang)}
 <h3>{e(i18n.t("poslovi_graf_sat", lang))}</h3>

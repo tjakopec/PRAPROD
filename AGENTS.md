@@ -137,3 +137,7 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   (ne „Pretraga tvrdnji“), „Novo pobiranje“ desno od njega na
   desnoj strani (ne na dnu), ukupan broj svih pobiranja skroz
   gore desno od opisa zaslona.
+- **Popis poslova samo vrste > 0** (ADR 0104): u „Popisu poslova po
+  vrsti“ na ploči hide/show imaju samo vrste s više od 0 poslova
+  (čeka + u tijeku); vrsta s greškama i odabrana vrsta ostaju
+  vidljive, glavna tablica vrsta ne mijenja se.

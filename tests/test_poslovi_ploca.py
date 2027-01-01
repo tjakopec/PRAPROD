@@ -258,3 +258,29 @@ def test_upiti_poslova_sve_vrste_sva_pobiranja():
             kljuc in ("ocr", "tehnologije", "semantika", "sigurnost",
                       "graf"), kljuc
     assert pp._upit_poslova("nepoznata") is None
+
+def test_popis_vrsta_samo_vise_od_nula():
+    vrste = [{"kljuc": "pobiranje", "ceka": 0, "radi": 3,
+              "tempo_sat": 5, "procjena_sati": 1.0},
+             {"kljuc": "embedding", "ceka": 0, "radi": 0,
+              "tempo_sat": 0, "procjena_sati": 0.0},
+             {"kljuc": "w3c", "ceka": 0, "radi": 0, "greske": 2,
+              "tempo_sat": 0, "procjena_sati": 0.0}]
+    for lang in ("hr", "en"):
+        html = pp.panel(lang, vrste, [])
+        popis = html.split('id="poslovi-')[1:]
+        assert any(p.startswith('pobiranje"') for p in popis)
+        assert not any(p.startswith('embedding"') for p in popis)
+        # vrsta s greškama ostaje vidljiva i bez preostalih poslova
+        assert any(p.startswith('w3c"') for p in popis)
+        # glavna tablica i dalje ima sve vrste
+        assert html.count("<tr><td>") == 3
+    # odabrana vrsta s 0 poslova ostaje vidljiva
+    html = pp.panel("hr", vrste, [], par={"poslovi_vrsta": "embedding"})
+    assert 'id="poslovi-embedding"' in html
+    # sve nula: poruka hr/en, bez hide/show vrsta
+    nula = [dict(v, radi=0, greske=0) for v in vrste]
+    for lang, poruka in (("hr", "Nema poslova ove vrste."),
+                         ("en", "No jobs of this kind.")):
+        html = pp.panel(lang, nula, [])
+        assert poruka in html and 'class="vrsta-poslovi"' not in html
