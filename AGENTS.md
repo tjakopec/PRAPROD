@@ -141,7 +141,6 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   vrsti“ na ploči hide/show imaju samo vrste s više od 0 poslova
   (čeka + u tijeku); vrsta s greškama i odabrana vrsta ostaju
   vidljive, glavna tablica vrsta ne mijenja se.
-
 - **Bez samostalnih poslova i retryja** (ADR 0105, odluka vlasnika
   2027-01-01): nema zakazanih samostalnih provjera sustava ni
   odgode ponovnog pokušaja ni u jednoj vrsti posla. Čovjek
@@ -156,3 +155,7 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   brisanje datoteka (ručne skripte ostaju). Workeri vrsta poslova,
   upravljač opterećenja, systemd restart workera i sinkronizacija
   repozitorija infrastruktura su, ne samostalne provjere podataka.
+- **Novi nacrt** (ADR 0106): gumb desno od „Završi“ na svakom
+  pobiranju; kopija u nacrt (postavke, vrste, niti, opsezi, opis,
+  početne domene), naslov „Kopija {naziv}“, otvara uređivanje;
+  u nacrtu se svaka početna domena može obrisati.

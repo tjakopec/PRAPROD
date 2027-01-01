@@ -2211,7 +2211,7 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
             elif (len(dijelovi) == 4 and dijelovi[1] == "pobiranje"
                     and dijelovi[3] == "uredi"):
                 sadrzaj = podaci_ui.ekran_uredi_pobiranje(
-                    lang, int(dijelovi[2]))
+                    lang, int(dijelovi[2]), par)
             elif len(dijelovi) == 3 and dijelovi[1] == "domena":
                 sadrzaj = podaci_ui.ekran_domena(par, lang, int(dijelovi[2]))
             elif len(dijelovi) == 3 and dijelovi[1] == "stranica":
@@ -3349,7 +3349,8 @@ href="/nove-domene/izvoz.csv{kontekst}">Izvoz CSV</a>
             slug = self._slug()
             akcija = self.path[len("/upravljanje/"):]
             priprema = akcija in ("val-novi", "val-uredi", "val-uvoz",
-                                  "val-vrste")
+                                  "val-vrste", "val-novi-nacrt",
+                                  "val-domena-brisi")
             if not slug or not (je_admin(slug) or (
                     priprema and uloge.smije(slug,
                                              "priprema_pobiranja"))):

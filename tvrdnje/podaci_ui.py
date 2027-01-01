@@ -199,6 +199,12 @@ def akcije_pobiranja(pobiranje, lang, povratak):
     if pobiranje["status"] != "done":
         dijelovi.append(_gumb_status(pobiranje, "done",
                                      i18n.t("zavrsi", lang), povratak, lang))
+    # Novi nacrt desno od Završi (ADR 0106): kopija u nacrtu.
+    dijelovi.append(
+        f'<form method="post" action="/upravljanje/val-novi-nacrt" '
+        f'style="display:inline">'
+        f'<input type="hidden" name="id" value="{pobiranje["id"]}">'
+        f'<button type="submit">{i18n.t("novi_nacrt", lang)}</button></form>')
     if pobiranje["status"] in ("draft", "paused"):
         dijelovi.append(
             f'<a href="/podaci/pobiranje/{pobiranje["id"]}/uredi">'
@@ -336,10 +342,40 @@ def obrazac_uredi_pobiranje(pobiranje, lang):
 <a class="gumb-odustani" href="/podaci/pobiranje/{pobiranje["id"]}">{i18n.t("odustani", lang)}</a></p></form>"""
 
 
-def prikazi_uredi_pobiranje(pobiranje, lang, kategorije=()):
+def prikazi_uredi_pobiranje(pobiranje, lang, kategorije=(), domene=None,
+                            par=None):
     """Uredi pobiranje na zasebnom zaslonu (odluka vlasnika 2026-12-31):
     detalji pobiranja nemaju dio za uređivanje ni uvoz domena; oboje je
     ovdje, kad je pobiranje u nacrtu ili pauzirano."""
+    popis_domena = ""
+    if pobiranje["status"] == "draft" and domene is not None:
+        par = par or {}
+        redovi = []
+        for d in domene["items"]:
+            redovi.append(
+                f'<tr><td>{e(d["domainname"])}</td>'
+                f'<td>{e(d.get("kategorija") or "")}</td>'
+                f'<td><form method="post" '
+                f'action="/upravljanje/val-domena-brisi" '
+                f'style="display:inline">'
+                f'<input type="hidden" name="id" '
+                f'value="{pobiranje["id"]}">'
+                f'<input type="hidden" name="posao_id" value="{d["id"]}">'
+                f'<button class="gumb-opasni" type="submit">'
+                f'{i18n.t("obrisi_domenu", lang)}</button></form></td></tr>')
+        popis_domena = (
+            f'<section class="panel"><h2>'
+            f'{i18n.t("podaci_domene", lang)}</h2>'
+            + _filtri(f'/podaci/pobiranje/{pobiranje["id"]}/uredi',
+                      [("q_domene", i18n.t("domena", lang),
+                        par.get("q_domene", ""), None)], lang)
+            + _tablica([i18n.t("domena", lang),
+                        i18n.t("kategorija", lang),
+                        i18n.t("akcije", lang)], redovi, lang)
+            + _stranicenje(par, domene,
+                           f'/podaci/pobiranje/{pobiranje["id"]}/uredi',
+                           lang, parametar="page_domene")
+            + "</section>")
     uvoz = ""
     if pobiranje["status"] in ("draft", "paused"):
         uvoz = (f'<section class="panel obrazac-panel">'
@@ -350,10 +386,12 @@ def prikazi_uredi_pobiranje(pobiranje, lang, kategorije=()):
          (f'/podaci/pobiranje/{pobiranje["id"]}', pobiranje["name"]),
          (None, i18n.t("uredi_pobiranje", lang)))}
 <section class="panel obrazac-panel">{obrazac_uredi_pobiranje(pobiranje, lang)}</section>
+{popis_domena}
 {uvoz}"""
 
 
-def ekran_uredi_pobiranje(lang, crawling_id):
+def ekran_uredi_pobiranje(lang, crawling_id, par=None):
+    par = par or {}
     with _spoji() as conn:
         pobiranje = api.get_crawling(conn, crawling_id)
         if not pobiranje:
@@ -361,7 +399,18 @@ def ekran_uredi_pobiranje(lang, crawling_id):
                     f'{i18n.t("podaci_nema_pobiranja", lang)}</p>')
         kategorije = upravljanje_api.list_categories(
             conn, per_page=100)["items"]
-    return prikazi_uredi_pobiranje(pobiranje, lang, kategorije)
+        domene = None
+        if pobiranje["status"] == "draft":
+            try:
+                stranica = int(par.get("page_domene", "1") or 1)
+            except ValueError:
+                stranica = 1
+            domene = upravljanje_api.list_jobs(
+                conn, search=par.get("q_domene", ""),
+                wave_id=crawling_id, page=stranica, per_page=10,
+                samo_pocetne=True)
+    return prikazi_uredi_pobiranje(pobiranje, lang, kategorije,
+                                   domene=domene, par=par)
 
 
 def obrazac_uvoz_domena(pobiranje, kategorije, lang):

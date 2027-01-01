@@ -229,6 +229,8 @@ PRIJEVODI = {
     "pokreni": {"hr": "Pokreni", "en": "Start"},
     "pauziraj": {"hr": "Pauziraj", "en": "Pause"},
     "zavrsi": {"hr": "Završi", "en": "Finish"},
+    "novi_nacrt": {"hr": "Novi nacrt", "en": "New draft"},
+    "obrisi_domenu": {"hr": "Obriši domenu", "en": "Delete domain"},
     "poslovi": {"hr": "Poslovi", "en": "Jobs"},
     "uvoz_domena": {"hr": "Uvoz domena (jedna po retku)", "en": "Import domains (one per line)"},
     "uvezi": {"hr": "Uvezi", "en": "Import"},

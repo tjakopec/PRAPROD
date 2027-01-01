@@ -245,6 +245,69 @@ def create_wave(conn, name, levels=1, description=None, actor="sustav",
     return rezultat
 
 
+def kopiraj_wave(conn, wave_id, actor="sustav"):
+    """Novi nacrt (ADR 0106): kopija pobiranja u statusu nacrt.
+
+    Kopiraju se osnovni podaci/postavke (naziv s prefiksom "Kopija",
+    opis, razine, broj niti, vrste poslova i opsezi) i početne
+    domene s kategorijama. Podaci samog pobiranja (stranice,
+    dokumenti, rezultati, otkrivene poddomene i aliasi) ne kopiraju
+    se; nove domene kreću iz reda (queued)."""
+    stupci = ", ".join(VRSTE_POSLOVA[k] for k in VRSTE_POSLOVA)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT name, description, levels_crawling, thread_count, "
+            f"{stupci}, screenshot_scope, lighthouse_scope, w3c_scope "
+            "FROM crawling WHERE id = %s", (wave_id,))
+        red = cur.fetchone()
+        if not red:
+            raise ValueError("pobiranje ne postoji")
+        naziv = ("Kopija " + red[0])[:100]
+        cur.execute(
+            "INSERT INTO crawling (name, description, startdate, "
+            "levels_crawling, thread_count, status, is_active, "
+            f"{stupci}, screenshot_scope, lighthouse_scope, w3c_scope) "
+            "VALUES (%s,%s,CURRENT_TIMESTAMP,%s,%s,'draft',FALSE,"
+            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 3))
+            + ") RETURNING id",
+            (naziv, red[1], red[2], red[3], *red[4:]))
+        novi_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO crawling_domain (domain_history_id, crawling_id, "
+            "realurl, normalized_host, domain_type, tld, status, source, "
+            "category_id, priority, is_subdomain) "
+            "SELECT domain_history_id, %s, realurl, normalized_host, "
+            "domain_type, tld, 'queued', 'kopija', category_id, priority, "
+            "FALSE FROM crawling_domain WHERE crawling_id = %s "
+            "AND is_subdomain = FALSE AND alias_of_id IS NULL",
+            (novi_id, wave_id))
+        domena = cur.rowcount
+        _log(cur, actor, "kopija_nacrt", "crawling", novi_id,
+             {"izvor_id": wave_id, "name": naziv, "domena": domena})
+    conn.commit()
+    return {"id": novi_id, "status": "draft", "name": naziv,
+            "domena": domena}
+
+
+def obrisi_domenu_iz_nacrta(conn, wave_id, job_id, actor="sustav"):
+    """Brisanje pojedine početne domene s pobiranja u nacrtu
+    (ADR 0106); izvan nacrta domena se ne briše."""
+    with conn.cursor() as cur:
+        if _status_pobiranja(cur, wave_id) != "draft":
+            raise ValueError("domena se može obrisati samo dok je "
+                             "pobiranje u statusu nacrt")
+        cur.execute(
+            "DELETE FROM crawling_domain WHERE id = %s "
+            "AND crawling_id = %s AND is_subdomain = FALSE",
+            (job_id, wave_id))
+        if not cur.rowcount:
+            raise ValueError("domena ne postoji na ovom pobiranju")
+        _log(cur, actor, "obrisi_domenu", "crawling", wave_id,
+             {"crawling_domain_id": job_id})
+    conn.commit()
+    return {"id": wave_id, "obrisano": 1}
+
+
 STATUSI_UREDANJA = ("draft", "paused")
 
 
@@ -799,7 +862,7 @@ def import_domains_parovi(conn, wave_id, parovi, source="uvoz",
 
 # ---------------------------------------------------------------- red poslova
 def list_jobs(conn, search="", status="", wave_id=None, category="", wave_id_not=None,
-              page=1, per_page=20, wave_status=""):
+              page=1, per_page=20, wave_status="", samo_pocetne=False):
     uvjeti, parametri = ["TRUE"], []
     if search:
         uvjeti.append("d.domainname ILIKE %s"); parametri.append(f"%{search}%")
@@ -813,6 +876,8 @@ def list_jobs(conn, search="", status="", wave_id=None, category="", wave_id_not
         uvjeti.append("c.status = %s"); parametri.append(wave_status)
     if wave_id_not:
         uvjeti.append("cd.crawling_id <> %s"); parametri.append(wave_id_not)
+    if samo_pocetne:
+        uvjeti.append("cd.is_subdomain = FALSE AND cd.alias_of_id IS NULL")
     sql = (
         "SELECT cd.id, cd.crawling_id, c.name AS val, c.status AS val_status, "
         "d.domainname, cd.realurl, "

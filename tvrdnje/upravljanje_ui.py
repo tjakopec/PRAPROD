@@ -1344,6 +1344,13 @@ def obradi_akciju(akcija, podaci, actor):
                            w3c_opseg=v("w3c_opseg"), actor=actor,
                            niti=v("niti", "10"))
             return f"/podaci/pobiranje/{int(v('id'))}"
+        if akcija == "val-novi-nacrt":
+            rez = api.kopiraj_wave(conn, int(v("id")), actor=actor)
+            return f"/podaci/pobiranje/{rez['id']}/uredi"
+        if akcija == "val-domena-brisi":
+            api.obrisi_domenu_iz_nacrta(conn, int(v("id")),
+                                        int(v("posao_id")), actor=actor)
+            return f"/podaci/pobiranje/{int(v('id'))}/uredi"
         if akcija == "val-status":
             api.set_wave_status(conn, int(v("id")), v("status"), actor=actor)
             povratak = v("povratak", "/podaci")
