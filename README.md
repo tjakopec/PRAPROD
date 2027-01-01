@@ -1,9 +1,22 @@
 # PRAPROD — Praćenje i analiza promjena na .hr domeni
 
-Javni repozitorij koda projekta **PRAPROD** (581-UNIOS-66), Filozofski fakultet
-Osijek, voditelj Tomislav Jakopec. Projekt od 2025. do 2029. longitudinalno
-prati .hr domenski prostor: tehničke, sadržajne i aspekte digitalnog
-kontinuiteta, uz lokalnu analizu velikim jezičnim modelima.
+Javni repozitorij koda projekta **PRAPROD** (581-UNIOS-66) koji se provodi
+na **Filozofskom fakultetu u Osijeku** od 1. listopada 2025. do
+30. rujna 2029. Voditelj projekta je izv. prof. dr. sc. Tomislav Jakopec.
+Projekt financira Europska unija – NextGenerationEU.
+
+PRAPROD longitudinalno prati .hr domenski prostor: tehničke i sadržajne
+karakteristike mrežnih mjesta te aspekte digitalnog kontinuiteta. Sustav
+je upravljački informacijski sustav u kojem čovjek zadaje i vodi svako
+pobiranje, a rezultati se pohranjuju u bazu s dokazima (hashovima,
+statusima, zaglavljima i snimkama) pa se mogu uspoređivati kroz vrijeme.
+Cilj je da sustav radi i na kompletnoj .hr domeni (cca 150.000 domena),
+ne samo na uzorcima.
+
+Suradnici na projektu: prof. dr. sc. Damir Hasenay, prof. dr. sc. Zoran
+Velagić, prof. dr. sc. Gordana Dukić, izv. prof. dr. sc. Josipa
+Selthofer, izv. prof. dr. sc. Hrvoje Volner, Ines Hocenski, Ines Horvat,
+Nikolina Begović i Bruno Eržić (administrativna podrška).
 
 ## Radni paketi
 
@@ -13,68 +26,217 @@ kontinuiteta, uz lokalnu analizu velikim jezičnim modelima.
 - **RP4** Analiza elemenata digitalnog kontinuiteta (privatnost, sigurnost,
   digitalna trulež, otvoreni obrazovni sadržaji)
 
-## Struktura
+Radni paketi ažurirat će se kasnije, nakon što se sustav tvrdnji pomnije
+osmisli kao priprema za kreiranje vlastitih modela na SUPEK-u. Za sada se
+tijekom pobiranja **ne kreiraju nove tvrdnje**; postojeće tvrdnje i ocjene
+stručnjaka ostaju u sustavu.
+
+## Što sustav radi
+
+### Upravljanje pobiranjima
+
+- **Pobiranje** je temeljna jedinica rada: čovjek ga stvara, pokreće,
+  pauzira, nastavlja, završava i briše iz sučelja. Nema poslova na razini
+  sustava koji se samostalno izvode niti zakazanih automatskih provjera;
+  sve se radi pod kapom pobiranja koje čovjek odabere.
+- Novo pobiranje: naziv i opis, razine pobiranja (zadano 1), početne
+  domene pojedinačno ili uvozom CSV/JSON datoteke (s predlošcima),
+  **broj niti** (domena istodobno, zadano 10, najviše 128 prema fizičkom
+  stropu poslužitelja) i odabir vrsta poslova s opsegom (naslovnice / sve
+  stranice) gdje je primjenjivo.
+- Uređivanje je moguće dok je pobiranje u nacrtu ili pauzirano.
+  **Novi nacrt** kopira postavke, vrste poslova, niti, opsege, opis i
+  početne domene postojećeg pobiranja u novo pobiranje u statusu nacrt
+  (naslov „Kopija …“); podaci samog pobiranja ne kopiraju se, a u nacrtu
+  se svaka početna domena može obrisati.
+- Pauza vrijedi za sve vrste poslova. Red poslova je FIFO: novo pobiranje
+  ide na kraj reda, a pauzirano starije pobiranje ne blokira novije.
+- **Bez ponovnih pokušaja**: ako nešto ne uspije, ishod i razlog zapišu se
+  u bazu i ide se dalje — stanje je snimka u trenutku pobiranja, a nova
+  provjera dolazi s novim pobiranjem. Jedina kontinuirana iznimka je
+  nadzor zaglavljenih poslova: posao bez napretka dulje od 20 minuta
+  zaustavlja se, razlog se zapisuje u bazu i posao se ne pokreće ponovno.
+- Cijela aplikacija vezana je uz jedno globalno odabrano pobiranje
+  (tvrdnje, red poslova, RAG, statistika, W3C, postkvantna spremnost…).
+  Iznimke su Podaci u bazi (upravljanje svim pobiranjima), Poslužitelj,
+  Šifrarnici, nadzorna ploča poslova (zbraja sva aktivna pobiranja) i
+  javni dio (pokazuje dovršena pobiranja).
+- **Podaci u bazi** top-down: pobiranja kao paneli (opis, vrijeme,
+  napredak, zauzeće diska, statistika, vrste poslova) → domene →
+  poddomene → stranica s detaljima i snimkom. Svaki zaslon ima
+  pretraživanje, filtriranje i straničenje po 10.
+- **Nadzorna ploča poslova**: po vrsti posla čeka / u tijeku / tempo /
+  procjena završetka (Čeka su samo poslovi u redu, U tijeku samo oni koji
+  rade) te hide/show popis poslova svih pobiranja s nazivom pobiranja,
+  straničenjem po 10 i detaljima pojedinog posla (domena, status,
+  početak, trajanje, greška, pokušaji).
+
+### Vrste poslova pobiranja
+
+Svako pobiranje uključuje/isključuje vrste poslova. Zadano su uključeni
+samo pobiranje domena i tehnologije; ostale vrste uključuje voditelj
+prema potrebi i trošku.
+
+| Vrsta posla | Što radi |
+| --- | --- |
+| Pobiranje domena | Pobire stranice, resurse i dokumente .hr domena i poddomena |
+| Tehnologije | Prepoznaje tehnologije naslovnice s dokazom i pouzdanošću |
+| Embedding | Chunkovi teksta i embedding vektori (pgvector) za RAG |
+| OCR/vision | Tekst iz dokumenata i slika (Tesseract → vision modeli) |
+| Snimke | Snimke zaslona naslovnica (headless Chromium) |
+| Lighthouse/WCAG | Performanse, pristupačnost, najbolje prakse, SEO, WCAG nalazi |
+| W3C | Validacija HTML-a i CSS-a, greške po vrsti u šifrarniku |
+| Postkvantna spremnost | TLS i postkvantna razmjena ključeva, ocjena i slabe točke |
+| Semantika i licence | Strukturirani podaci, autori, datumi, licence, identifikatori |
+| Sigurnost i privatnost | Pasivna analiza zaglavlja, kolačića i trećih usluga |
+| Graf poveznica | Bridovi domena → host, top izvori i ciljevi poveznica |
+| Skeniranje portova | Otvoreni TCP/UDP portovi poslužitelja, šifrarnik portova |
+
+### Pobiranje
+
+- Pobiru se samo .hr domene; vanjske poveznice bilježe se kao resursi.
+  Poštuje se `robots.txt`, razmak je 2 sekunde po hostu, a alat se
+  identificira informativnim User-Agent zaglavljem.
+- Poddomene nasljeđuju postavke i vrste poslova roditelja, a razina
+  pobiranja računa se od početne stranice svake poddomene. Dokumenti se
+  preuzimaju bez obzira na razinu.
+- Aliasi i `www` inačice prepoznaju se automatski (preusmjeravanje,
+  canonical, korijenska .hr provjera) i ne pobiru se dvaput.
+- Bot zaštita (npr. Cloudflare JS provjera) ne tretira se kao pravo
+  pristupa: stranica se jednom dohvati pravim preglednikom s istim
+  User-Agentom; interaktivna provjera (CAPTCHA/Turnstile) ne rješava se
+  automatski, nego se nalaz zapiše i ide se dalje.
+- HTTP status dokumenta (404/410 mrežna trulež, 401/403 pravo pristupa,
+  5xx greška poslužitelja) zapisuje se kao nalaz, ne kao greška obrade.
+- Osobni podaci (OIB, e-pošta, telefon) anonimiziraju se prije pohrane.
+  HTML i datoteke pohranjuju se na disk po hashu sadržaja; slike i snimke
+  ostaju trajno, ostale datoteke mogu se nakon obrade obrisati uz
+  naznaku „Datoteka obrisana“ u bazi.
+
+### Analize i podaci
+
+- **Stranice, resursi, dokumenti i slike** s metapodacima, hashovima,
+  veličinama i statusima. Šifrarnik tipova dokumenata (deklarirani i
+  detektirani MIME tip, čime se obrađuje, status podrške); novi format
+  automatski se upisuje kao „čeka podršku“.
+- **OCR/vision**: Tesseract (hrv+eng), zatim lokalni vision modeli;
+  deduplikacija po hashu sadržaja, mrtvi hostovi i HTTP statusi završni
+  su nalazi, ne greške.
+- **Embedding i RAG**: bge-m3 embedding chunkova na GPU-u, pravi red
+  poslova u bazi; RAG pretraživanje radi samo nad odabranim završenim
+  pobiranjem sa završenim embeddingom.
+- **Tehnologije**: vlastiti motor nad javnim otiscima tehnologija,
+  šifrarnik tehnologija i vezna tablica s verzijom, pouzdanošću i
+  dokazom (ključni sažetak lokalnog modela).
+- **Snimke i Lighthouse/WCAG**: red poslova po stranici, ocjene i
+  metrike, WCAG prekršaji; snimka je vidljiva na detalju stranice.
+- **W3C**: greške validatora grupirane po vrsti u šifrarniku s opisom
+  kada se greška događa i najčešćim rješenjem (hr/en, edukativna
+  komponenta); prikaz domena top-down od najmanje ukupnih grešaka.
+- **Postkvantna spremnost**: mjeri ML-KEM razmjenu ključeva, TLS verziju,
+  cipher, certifikat i slabe točke; ocjena spremna / djelomično / nije /
+  nepoznato s razlozima, konkretnim koracima i izvorima (NSA, NIST,
+  ENISA) na hrvatskom i engleskom. Cilj je pomoći .hr domeni da se
+  pripremi, ne samo je ocijeniti.
+- **DNS sigurnost pošte**: MX, SPF, DKIM selektori, DMARC, MTA-STS,
+  TLS-RPT, BIMI, DNSSEC i CAA, s ocjenom i slabim točkama.
+- **Semantika i licence**: JSON-LD/microdata/RDFa tipovi, autori i
+  datumi, licence, trajni identifikatori (DOI, Handle, URN, ORCID,
+  ROR), hreflang, feedovi i javni API-ji.
+- **Sigurnost i privatnost**: pasivno — sigurnosna zaglavlja, kolačići
+  samo naziv i oznake (vrijednost se nikad ne pohranjuje), treće usluge,
+  miješani sadržaj, zastarjele biblioteke. Bez aktivnog traženja
+  ranjivosti.
+- **Graf poveznica**: čvor je domena/poddomena, strelica poveznica;
+  nazivi domena vide se samo u sustavu, javno samo agregati.
+- **Skeniranje portova** (zadano isključeno): svih 65535 TCP i UDP
+  portova polite tempom (nmap), domena/poddomena zasebno samo uz
+  različit IP; šifrarnik portova s opisima, filtered/vatrozid zapisuje
+  se kao podatak, ne greška. Prikaz u hide/show panelu statistike
+  domene, javno samo agregati bez naziva domena i IP adresa.
+- **Statistika domene**: HTTP telemetrija, DNS/WHOIS, IP adrese,
+  geolokacija (IP2Location), cloud sustavi (šifrarnik; origin iza
+  Cloudflarea ne nagađa se) i svi nalazi vrsta poslova na jednom mjestu.
+- **Karta poslužitelja**: lokacije poslužitelja na karti (Leaflet,
+  lokalni asseti), krugovi prema broju poslužitelja, popis domena po
+  lokaciji, cloud domene odvojeno jer nisu točka na karti.
+- **PRAPROD domena**: poredak prvih 10 domena/poddomena po pobiranju
+  prema tehničkim kriterijima (bez sadržaja), težine uređuje voditelj u
+  bazi; domena bez mjerenja aktivnog kriterija izostavlja se, a bez
+  standardne ML-KEM razmjene ukupna ocjena ograničena je na 80. Zasad
+  samo interno u sustavu.
+- **Nove domene**: .hr domene prvi put viđene u Certificate Transparency
+  logovima (ručno pokretanje, bez stalnog sakupljanja); „nova“ znači prvi
+  put viđena u našem praćenju, ne nužno tek registrirana.
+- **Promjene**: pregled promjena između pobiranja (link rot i sadržajni
+  drift). Model promjene kao zasebnog događaja u backlogu je nakon prvog
+  uspješnog pobiranja.
+- **Poslužitelj**: CPU, RAM, disk, GPU i servisi, mjerenje na zahtjev
+  („Izmjeri sada“), upravljač opterećenja drži batch poslove prema
+  ciljanom opterećenju uz prednost web/AI korisnika.
+
+### Javni dio
+
+Javno dostupni podaci praćenja pokazuju samo **dovršena pobiranja** i
+samo **agregate bez naziva domena**: KPI s udjelima, ključni nalazi,
+metodologija iz stvarnog pobiranja, na hrvatskom i engleskom, uz EU
+vidljivost. Usporedbe više pobiranja zasad nema.
+
+### Pristup i uloge
+
+- Prijava suradnika LDAP-om ustanove (ffos.hr); pristup imaju samo
+  suradnici projekta. Kod stručnjaka ostaje kao rezerva.
+- Program **Operateri** (samo voditelj): uloge voditelj projekta,
+  predmetni stručnjak, asistent i administrativno osoblje, s ovlastima
+  po ekranu i zapisom promjena u `upravljanje_log`.
+- Sučelje je dvojezično (hr/en), svaka oznaka i poruka postoji na oba
+  jezika, a EU vidljivost obavezna je na svim ekranima i izvozima.
+- Šifrarnici (tehnologije, tipovi dokumenata, W3C vrste grešaka, cloud
+  sustavi, semantički tipovi, sigurnosni nalazi, treće usluge, relacije
+  poveznica, kriteriji nagrade, portovi…) uređuju se u sustavu s pretragom,
+  filtriranjem i straničenjem; nova vrijednost automatski se upisuje kao
+  „čeka opis“.
+
+## Arhitektura
+
+Modularni monolit u Pythonu, PostgreSQL s pgvector proširenjem,
+server-renderirano sučelje (HTMX), redovi poslova u bazi i trajni
+workeri (systemd), datoteke na disku po hashu. Shema vlasnika
+(`database.sql`) izvor je istine; promjene idu idempotentnim migracijama
+u `migracije/`. Odluke se zapisuju kao ADR-ovi u `docs/adr/`, izgled
+propisuje Knjiga grafičkih standarda. Razvoj je na Gitei na poslužitelju
+projekta, a GitHub `main` sinkronizira se nakon zelenih testova
+(fast-forward, bez forcea).
+
+## Struktura repozitorija
 
 - `crawler/` — pobiranje stranica i resursa
+- `tvrdnje/` — informacijski sustav (sučelje, i18n hr/en, LDAP prijava,
+  Podaci u bazi, nadzorna ploča, javni dio)
+- `api/` — servisni sloj upravljanja (pobiranja, domene, šifrarnici)
+- `scripts/` — workeri i alati (OCR/vision, embedding, snimke,
+  Lighthouse, W3C, tehnologije, postkvantna provjera, statistika
+  domene, dodatne analize, nadzor zaglavljenih poslova, upravljač
+  opterećenja, nove domene iz CT logova)
+- `database.sql`, `migracije/` — shema baze i migracije
 - `domain_data_crawler.py` — DNS i WHOIS podaci o domeni
 - `tech_analyzer.py` — prepoznavanje tehnologija
-- `database.sql` — shema relacijske baze (PostgreSQL)
-- `uzorak/uzorak-100.csv` — razvojni uzorak od 100 .hr URL-ova po kategorijama
-- `pipeline/`, `planner/` — projektna dokumentacija i planiranje
-- `tvrdnje/` — informacijski sustav (port 3100): **tvrdnje po stručnjaku**
-  (svaki stručnjak svoj paket po području i svoj kod za prijavu; admin vidi
-  sve i statistiku po stručnjaku), pobiranje, **Promjene**
-  (link rot i semantički drift iz dnevnih snapshotova, `/promjene`); u detalju
-  domene (Pobiranje i Promjene) prikazuje **snimku naslovnice i vision opis
-  dizajna**; **javni dashboard** bez prijave na `/javno`
-  (hrvatski, `?lang=en` engleski) i `/javno.json`: samo agregati uzorka
-  (statusi, kategorije, tehnologije, TLS, prosjeci Lighthouse/WCAG, trend
-  dostupnosti, link rota i drifta), serverski SVG grafovi bez vanjskih
-  CDN-a, bez imena domena, tvrdnji i osobnih podataka; **Nove domene**
-  (`/nove-domene`, iza prijave): .hr domene prvi put viđene u CT logovima,
-  filtri po danu/uzorku, pretraga, statistika po danu i izdavatelju, izvoz;
-  na javnom dashboardu samo agregat po danu, bez imena
-- `scripts/generiraj_tvrdnje.py` — idempotentno generiranje paketa tvrdnji po
-  stručnjaku iz snapshotova, snimki s vision opisima i pilot paketa
-  (Hasenay/Horvat kontinuitet i baština, Velagić sadržaj/nakladništvo,
-  Selthofer vizualno, Hocenski tehničko/autorska prava, Volner povijest,
-  Dukić statistika, Jakopec pilot); svaka tvrdnja s dokazom, otprilike svaka
-  četvrta namjerno upitna (oznaka samo na poslužitelju)
-- `scripts/snapshot.py` — snapshot uzorka, samo ručno pokretanje
-  (ADR 0105: bez samostalnih zakazanih poslova)
-- `scripts/snimke.py` — snimke naslovnica (headless Chromium/Playwright,
-  1280×800 JPEG, datoteke u `SNIMKE_DIR`, zapis i hash u tablici
-  `praprod_snimka`) i vision opis dizajna na hrvatskom lokalnim modelom na
-  Ollami (zadano `gemma4:31b`, pričuva `qwen3-vl:8b`); vrsta posla
-  pobiranja. Domene kojima `robots.txt` zabranjuje pobiranje ne snimaju se.
-- `scripts/lighthouse.py` — Lighthouse audit naslovnica (Node LTS u
-  `/opt/praprod/node`, paket u `/opt/praprod/lighthouse`, Chromium iz
-  Playwright instalacije preko `CHROME_PATH`): ocjene performance /
-  accessibility / best-practices / SEO, metrike LCP/CLS/TBT/FCP/SI/TTI i
-  WCAG prekršaji iz axe audita u tablici `praprod_lighthouse` vezanoj uz
-  snapshot; vrsta posla pobiranja. Robots-zabrana se poštuje (samo
-  zapis, bez audita). U informacijskom sustavu: panel u detalju Pobiranja,
-  prosjeci/najbolji/najgori u Statistici pobiranja i filtar najmanje
-  Lighthouse ocjene u popisu Pobiranja.
-- `scripts/nove_domene_ct.py` — nove .hr domene iz Certificate
-  Transparency logova preko vlastitog CertStream poslužitelja na ffosaiju
-  (certstream-server-rust, samo localhost, SSE tok filtriran na "hr";
-  crt.sh upit za cijeli .hr vraća 502/timeout, provjereno 2026-12-29).
-  Sakupljač radi samo ručnim pokretanjem (ADR 0105 ukida stalno
-  sakupljanje i dnevni cron izvještaj);
-  deduplikacija na registrabilnu domenu i SHA-256 otisak certifikata,
-  oznaka domena iz uzorka, tablice `praprod_nova_domena`,
-  `praprod_ct_certifikat` i `praprod_ct_dohvat`. "Nova" znači prvi put
-  viđena u našem praćenju, ne nužno tek registrirana (obnova certifikata)
+- `docs/` — ADR-ovi, Knjiga grafičkih standarda, backlog
+- `ops/` — reproducibilne instalacijske i operativne skripte
+- `uzorak/uzorak-100.csv` — razvojni uzorak od 100 .hr URL-ova po
+  kategorijama
 - `tests/` — testovi
 
 Popis svih .hr domena (CARNET) ne objavljuje se u ovom repozitoriju.
 
 ## Etika pobiranja
 
-Pobiranje poštuje `robots.txt`, ograničava učestalost zahtjeva prema istom
-poslužitelju i anonimizira osobne podatke (OIB, e-pošta, telefon) prije
-pohrane. Alat se identificira informativnim User-Agent zaglavljem.
+Pobiranje poštuje `robots.txt`, ograničava učestalost zahtjeva prema
+istom poslužitelju i anonimizira osobne podatke prije pohrane. Alat se
+identificira informativnim User-Agent zaglavljem. Javno se objavljuju
+samo agregati bez naziva domena. Sustav je mjerenje i praćenje
+karakteristika .hr domene, ne arhiviranje (bez WARC-a; dokaz su hashovi
+i metapodaci) i ne skener ranjivosti.
 
 ## Pokretanje testova
 
