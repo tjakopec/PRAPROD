@@ -131,15 +131,70 @@ def test_ekran_red_samo_odabrano_glavno():
         assert pauza in html and gotovo in html
         assert html.count('<details class="panel">') == 2
 
-def test_tempo_nula_kad_nista_ne_ceka():
-    # Isključena vrsta na aktivnom pobiranju: nema preostalog posla
-    # (čeka + u tijeku = 0) pa tempo mora biti 0, inače ploča izgleda
-    # kao da embedding radi. Dok poslovi rade, tempo ostaje (ADR 0098).
+def test_tempo_stvaran_i_u_koraku_kad_red_prazan():
+    # ADR 0128: vrsta bez posla u redu uz nezavršene domene
+    # aktivnog pobiranja nije gotova nego u koraku, a tempo je
+    # stvarno završeno zadnji sat (ne gasi se na 0). Vlasnik je
+    # vidio 0 i „gotovo“ za vrste koje su obradile sve završene
+    # domene dok je preko 1.300 domena još nezavršeno.
+    vrste = [{"kljuc": "tehnologije", "ceka": 0, "radi": 0,
+              "tempo_sat": 106},
+             {"kljuc": "embedding", "ceka": 5, "radi": 0,
+              "tempo_sat": 1000},
+             {"kljuc": "w3c", "ceka": 0, "radi": 0,
+              "tempo_sat": 144}]
+    pp._primijeni_u_koraku(vrste, {"tehnologije", "embedding"})
+    teh, emb, w3c = vrste
+    assert teh["u_koraku"] is True and teh["tempo_sat"] == 106
+    assert teh["procjena_sati"] == 0
+    # vrsta s preostalim poslom nije u koraku
+    assert emb["u_koraku"] is False and emb["procjena_sati"] == 0.005
+    # bez nezavršenih domena vrsta je stvarno gotova
+    assert w3c["u_koraku"] is False
+    for lang, u_koraku, gotovo in (
+            ("hr", "u koraku (čeka pobiranje)", "gotovo"),
+            ("en", "caught up (waiting for crawling)", "done")):
+        assert pp.oblikuj_trajanje(0, lang, True) == u_koraku
+        assert pp.oblikuj_trajanje(0, lang) == gotovo
+        html = pp.panel(lang, [dict(v) for v in vrste], [])
+        assert u_koraku in html and ">106</td>" in html
+    # ukupna procjena: u koraku samo kad nijedna vrsta nema
+    # procjenu dulju od nule
+    uk = pp.sazetak([dict(teh), dict(w3c)])
+    assert uk["u_koraku"] is True and uk["procjena_sati"] == 0
+    uk = pp.sazetak([dict(v) for v in vrste])
+    assert uk["u_koraku"] is False
     korijen = os.path.join(os.path.dirname(__file__), "..")
     sadrzaj = open(os.path.join(korijen, "tvrdnje/poslovi_ploca.py")).read()
-    assert "if not _preostalo(v):" in sadrzaj
-    assert 'v["tempo_sat"] = 0' in sadrzaj
-    assert "c.job_embedding AND c.status=%s" in sadrzaj
+    assert 'v["tempo_sat"] = 0' not in sadrzaj
+    # izmišljeni minimumi samo dok ima preostalog posla
+    assert "if status == \"active\" and ceka_emb + radi_emb" in sadrzaj
+    assert "w3c_tempo(sat_w3c, deset_w3c)" in sadrzaj
+    assert "if ceka_w3c else sat_w3c" in sadrzaj
+    assert "TEMPO_MIN[kljuc] if ceka + radi else 0" in sadrzaj
+
+def test_nedovrsene_vrste_jedan_upit():
+    # Nezavršene domene (queued/running/paused) aktivnog
+    # pobiranja po uključenoj vrsti, jednim upitom (cilj
+    # 150.000 domena); pauzirano/gotovo ne daje u-koraku skup.
+    class LazniKursor:
+        def __init__(self):
+            self.sql = ""
+            self.parametri = ()
+        def execute(self, sql, parametri=()):
+            self.sql, self.parametri = sql, parametri
+        def fetchone(self):
+            # tehnologije (6. vrsta) ima nezavršenih, ostale ne
+            return tuple(3 if i == 5 else 0
+                         for i in range(len(pp._STUPAC_VRSTE)))
+    cur = LazniKursor()
+    u = ("active", None, None, None, None)
+    assert pp._nedovrsene_vrste(cur, "active", u) == {"tehnologije"}
+    assert "cd.status IN ('queued','running','paused')" in cur.sql
+    assert "c.job_technologies" in cur.sql
+    assert cur.sql.count("%s") == len(cur.parametri)
+    assert pp._nedovrsene_vrste(cur, "paused", u) == set()
+    assert pp._nedovrsene_vrste(cur, "done", u) == set()
 
 def test_ploca_parametri_tipizirani_kad_nema_pobiranja():
     # Bez odabranog/isključenog pobiranja parametar je None; netipiziran

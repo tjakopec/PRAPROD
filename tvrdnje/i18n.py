@@ -380,6 +380,8 @@ PRIJEVODI = {
     "poslovi_napomena": {"hr": "Okvirna procjena iz tempa zadnjeg sata; poslovi rade usporedo, ukupna procjena je najdulja vrsta. Ovisi o veličini domena, opterećenju stroja i novim poslovima koji nastaju radom.", "en": "Rough estimate from the last hour's pace; jobs run in parallel, the total is the longest kind. Depends on domain size, server load and new jobs created by the work itself."},
     "poslovi_nepoznato": {"hr": "nepoznato (nema tempa zadnji sat)", "en": "unknown (no pace last hour)"},
     "poslovi_gotovo": {"hr": "gotovo", "en": "done"},
+    "poslovi_u_koraku": {"hr": "u koraku (čeka pobiranje)",
+                         "en": "caught up (waiting for crawling)"},
     "poslovi_dio_nepoznat": {"hr": "(dio vrsta bez procjene)", "en": "(some kinds without an estimate)"},
     "poslovi_graf_preostalo": {"hr": "Preostalo po vrsti", "en": "Remaining by kind"},
     "poslovi_graf_sat": {"hr": "Završeno pobiranje po satu, zadnja 24 sata", "en": "Crawling finished per hour, last 24 hours"},

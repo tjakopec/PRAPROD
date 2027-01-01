@@ -79,3 +79,5 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0124 Spremnost za AI i strojno čitanje: vrsta posla zadano isključena, AI botovi (robots.txt/ai.txt/llms.txt), omjer sadržaja i šuma, strukturirani podaci, jezik/hreflang, javno agregati (migracija 038)
 - 0125 Mrežna i DNS infrastruktura: vrsta posla zadano isključena, DNS sigurnost pošte objedinjena s IPv6, ASN/pružateljem i cloud koncentracijom, HTTP/2 i HTTP/3 najava, javno agregati (migracija 039)
 - 0126 Održivost i performanse (Green Web): vrsta posla zadano isključena, težina naslovnice iz pobranih resursa, CO2 procjena po SWD v4 (0,300 kWh/GB x 494 g/kWh, ocjena A+..F, zeleni hosting 0,245), WebP/AVIF i WOFF2 udjeli, Brotli/Zstd/gzip kompresija, zeleni hosting iz lokalnog skupa po ASN-u (bez skupa nepoznato), javno agregati (migracija 040)
+- 0127 Otpornost workera: izolacija greške po domeni, inet objekti iz baze, prazan batch zatvara transakciju
+- 0128 Ploča poslova: tempo je stvarno završeno zadnji sat (ne gasi se na 0), vrsta bez posla uz nezavršene domene aktivnog pobiranja je „u koraku (čeka pobiranje)“, ne „gotovo“

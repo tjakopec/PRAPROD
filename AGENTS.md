@@ -309,3 +309,11 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   `ipaddress` objekti) — normalizirati prije obrade; zapis
   greške popunjava NOT NULL stupce. Prazan batch zatvara
   transakciju (idle-in-transaction blokira migracije).
+- **Ploča — tempo i u koraku** (ADR 0128): tempo na ploči
+  poslova stvarno je završeno zadnji sat i ne gasi se na 0 kad
+  je red prazan; izmišljeni minimumi tempa (rezerva embeddinga,
+  W3C/snimke/Lighthouse minimumi) vrijede samo dok vrsta ima
+  preostalog posla. Vrsta bez posla u redu uz nezavršene domene
+  aktivnog pobiranja s uključenom tom vrstom nije „gotovo“
+  nego „u koraku (čeka pobiranje)“ hr/en; „gotovo“ samo kad
+  nema ni posla ni pobiranja u tijeku, i za ukupnu procjenu.

@@ -21,7 +21,8 @@ def test_ploca_ocr_broji_dokumente_slike_i_greske():
     vrste = pp._vrste_za_status(cur, "active", wave_id=14)
     ocr = [v for v in vrste if v["kljuc"] == "ocr"][0]
     assert ocr["greske"] == 0
-    ocr_upiti = [sql for sql, _ in cur.upiti if "job_ocr" in sql]
+    ocr_upiti = [sql for sql, _ in cur.upiti
+                 if "job_ocr" in sql and "cd.status IN" not in sql]
     assert len(ocr_upiti) == 4  # čeka, greške, tempo sat, tempo 10 min
     for sql in ocr_upiti:
         assert "image/%%" in sql

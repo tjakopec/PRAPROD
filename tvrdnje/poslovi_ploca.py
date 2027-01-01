@@ -61,10 +61,15 @@ def procjena_sati(ceka, tempo_sat):
     return ceka / tempo_sat
 
 
-def oblikuj_trajanje(sati, lang):
+def oblikuj_trajanje(sati, lang, u_koraku=False):
     if sati is None:
         return i18n.t("poslovi_nepoznato", lang)
     if sati <= 0:
+        # „Gotovo“ samo kad stvarno nema ni posla ni pobiranja u
+        # tijeku; vrsta bez posla u redu uz nezavršene domene
+        # aktivnog pobiranja u koraku je i čeka pobiranje (ADR 0128).
+        if u_koraku:
+            return i18n.t("poslovi_u_koraku", lang)
         return i18n.t("poslovi_gotovo", lang)
     if sati < 1:
         return f"~{max(1, round(sati * 60))} min"
@@ -85,15 +90,84 @@ def sazetak(vrste):
                 if v["procjena_sati"] is not None]
     nepoznato = any(_preostalo(v) and v["procjena_sati"] is None
                     for v in vrste)
+    procjena = max(procjene) if procjene else None
     return {"ukupno": ukupno,
-            "procjena_sati": max(procjene) if procjene else None,
-            "ima_nepoznato": nepoznato}
+            "procjena_sati": procjena,
+            "ima_nepoznato": nepoznato,
+            # Ukupno je „u koraku“ samo kad nijedna vrsta nema
+            # procjenu dulju od nule, a neka čeka pobiranje.
+            "u_koraku": bool(any(v.get("u_koraku") for v in vrste)
+                             and not (procjena and procjena > 0))}
 
 
 def _broj(cur, sql, parametri=()):
     cur.execute(sql, parametri)
     red = cur.fetchone()
     return int(red[0] or 0) if red else 0
+
+
+# Ključ vrste na ploči -> stupac uključene vrste u crawling.
+_STUPAC_VRSTE = (
+    ("pobiranje", "job_crawl"),
+    ("embedding", "job_embedding"),
+    ("ocr", "job_ocr"),
+    ("snimke", "job_screenshots"),
+    ("lighthouse", "job_lighthouse"),
+    ("tehnologije", "job_technologies"),
+    ("w3c", "job_w3c"),
+    ("postkvantna", "job_post_quantum"),
+    ("semantika", "job_semantics"),
+    ("sigurnost", "job_security_privacy"),
+    ("graf", "job_link_graph"),
+    ("ai", "job_ai_readiness"),
+    ("odrzivost", "job_green_web"),
+    ("portovi", "job_port_scan"),
+    ("preglednik", "job_browser_security"),
+    ("mrezna", "job_network_dns"),
+)
+
+
+def _nedovrsene_vrste(cur, status, u):
+    """Vrste kojima aktivno pobiranje još može stvoriti posao.
+
+    Jedan prolaz kroz nezavršene domene (queued/running/paused)
+    aktivnih pobiranja: vrsta je u skupu ako je uključena na
+    pobiranju koje još ima nezavršenih domena (ADR 0128). Za
+    pauzirano/gotovo skup je prazan — tamo se tempo ne prikazuje.
+    """
+    if status != "active":
+        return set()
+    zbrojevi = ", ".join(
+        f"coalesce(sum(case when c.{stupac} then 1 else 0 end), 0)"
+        for _, stupac in _STUPAC_VRSTE)
+    cur.execute(
+        f"SELECT {zbrojevi} FROM crawling_domain cd "
+        "JOIN crawling c ON c.id=cd.crawling_id "
+        "AND c.status=%s AND (%s::int IS NULL OR c.id=%s) "
+        "AND (%s::int IS NULL OR c.id<>%s) "
+        "WHERE cd.status IN ('queued','running','paused')", u)
+    red = cur.fetchone() or ()
+    return {kljuc for (kljuc, _), broj in zip(_STUPAC_VRSTE, red)
+            if broj}
+
+
+def _primijeni_u_koraku(vrste, nedovrsene):
+    """Tempo, procjena i oznaka „u koraku“ po vrsti (ADR 0128).
+
+    Tempo je stvarno završeno zadnji sat i ne gasi se na 0 kad je
+    red prazan; izmišljeni minimumi tempa (rezerva embeddinga,
+    minimum W3C-a, snimki i Lighthousea) primjenjuju se pri
+    izračunu vrste samo dok vrsta ima preostalog posla. Vrsta bez
+    preostalog posla, ali s nezavršenim domenama aktivnog
+    pobiranja na kojem je uključena, u koraku je (čeka pobiranje),
+    a ne gotova.
+    """
+    for v in vrste:
+        v["u_koraku"] = bool(not _preostalo(v)
+                             and v["kljuc"] in nedovrsene)
+        v["procjena_sati"] = procjena_sati(_preostalo(v),
+                                           v["tempo_sat"])
+    return vrste
 
 
 def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
@@ -159,8 +233,13 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
         cur.connection.rollback()
     vrste.append({"kljuc": "embedding", "ceka": ceka_emb,
                   "radi": radi_emb, "greske": greske_emb,
-                  "tempo_sat": tempo_emb or (EMBEDDING_TEMPO_SAT
-                                             if status == "active" else 0)})
+                  # Rezervni tempo samo dok ima preostalog posla;
+                  # bez posla prikazuje se stvarno završeno zadnji
+                  # sat (ADR 0128).
+                  "tempo_sat": tempo_emb or (
+                      EMBEDDING_TEMPO_SAT
+                      if status == "active" and ceka_emb + radi_emb
+                      else 0)})
     for kljuc, stupac, tablica, uvjet in (
             ("ocr", "job_ocr", None, None),
             ("snimke", "job_screenshots", "praprod_snimka", "screenshot_scope"),
@@ -270,6 +349,31 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                            "AND c.job_technologies AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                            "WHERE cd.technologies_error IS NOT NULL", (u)),
                   "tempo_sat": tempo_teh})
+    ceka_w3c = _broj(cur, "SELECT count(*) FROM page p "
+                          "JOIN crawling_domain cd "
+                          "ON cd.id=p.crawling_domain_id "
+                          "JOIN crawling c ON c.id=cd.crawling_id "
+                          "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                          "WHERE p.status_code=200 AND p.html_local_path IS NOT NULL "
+                          "AND (c.w3c_scope='sve' OR p.level=1) "
+                          "AND NOT EXISTS (SELECT 1 FROM page_w3c_result r "
+                          "WHERE r.page_id=p.id)", (u))
+    sat_w3c = _broj(cur, "SELECT count(*) FROM page_w3c_result r "
+                         "JOIN page p ON p.id=r.page_id "
+                         "JOIN crawling_domain cd "
+                         "ON cd.id=p.crawling_domain_id "
+                         "JOIN crawling c ON c.id=cd.crawling_id "
+                         "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                         "WHERE r.checked_at > now() - interval '1 hour'",
+                    (u))
+    deset_w3c = _broj(cur, "SELECT count(*) FROM page_w3c_result r "
+                           "JOIN page p ON p.id=r.page_id "
+                           "JOIN crawling_domain cd "
+                           "ON cd.id=p.crawling_domain_id "
+                           "JOIN crawling c ON c.id=cd.crawling_id "
+                           "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                           "WHERE r.checked_at > now() - interval '10 minutes'",
+                      (u))
     vrste.append({
         "kljuc": "w3c",
         "greske": _broj(cur, "SELECT count(*) FROM page_w3c_result r "
@@ -279,33 +383,12 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                              "JOIN crawling c ON c.id=cd.crawling_id "
                              "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                              "WHERE r.error IS NOT NULL", (u)),
-        "ceka": _broj(cur, "SELECT count(*) FROM page p "
-                           "JOIN crawling_domain cd "
-                           "ON cd.id=p.crawling_domain_id "
-                           "JOIN crawling c ON c.id=cd.crawling_id "
-                           "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
-                           "WHERE p.status_code=200 AND p.html_local_path IS NOT NULL "
-                           "AND (c.w3c_scope='sve' OR p.level=1) "
-                           "AND NOT EXISTS (SELECT 1 FROM page_w3c_result r "
-                           "WHERE r.page_id=p.id)", (u)),
+        "ceka": ceka_w3c,
         "radi": 0,
-        "tempo_sat": w3c_tempo(
-            _broj(cur, "SELECT count(*) FROM page_w3c_result r "
-                       "JOIN page p ON p.id=r.page_id "
-                       "JOIN crawling_domain cd "
-                       "ON cd.id=p.crawling_domain_id "
-                       "JOIN crawling c ON c.id=cd.crawling_id "
-                       "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
-                       "WHERE r.checked_at > now() - interval '1 hour'",
-                  (u)),
-            _broj(cur, "SELECT count(*) FROM page_w3c_result r "
-                       "JOIN page p ON p.id=r.page_id "
-                       "JOIN crawling_domain cd "
-                       "ON cd.id=p.crawling_domain_id "
-                       "JOIN crawling c ON c.id=cd.crawling_id "
-                       "AND c.job_w3c AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
-                       "WHERE r.checked_at > now() - interval '10 minutes'",
-                  (u)))})
+        # Minimum i ekstrapolacija samo dok ima preostalog posla;
+        # bez posla tempo je stvarno završeno zadnji sat (ADR 0128).
+        "tempo_sat": (w3c_tempo(sat_w3c, deset_w3c)
+                      if ceka_w3c else sat_w3c)})
     vrste.append({
         "kljuc": "postkvantna",
         "greske": _broj(cur, "SELECT count(*) FROM domain_pq_tls q "
@@ -448,14 +531,11 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                  "AND c.job_network_dns AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                  "WHERE cd.network_dns_checked_at > "
                  "now() - interval '1 hour'", (u))})
-    for v in vrste:
-        # Procjena i tempo gledaju preostali posao (čeka + u tijeku):
-        # kad ništa ne čeka, ali poslovi još rade, procjena ne smije
-        # pasti na „gotovo“ ni tempo na 0 (ADR 0098).
-        if not _preostalo(v):
-            v["tempo_sat"] = 0
-        v["procjena_sati"] = procjena_sati(_preostalo(v), v["tempo_sat"])
-    return vrste
+    # Procjena gleda preostali posao (čeka + u tijeku, ADR 0098);
+    # tempo ostaje stvarno završeno zadnji sat i kad je red prazan,
+    # a vrsta koja čeka nezavršene domene aktivnog pobiranja
+    # označena je „u koraku“, ne „gotovo“ (ADR 0128).
+    return _primijeni_u_koraku(vrste, _nedovrsene_vrste(cur, status, u))
 
 
 def podaci_iz_baze(conn, wave_id=None):
@@ -905,14 +985,15 @@ def panel(lang, vrste=None, po_satu=None, dodatno=None, wave_id=None,
         f'<td style="text-align:right"><strong>{v["ceka"]:,}</strong></td>'
         f'<td style="text-align:right">{v["radi"]}</td>'
         f'<td style="text-align:right">{v["tempo_sat"]:,}</td>'
-        f'<td style="text-align:right">{e(oblikuj_trajanje(v["procjena_sati"], lang))}</td></tr>'
+        f'<td style="text-align:right">{e(oblikuj_trajanje(v["procjena_sati"], lang,
+                                     v.get("u_koraku", False)))}</td></tr>'
         .replace(",", ".") for v in vrste)
     return f"""<div class="panel" style="margin-bottom:1.4rem">
 <h2>{e(i18n.t("poslovi_naslov", lang))}</h2>
 <p style="font-size:1.3rem"><strong>{uk["ukupno"]:,}</strong>
 {e(i18n.t("poslovi_ceka", lang))} ·
 {e(i18n.t("poslovi_procjena", lang))}
-<strong>{e(oblikuj_trajanje(uk["procjena_sati"], lang))}</strong>{napomena}</p>
+<strong>{e(oblikuj_trajanje(uk["procjena_sati"], lang, uk["u_koraku"]))}</strong>{napomena}</p>
 <p class="meta">{e(i18n.t("poslovi_sva_aktivna", lang))} {e(i18n.t("poslovi_napomena", lang))}</p>
 <div class="tab-omot"><table><tr>
 <th>{e(i18n.t("vrsta", lang))}</th>
