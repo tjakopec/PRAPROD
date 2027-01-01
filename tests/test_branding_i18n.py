@@ -64,3 +64,20 @@ def test_nema_teksta_ispod_loga():
     for put in ("tvrdnje/app.py", "tvrdnje/static/praprod.css"):
         tekst = open(os.path.join(KORIJEN, put), encoding="utf-8").read()
         assert "podlogo" not in tekst, put
+
+
+def test_i18n_kljucevi_koristeni_u_kodu_postoje():
+    # Sirovi kljuc (npr. "novi_nacrt") ne smije se prikazati korisniku:
+    # svaki i18n.t("kljuc") u tvrdnje/ mora imati hr i en poruku.
+    import glob
+    import re
+    assert i18n.t("novi_nacrt", "hr") == "Novi nacrt"
+    assert i18n.t("novi_nacrt", "en") == "New draft"
+    nedostaju = set()
+    for put in glob.glob(os.path.join(KORIJEN, "tvrdnje", "*.py")):
+        tekst = open(put, encoding="utf-8").read()
+        for kljuc in re.findall(r"i18n\.t\([\"\x27]([a-z0-9_]+)[\"\x27]", tekst):
+            # kljuc s _ na kraju je prefiks dinamickog kljuca (f"status_{x}")
+            if not kljuc.endswith("_") and kljuc not in i18n.PRIJEVODI:
+                nedostaju.add(kljuc)
+    assert not nedostaju, sorted(nedostaju)

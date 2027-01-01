@@ -169,3 +169,7 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   checkbox „Naziv lokacije“, početno isključen; nazivi lokacija s
   brojem domena uz krugove vide se samo kad je uključen, krugovi
   se vide cijelo vrijeme.
+
+- **Jezične poruke**: svaki `i18n.t("kljuc")` u kodu mora imati hr i en
+  poruku u `tvrdnje/i18n.py`; sirovi ključ (npr. `novi_nacrt`) ne smije
+  se prikazati korisniku (test `test_i18n_kljucevi_koristeni_u_kodu_postoje`).
