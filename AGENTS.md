@@ -186,3 +186,9 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   koristiti nativni `<details>` s poveznicom samo na tekstu jer
   klik izvan teksta otvara prazan panel. Klik na posao otvara
   detalje (klikabilan `summary`).
+
+- **Karta poslužitelja — filtar domene** (ADR 0111): na vrhu karte
+  tražilica za dio naziva domene; klik „Filtriraj“ ostavlja samo
+  lokacije s domenom koja sadrži uneseni dio naziva (bez obzira na
+  velika/mala slova), popis ispod karte prati filtar, prazan upis
+  vraća sve lokacije.

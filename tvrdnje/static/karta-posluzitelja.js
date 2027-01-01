@@ -7,7 +7,11 @@
    zaglavlju (ADR 0066, popravak ADR 0068). Nazivi lokacija s
    brojem domena uz krugove pocetno su skriveni; checkbox
    "Naziv lokacije" na vrhu karte prikazuje ih/skriva, krugovi
-   se vide cijelo vrijeme (ADR 0108).
+   se vide cijelo vrijeme (ADR 0108). Trazilica na vrhu karte:
+   upis dijela naziva domene i klik "Filtriraj" ostavlja samo
+   lokacije s domenom koja sadrzi uneseni dio naziva (bez obzira
+   na velika/mala slova); prazan upis vraca sve lokacije
+   (ADR 0111).
    Bez Leafleta/JS-a ostaje popis lokacija. */
 (function () {
   "use strict";
@@ -118,7 +122,7 @@
       });
     }
     tocka.bindPopup(sadrzajPopupa(lok));
-    tocke.push(tocka);
+    tocke.push({ tocka: tocka, lok: lok });
     granice.push([lok.lat, lok.lon]);
   });
 
@@ -133,13 +137,70 @@
   var nazivLokacije = document.getElementById("karta-naziv-lokacije");
   function primijeniNazive() {
     var vidljivo = !!(nazivLokacije && nazivLokacije.checked);
-    tocke.forEach(function (tocka) {
-      if (vidljivo) { tocka.openTooltip(); }
-      else { tocka.closeTooltip(); }
+    tocke.forEach(function (stavka) {
+      if (!karta.hasLayer(stavka.tocka)) { return; }
+      if (vidljivo) { stavka.tocka.openTooltip(); }
+      else { stavka.tocka.closeTooltip(); }
     });
   }
   if (nazivLokacije) {
     nazivLokacije.addEventListener("change", primijeniNazive);
   }
   primijeniNazive();
+
+  /* Filtar po dijelu naziva domene (ADR 0111). */
+  var filtarUnos = document.getElementById("karta-filtar-domene");
+  var filtarGumb = document.getElementById("karta-filtriraj");
+  var filtarStatus = document.getElementById("karta-filtar-status");
+  function primijeniFiltar() {
+    var upit = filtarUnos ? filtarUnos.value.trim().toLowerCase() : "";
+    var vidljiveGranice = [];
+    tocke.forEach(function (stavka, indeks) {
+      var domene = stavka.lok.domene || [];
+      var odgovaraju = upit ? domene.filter(function (domena) {
+        return domena.toLowerCase().indexOf(upit) !== -1;
+      }) : domene;
+      var vidljivo = !upit || odgovaraju.length > 0;
+      var red = document.querySelector(
+        '[data-karta-indeks="' + indeks + '"]');
+      if (red) { red.hidden = !vidljivo; }
+      if (!vidljivo) {
+        if (karta.hasLayer(stavka.tocka)) {
+          karta.removeLayer(stavka.tocka);
+        }
+        return;
+      }
+      if (!karta.hasLayer(stavka.tocka)) { stavka.tocka.addTo(karta); }
+      var prikaz = {};
+      Object.keys(stavka.lok).forEach(function (kljuc) {
+        prikaz[kljuc] = stavka.lok[kljuc];
+      });
+      prikaz.domene = odgovaraju;
+      stavka.tocka.bindPopup(sadrzajPopupa(prikaz));
+      if (stavka.lok.mjesto) {
+        stavka.tocka.setTooltipContent(upit
+          ? stavka.lok.mjesto + " \u00b7 " + odgovaraju.length
+          : (stavka.lok.oznaka || stavka.lok.mjesto));
+      }
+      vidljiveGranice.push([stavka.lok.lat, stavka.lok.lon]);
+    });
+    if (filtarStatus) {
+      filtarStatus.textContent = (upit && !vidljiveGranice.length)
+        ? (filtarStatus.getAttribute("data-nema") || "") : "";
+    }
+    if (vidljiveGranice.length === 1) {
+      karta.setView(vidljiveGranice[0], 8);
+    } else if (vidljiveGranice.length > 1) {
+      karta.fitBounds(vidljiveGranice, { padding: [60, 60] });
+    }
+    primijeniNazive();
+  }
+  if (filtarGumb) {
+    filtarGumb.addEventListener("click", primijeniFiltar);
+  }
+  if (filtarUnos) {
+    filtarUnos.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); primijeniFiltar(); }
+    });
+  }
 })();

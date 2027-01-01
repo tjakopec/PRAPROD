@@ -500,10 +500,14 @@ def _karta_leaflet(lokacije, lang, cloud=None):
     nazivom lokacije u zaglavlju (ADR 0066). Nazivi lokacija s
     brojem domena uz krugove pocetno se ne vide; ukljucuju se
     checkboxom "Naziv lokacije" na vrhu karte, krugovi se vide
-    cijelo vrijeme (ADR 0108)."""
+    cijelo vrijeme (ADR 0108). Trazilica na vrhu karte filtrira
+    lokacije po dijelu naziva domene: gumb "Filtriraj" ostavlja
+    samo lokacije s domenom koja sadrzi uneseni dio naziva,
+    prazan upis vraca sve lokacije (ADR 0111)."""
     najvise = max(l["posluzitelja"] for l in lokacije) or 1
     podaci = []
     redovi = []
+    redni = 0
     for lok in sorted(lokacije,
                       key=lambda l: (-l["posluzitelja"], -l["domena"])):
         mjesto = ", ".join(str(v) for v in (lok.get("city_name"),
@@ -520,6 +524,7 @@ def _karta_leaflet(lokacije, lang, cloud=None):
         podaci.append({
             "lat": lok["lat"], "lon": lok["lon"],
             "naziv": mjesto_puno or mjesto or "—",
+            "mjesto": mjesto,
             "domene": lok["domene_popis"],
             "vidi_sve": i18n.t("karta_vidi_sve", lang),
             "boja": _karta_boja(lok["posluzitelja"], najvise),
@@ -529,21 +534,30 @@ def _karta_leaflet(lokacije, lang, cloud=None):
                        if mjesto else ""),
             "opis": opis})
         redovi.append(
-            f'<li><span class="karta-tocka" '
+            f'<li data-karta-indeks="{redni}"><span class="karta-tocka" '
             f'style="background:{_karta_boja(lok["posluzitelja"], najvise)}">'
             f'</span>{e(mjesto_puno or "—")} '
             f'<span class="meta">({lok["lat"]:.5f}, {lok["lon"]:.5f})</span>'
             f'<strong>{broj(lok["posluzitelja"], lang)} '
             f'{i18n.t("karta_posluzitelja_broj", lang)}</strong></li>')
+        redni += 1
     legenda = "".join(
         f'<span class="karta-tocka" style="background:{boja}"></span>'
         for boja in _KARTA_BOJE)
     json_podaci = json.dumps(podaci, ensure_ascii=False).replace(
         "</", "<\\/")
     return f"""<p class="meta">{i18n.t("karta_opis", lang)}</p>
-<p class="karta-opcije"><label for="karta-naziv-lokacije">
+<div class="karta-opcije">
+<p class="karta-filtar"><label for="karta-filtar-domene">
+{i18n.t("karta_filtar_domene", lang)}</label>
+<input type="search" id="karta-filtar-domene" autocomplete="off">
+<button type="button" id="karta-filtriraj" class="gumb-primarni">
+{i18n.t("karta_filtriraj", lang)}</button></p>
+<p class="meta" id="karta-filtar-status" role="status"
+ data-nema="{e(i18n.t("karta_filtar_nema", lang))}"></p>
+<p><label for="karta-naziv-lokacije">
 <input type="checkbox" id="karta-naziv-lokacije">
-{i18n.t("karta_naziv_lokacije", lang)}</label></p>
+{i18n.t("karta_naziv_lokacije", lang)}</label></p></div>
 <link rel="stylesheet" href="/static/leaflet-1.9.4/leaflet.css">
 <div id="karta-leaflet" class="karta karta-siroka" role="img"
  aria-label="{e(i18n.t("karta_posluzitelja", lang))}"></div>

@@ -63,3 +63,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0102 Panel pobiranja: opis desno od naziva, vrijeme desno, karta obična poveznica, Pauziraj/Završi skroz desno uz uži napredak
 - 0107 Tvrdnje se ne kreiraju tijekom pobiranja (OCR worker bez kreiranja tvrdnji, brisanje datoteka ne čeka tvrdnje; sustav tvrdnji osmislit će se pomnije)
 - 0110 Ploča: hide/show poslova otvara cijeli redak vrste (klik bilo gdje na redak, bez praznog details panela; klik na posao otvara detalje)
+- 0111 Karta poslužitelja: tražilica po dijelu naziva domene (gumb Filtriraj ostavlja samo lokacije s odgovarajućom domenom, prazan upis vraća sve)

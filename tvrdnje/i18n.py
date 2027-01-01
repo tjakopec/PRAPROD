@@ -501,6 +501,12 @@ PRIJEVODI = {
                           "en": "domains/subdomains"},
     "karta_naziv_lokacije": {"hr": "Naziv lokacije",
                              "en": "Location name"},
+    "karta_filtar_domene": {"hr": "Dio naziva domene",
+                            "en": "Part of domain name"},
+    "karta_filtriraj": {"hr": "Filtriraj", "en": "Filter"},
+    "karta_filtar_nema": {
+        "hr": "Nema lokacija s domenom koja sadrži uneseni dio naziva.",
+        "en": "No locations with a domain containing the entered text."},
     "karta_vidi_sve": {"hr": "Vidi sve", "en": "See all"},
     "karta_zatvori": {"hr": "Zatvori", "en": "Close"},
     "karta_manje": {"hr": "manje", "en": "fewer"},

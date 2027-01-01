@@ -391,6 +391,47 @@ def test_karta_naziv_lokacije_checkbox_pocetno_iskljucen():
     assert ".karta-opcije label" in css
 
 
+def test_karta_filtar_po_dijelu_naziva_domene():
+    # ADR 0111: trazilica na vrhu karte; upis dijela naziva domene
+    # i klik "Filtriraj" ostavlja samo lokacije s domenom koja
+    # sadrzi uneseni dio naziva; prazan upis vraca sve.
+    lokacije = [
+        {"latitude": "45.79240", "longitude": "15.96940",
+         "city_name": "Zagreb", "country_code": "HR",
+         "country_name": "Croatia", "posluzitelja": 12, "domena": 2,
+         "domene_popis": ["ffos.hr", "naklada.ffos.hr"]},
+        {"latitude": "45.32710", "longitude": "14.44220",
+         "city_name": "Rijeka", "country_code": "HR",
+         "country_name": "Croatia", "posluzitelja": 2, "domena": 1,
+         "domene_popis": ["uniri.hr"]}]
+    pobiranje = {"id": 16, "name": "Sva HR sveučilišta"}
+    for lang, oznaka, gumb, nema in (
+            ("hr", "Dio naziva domene", "Filtriraj",
+             "Nema lokacija s domenom"),
+            ("en", "Part of domain name", "Filter",
+             "No locations with a domain")):
+        html = ui.prikazi_kartu(lang, pobiranje, lokacije)
+        assert 'id="karta-filtar-domene"' in html
+        assert 'id="karta-filtriraj"' in html
+        assert oznaka in html and gumb in html and nema in html
+        # trazilica je na vrhu, prije karte
+        assert html.index('id="karta-filtar-domene"') < \
+            html.index('id="karta-leaflet"')
+        # redovi popisa vezani su indeksom uz tocke karte
+        assert 'data-karta-indeks="0"' in html
+        assert 'data-karta-indeks="1"' in html
+        assert '"mjesto": "Zagreb, HR"' in html
+    js = open("tvrdnje/static/karta-posluzitelja.js",
+              encoding="utf-8").read()
+    assert 'getElementById("karta-filtar-domene")' in js
+    assert 'getElementById("karta-filtriraj")' in js
+    assert "primijeniFiltar" in js
+    assert "toLowerCase().indexOf(upit)" in js
+    assert "karta.removeLayer" in js and "red.hidden" in js
+    css = open("tvrdnje/static/praprod.css", encoding="utf-8").read()
+    assert ".karta-filtar input[type=search]" in css
+
+
 def test_panel_pobiranja_vrste_poslova_skrivene_i_statistika_puna_sirina():
     # ADR 0083: vrste poslova u hide/show panelu inicijalno
     # skrivene (details bez open); paneli statistike (Domene,

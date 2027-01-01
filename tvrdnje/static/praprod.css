@@ -213,6 +213,13 @@ margin:0 .25rem;vertical-align:-.1rem}
 .karta-opcije{margin:.4rem 0}
 .karta-opcije label{display:inline-flex;align-items:center;gap:.5rem;
 font-weight:700;cursor:pointer}
+.karta-filtar{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;
+margin:.4rem 0}
+.karta-filtar label{font-weight:700}
+.karta-filtar input[type=search]{font-size:1.15rem;min-height:3.4rem;
+padding:.5rem .8rem;border:1px solid #9aa3ab;border-radius:14px;
+min-width:min(22rem,100%)}
+.karta-filtar .gumb-primarni{cursor:pointer;border:0}
 .karta-legenda{color:#6b6e70;margin:.4rem 0}
 .karta-lokacije{list-style:none;margin:.4rem 0 0;padding:0}
 .karta-lokacije li{display:flex;align-items:center;gap:.4rem;padding:.3rem 0;
