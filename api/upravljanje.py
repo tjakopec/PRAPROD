@@ -2045,6 +2045,91 @@ def graf_poveznica(conn, crawling_id, search="", page=1, per_page=10):
             "top_ciljevi": top_ciljevi, "top_izvori": top_izvori}
 
 
+# Cosmograph pregled grafa (ADR 0119): čvorovi i bridovi za
+# lokalni Cosmograph u novoj kartici. Dvije vrste: domene/
+# poddomene (domain_link_edge) i stranice (page_link).
+# Strop bridova štiti preglednik; najjači bridovi idu prvi i
+# skraćivanje se javlja u metapodacima.
+COSMOGRAPH_MAX_BRIDOVA = 200000
+
+
+def graf_cosmograph(conn, crawling_id, vrsta="domene"):
+    """Podaci za Cosmograph: {pobiranje, vrsta, cvorovi, bridovi,
+    ukupno_bridova, skraceno}. Čvor: {id, naziv, vrsta, tezina};
+    brid: {izvor, cilj, tezina} (id-jevi čvorova)."""
+    if vrsta not in ("domene", "stranice"):
+        raise ValueError("vrsta mora biti domene ili stranice")
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, name, status, startdate, enddate, "
+            "levels_crawling, thread_count FROM crawling WHERE id = %s",
+            (crawling_id,))
+        red = cur.fetchone()
+        if not red:
+            raise ValueError("pobiranje ne postoji")
+        pobiranje = dict(zip([d.name for d in cur.description], red))
+        for k in ("startdate", "enddate"):
+            pobiranje[k] = (str(pobiranje[k])[:19]
+                            if pobiranje[k] else None)
+        if vrsta == "domene":
+            cur.execute(
+                "SELECT count(*) FROM (SELECT 1 FROM domain_link_edge "
+                "WHERE crawling_id = %s GROUP BY source_domain_id, "
+                "target_host) t", (crawling_id,))
+            ukupno = cur.fetchone()[0]
+            cur.execute(
+                "SELECT d.domainname AS izvor, e.target_host AS cilj, "
+                "sum(e.link_count) AS tezina, bool_or(e.is_external) "
+                "AS vanjski FROM domain_link_edge e "
+                "JOIN crawling_domain cd ON cd.id = e.source_domain_id "
+                "JOIN domain_history dh ON dh.id = cd.domain_history_id "
+                "JOIN domains d ON d.id = dh.domain_id "
+                "WHERE e.crawling_id = %s "
+                "GROUP BY d.domainname, e.target_host "
+                "ORDER BY tezina DESC LIMIT %s",
+                (crawling_id, COSMOGRAPH_MAX_BRIDOVA))
+            sirovi = cur.fetchall()
+        else:
+            cur.execute(
+                "SELECT count(*) FROM page_link pl "
+                "JOIN page p ON p.id = pl.page_id "
+                "JOIN crawling_domain cd "
+                "ON cd.id = p.crawling_domain_id "
+                "WHERE cd.crawling_id = %s", (crawling_id,))
+            ukupno = cur.fetchone()[0]
+            cur.execute(
+                "SELECT p.url AS izvor, pl.target_url AS cilj, "
+                "pl.occurrences AS tezina, "
+                "pl.target_host NOT LIKE '%%.hr' AS vanjski "
+                "FROM page_link pl "
+                "JOIN page p ON p.id = pl.page_id "
+                "JOIN crawling_domain cd "
+                "ON cd.id = p.crawling_domain_id "
+                "WHERE cd.crawling_id = %s "
+                "ORDER BY pl.occurrences DESC LIMIT %s",
+                (crawling_id, COSMOGRAPH_MAX_BRIDOVA))
+            sirovi = cur.fetchall()
+    cvorovi, indeksi = [], {}
+    def cvor(naziv, vanjski):
+        if naziv not in indeksi:
+            indeksi[naziv] = len(cvorovi)
+            cvorovi.append({"id": len(cvorovi), "naziv": naziv,
+                            "vrsta": "vanjski" if vanjski else "hr",
+                            "tezina": 0})
+        return indeksi[naziv]
+    bridovi = []
+    for izvor, cilj, tezina, vanjski in sirovi:
+        i, j = cvor(izvor, False), cvor(cilj, bool(vanjski))
+        cvorovi[i]["tezina"] += int(tezina)
+        cvorovi[j]["tezina"] += int(tezina)
+        bridovi.append({"izvor": i, "cilj": j,
+                        "tezina": int(tezina)})
+    return {"pobiranje": pobiranje, "vrsta": vrsta,
+            "cvorovi": cvorovi, "bridovi": bridovi,
+            "ukupno_bridova": ukupno,
+            "skraceno": ukupno > len(bridovi)}
+
+
 def potvrdi_nalaz_preglednika(conn, nalaz_id, odluka,
                               actor="sustav"):
     """Voditelj potvrđuje/odbija nalaz Sigurnosti preglednika

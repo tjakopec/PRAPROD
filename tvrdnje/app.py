@@ -2076,6 +2076,7 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
             self.wfile.write(CSS_SADRZAJ)
             return
         if url.path.startswith("/static/leaflet-1.9.4/") or \
+                url.path.startswith("/static/cosmograph-2.6.1/") or \
                 url.path == "/static/karta-posluzitelja.js":
             # Leaflet lokalni asseti (ADR 0062): verzija u putanji,
             # cache dug; samo datoteke ispod tvrdnje/static.
@@ -2097,7 +2098,8 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
                 self.send_header(
                     "Cache-Control",
                     "public, max-age=31536000, immutable"
-                    if "leaflet-1.9.4" in url.path
+                    if ("leaflet-1.9.4" in url.path
+                        or "cosmograph-2.6.1" in url.path)
                     else "public, max-age=86400")
                 self.end_headers()
                 self.wfile.write(tijelo)
@@ -2247,6 +2249,24 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
             self._posalji(self._okvir(
                 slug, i18n.t("nav_praprod_domena", lang), sadrzaj,
                 "/praprod-domena", sve, odg))
+        elif url.path in ("/graf-poveznica/cosmograph",
+                          "/graf-poveznica/cosmograph.json"):
+            # Cosmograph (ADR 0119): puna sirina bez izbornika,
+            # samo prijavljeni; podaci odabranog pobiranja.
+            lang = self._jezik()
+            vrsta = par.get("vrsta", "domene")
+            try:
+                if url.path.endswith(".json"):
+                    podaci = upravljanje_ui.podaci_cosmograph(
+                        lang, self._pid, vrsta)
+                    self._posalji(
+                        json.dumps(podaci, ensure_ascii=False),
+                        tip="application/json; charset=utf-8")
+                else:
+                    self._posalji(upravljanje_ui.ekran_cosmograph(
+                        lang, self._pid, vrsta))
+            except Exception as ex:
+                self._posalji(f'<p class="greska">{e(ex)}</p>', 500)
         elif url.path == "/graf-poveznica":
             lang = self._jezik()
             try:

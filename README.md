@@ -157,6 +157,8 @@ prema potrebi i trošku.
   ranjivosti.
 - **Graf poveznica**: čvor je domena/poddomena, strelica poveznica;
   nazivi domena vide se samo u sustavu, javno samo agregati.
+  Cosmograph pregled (lokalno, bez CDN-a) otvara se gumbima
+  domene/poddomene i stranice u novoj kartici pune širine.
 - **Skeniranje portova** (zadano isključeno): svih 65535 TCP i UDP
   portova polite tempom (nmap), domena/poddomena zasebno samo uz
   različit IP; šifrarnik portova s opisima, filtered/vatrozid zapisuje

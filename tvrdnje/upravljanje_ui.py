@@ -801,9 +801,98 @@ def ekran_graf_poveznica(par, lang, pobiranje_id=None):
            i18n.t("graf_relacija", lang),
            i18n.t("graf_poveznica_broj", lang)], bridovi)}
 {_stranicenje(par, graf["bridovi"], "/graf-poveznica", lang)}"""
+    gumbi = (
+        '<p class="cosmograph-gumbi">'
+        f'<a class="gumb" target="_blank" rel="noopener" '
+        f'href="/graf-poveznica/cosmograph?vrsta=domene">'
+        f'{i18n.t("graf_cosmograph_domene", lang)}</a> '
+        f'<a class="gumb" target="_blank" rel="noopener" '
+        f'href="/graf-poveznica/cosmograph?vrsta=stranice">'
+        f'{i18n.t("graf_cosmograph_stranice", lang)}</a></p>'
+        f'<p class="meta">{i18n.t("graf_cosmograph_opis", lang)}</p>')
     return f"""<h1>{i18n.t("nav_graf_poveznica", lang)}</h1>
+{gumbi}
 <p>{i18n.t("graf_opis", lang)}</p>
 {tijelo}"""
+
+
+
+def podaci_cosmograph(lang, pobiranje_id, vrsta):
+    """JSON za Cosmograph stranicu (ADR 0119)."""
+    with _spoji() as conn:
+        return api.graf_cosmograph(conn, pobiranje_id, vrsta)
+
+
+def ekran_cosmograph(lang, pobiranje_id, vrsta):
+    """Cosmograph pregled (ADR 0119): nova kartica, puna sirina,
+    bez lijevog izbornika; gore podaci o pobiranju, ispod graf
+    preko cijelog zaslona. Cosmograph je lokalni bundle
+    (tvrdnje/static/cosmograph-2.6.1), bez CDN-a."""
+    if vrsta not in ("domene", "stranice"):
+        vrsta = "domene"
+    with _spoji() as conn:
+        graf = api.graf_cosmograph(conn, pobiranje_id, vrsta)
+    pob = graf["pobiranje"]
+    naslov = i18n.t("graf_cosmograph_domene" if vrsta == "domene"
+                    else "graf_cosmograph_stranice", lang)
+    meta = " · ".join([
+        f'{i18n.t("graf_status", lang)}: {e(pob["status"])}',
+        f'{i18n.t("graf_pocetak", lang)}: {e(pob["startdate"] or "")}',
+        f'{i18n.t("graf_kraj", lang)}: {e(pob["enddate"] or "—")}',
+        f'{i18n.t("graf_razina", lang)}: {pob["levels_crawling"]}',
+        f'{i18n.t("graf_niti", lang)}: {pob["thread_count"]}',
+        f'{i18n.t("graf_cvorova", lang)}: {len(graf["cvorovi"])}',
+        f'{i18n.t("graf_bridova_broj", lang)}: '
+        f'{len(graf["bridovi"])} / {graf["ukupno_bridova"]}',
+    ])
+    skraceno = (f'<span class="meta">'
+                f'{i18n.t("graf_skraceno", lang)}</span>'
+                if graf["skraceno"] else "")
+    return f"""<!DOCTYPE html><html lang="{lang}"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{e(naslov)} — {e(pob["name"])} — PRAPROD</title>
+<style>
+html,body{{margin:0;height:100%;font-family:system-ui,sans-serif}}
+header{{padding:.6rem 1rem;border-bottom:3px solid #cc2229;
+display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;align-items:baseline}}
+header h1{{font-size:1.3rem;margin:0}}
+.meta{{color:#555}}
+#graf{{width:100vw;height:calc(100vh - 7.5rem)}}
+#stanje{{padding:.4rem 1rem;color:#555}}
+</style></head><body>
+<header><h1>{e(naslov)}: {e(pob["name"])}</h1>
+<span>{meta}</span>{skraceno}</header>
+<div id="stanje">{i18n.t("graf_ucitavanje", lang)}</div>
+<div id="graf"></div>
+<script src="/static/cosmograph-2.6.1/cosmograph.js"></script>
+<script>
+fetch("/graf-poveznica/cosmograph.json?vrsta={vrsta}")
+ .then(r => r.json())
+ .then(async podaci => {{
+   const config = {{
+     points: {{ pointIdBy: "id", pointLabelBy: "naziv",
+       pointColorBy: "vrsta",
+       pointColorByMap: {{ hr: "#cc2229", vanjski: "#666666" }},
+       pointSizeBy: "tezina" }},
+     links: {{ linkSourceBy: "izvor", linkTargetsBy: ["cilj"],
+       linkWidthBy: "tezina" }},
+   }};
+   const result = await prepareCosmographData(
+     config, podaci.cvorovi, podaci.bridovi);
+   document.getElementById("stanje").textContent =
+     podaci.cvorovi.length + " / " + podaci.bridovi.length;
+   if (result) {{
+     new Cosmograph(document.getElementById("graf"),
+       {{ points: result.points, links: result.links,
+          ...result.cosmographConfig,
+          showLabels: true, showDynamicLabels: true }});
+   }}
+ }})
+ .catch(err => {{
+   document.getElementById("stanje").textContent = String(err);
+ }});
+</script></body></html>"""
 
 
 

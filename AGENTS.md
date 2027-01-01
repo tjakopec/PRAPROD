@@ -240,3 +240,10 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   cache (`ops/dns-javni-fallback.sh`). page_job red stvara se
   samo za uključenu vrstu i stranicu u opsegu; proširenje
   opsega u uređivanju nadopunjava red.
+- **Cosmograph graf** (ADR 0119): program Graf poveznica na vrhu
+  ima dva gumba (domene/poddomene i stranice) koji otvaraju
+  Cosmograph u novoj kartici pune širine bez lijevog izbornika,
+  gore podaci o pobiranju. Cosmograph je lokalni bundle
+  (`tvrdnje/static/cosmograph-2.6.1`, CC-BY-NC-4.0, obnova
+  `ops/napravi-cosmograph-bundle.sh`), bez CDN-a; nazivi samo u
+  sustavu, javno agregati; strop 200.000 najjačih bridova.

@@ -893,6 +893,27 @@ PRIJEVODI = {
                         "poveznica (vrsta posla Graf poveznica).",
                   "en": "There is no link graph yet for the selected "
                         "crawling (Link graph job type)."},
+    "graf_cosmograph_domene": {"hr": "Cosmograph: domene/poddomene",
+                               "en": "Cosmograph: domains/subdomains"},
+    "graf_cosmograph_stranice": {"hr": "Cosmograph: stranice",
+                                 "en": "Cosmograph: pages"},
+    "graf_cosmograph_opis": {
+        "hr": "Interaktivni graf poveznica (Cosmograph, lokalno) "
+              "otvara se u novoj kartici preko cijele širine.",
+        "en": "The interactive link graph (Cosmograph, local) "
+              "opens in a new tab at full width."},
+    "graf_cvorova": {"hr": "Čvorova", "en": "Nodes"},
+    "graf_bridova_broj": {"hr": "Bridova", "en": "Edges"},
+    "graf_skraceno": {
+        "hr": "Prikazani su najjači bridovi; ukupno bridova ima više.",
+        "en": "The strongest edges are shown; there are more in total."},
+    "graf_ucitavanje": {"hr": "Učitavanje grafa…",
+                        "en": "Loading the graph…"},
+    "graf_razina": {"hr": "Razine", "en": "Levels"},
+    "graf_niti": {"hr": "Niti", "en": "Threads"},
+    "graf_pocetak": {"hr": "Početak", "en": "Start"},
+    "graf_kraj": {"hr": "Kraj", "en": "End"},
+    "graf_status": {"hr": "Status", "en": "Status"},
     # izvozi
     "izvoz_csv": {"hr": "Izvoz CSV", "en": "Export CSV"},
     "izvoz_json": {"hr": "Izvoz JSON", "en": "Export JSON"},
