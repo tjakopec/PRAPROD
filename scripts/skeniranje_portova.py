@@ -35,6 +35,7 @@ import xml.etree.ElementTree as ET
 DB = os.environ.get("DATABASE_URL",
                     "dbname=praprod_db user=praprod host=127.0.0.1")
 NMAP = os.environ.get("PRAPROD_NMAP") or shutil.which("nmap") or "nmap"
+MASSCAN = os.environ.get("PRAPROD_MASSCAN") or shutil.which("masscan")
 # Polite puno skeniranje (65535 TCP + 65535 UDP) traje dugo; strop
 # je zaštita od vječnog posla, nakon njega ishod je završna greška
 # s razlogom (ADR 0105), bez ponovnog pokušaja.
@@ -308,6 +309,47 @@ def _skeniraj_protokol(ip, protokol, pokreni):
     return parsiraj_nmap_xml(proces.stdout)
 
 
+
+def parsiraj_masscan(tekst):
+    """masscan -oL izlaz -> rezultat kao nmap TCP dio.
+
+    masscan je stateless i puni TCP opseg pri polite stopi
+    završi u minutama i na filtriranom hostu, gdje nmap čeka
+    retransmisijske rokove (ADR 0118). Zatvoreni i filtrirani
+    ne razlikuju se: broje se kao filtrirani uz napomenu.
+    """
+    otvoreni = []
+    for redak in tekst.splitlines():
+        dijelovi = redak.split()
+        if len(dijelovi) >= 4 and dijelovi[0] == "open" \
+                and dijelovi[1] == "tcp":
+            otvoreni.append({"protocol": "tcp",
+                             "port": int(dijelovi[2]),
+                             "state": "open", "service": None,
+                             "evidence": "masscan SYN"})
+    otvoreni.sort(key=lambda o: o["port"])
+    sazetak = {"tcp_open": len(otvoreni),
+               "tcp_filtered": 65535 - len(otvoreni),
+               "tcp_closed": 0, "udp_open": 0,
+               "udp_open_filtered": 0, "udp_filtered": 0,
+               "udp_closed": 0}
+    return {"otvoreni": otvoreni, "sazetak": sazetak,
+            "host_status": "up" if otvoreni else None,
+            "note": "TCP masscan; zatvoreni/filtrirani ne "
+                    "razlikuju se"}
+
+
+def _skeniraj_tcp(ip, pokreni):
+    if MASSCAN and ":" not in str(ip):
+        proces = pokreni(
+            [MASSCAN, str(ip), "-p1-65535", "--rate", "200",
+             "--wait", "5", "-oL", "-"],
+            capture_output=True, text=True, timeout=TIMEOUT_S)
+        if proces.returncode == 0 and "#masscan" in proces.stdout:
+            return parsiraj_masscan(proces.stdout)
+    return _skeniraj_protokol(ip, "tcp", pokreni)
+
+
 def skeniraj_ip(ip, pokreni=None, nakon_tcp=None):
     """TCP pa UDP, svaki svih 65535 portova polite tempom.
 
@@ -316,7 +358,7 @@ def skeniraj_ip(ip, pokreni=None, nakon_tcp=None):
     """
     pokreni = pokreni or subprocess.run
     pocetak = time.time()
-    tcp = _skeniraj_protokol(ip, "tcp", pokreni)
+    tcp = _skeniraj_tcp(ip, pokreni)
     if nakon_tcp:
         nakon_tcp(tcp)
     udp = _skeniraj_protokol(ip, "udp", pokreni)

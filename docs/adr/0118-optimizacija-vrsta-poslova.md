@@ -49,3 +49,8 @@ Mjerenje na vlastitom stroju: -T2 je serijski i za 65535
 portova praktično ne završava; polite se zato izražava stopom
 --max-rate 200 paketa/s po hostu (2000 portova u 10 s, puni
 TCP opseg oko 5,5 min po hostu), uz 16 hostova istodobno.
+TCP dio radi masscan (stateless, polite stopa 200/s) jer nmap
+na filtriranim hostovima (npr. cloud) čeka retransmisijske
+rokove i puni opseg ne završava u razumnom vremenu; UDP ostaje
+nmap. Zatvoreni/filtrirani TCP portovi u masscanu se ne
+razlikuju i bilježe se uz napomenu.

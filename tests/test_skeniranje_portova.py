@@ -179,3 +179,12 @@ def test_nmap_tcp_udp_odvojeno_i_paralelno():
     import inspect
     assert inspect.signature(sp.obradi_batch).parameters[
         "paralelno"].default == 16
+
+
+def test_masscan_tcp_parsiranje():
+    rezultat = sp.parsiraj_masscan(
+        "#masscan\nopen tcp 443 203.0.113.10 123\n"
+        "open tcp 80 203.0.113.10 123\n# end\n")
+    assert [o["port"] for o in rezultat["otvoreni"]] == [80, 443]
+    assert rezultat["sazetak"]["tcp_open"] == 2
+    assert rezultat["sazetak"]["tcp_filtered"] == 65533
