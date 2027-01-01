@@ -72,3 +72,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0117 URLhaus novi export endpoint: stari csv_recent endpoint ukinut (HTTP 410), popis se dohvaća s urlhaus-api.abuse.ch/v2/files/exports/{kljuc}/recent.csv, ključ u putanji URL-a nikad se ne zapisuje u log ni bazu (greška sanitizirana)
 - 0118 Audit vrsta poslova i optimizacija: portovi paralelno po IP-u (16 istodobno, TCP prije UDP-a, isti IP jednom), DNS javni fallback jer fakultetski DNS odbija upite pod opterećenjem, page_job red samo za stranice u opsegu (migracija 036)
 - 0119 Cosmograph graf poveznica: lokalni bundle 2.6.1 bez CDN-a, dva gumba na vrhu programa (domene/poddomene i stranice), nova kartica pune širine bez izbornika, gore podaci o pobiranju, strop 200.000 najjačih bridova
+- 0120 Cosmograph fetch relativna putanja: JS fetch i bundle relativno zbog /sustav/ prefiksa (sub_filter ne prepisuje fetch), provjera da je odgovor JSON s jasnom porukom hr/en

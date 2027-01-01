@@ -120,7 +120,9 @@ def test_gumbi_i_stranica_pune_sirine_hr_en(monkeypatch):
         assert "/graf-poveznica/cosmograph?vrsta=stranice" in html
         stranica = ui.ekran_cosmograph(lang, 21, "domene")
         assert "Top 1M sve vrste" in stranica
-        assert "/static/cosmograph-2.6.1/cosmograph.js" in stranica
+        assert "../static/cosmograph-2.6.1/cosmograph.js" in stranica
+        assert 'fetch("cosmograph.json?vrsta=domene")' in stranica
+        assert 'fetch("/' not in stranica
         assert "cdn" not in stranica.lower()
         assert "<aside" not in stranica  # bez lijevog izbornika
         assert "100vw" in stranica
@@ -135,6 +137,7 @@ def test_bundle_lokalan_i_rute():
     app = _sadrzaj("tvrdnje", "app.py")
     assert "/graf-poveznica/cosmograph" in app
     assert "/static/cosmograph-2.6.1/" in app
-    for kljuc in ("graf_cosmograph_domene", "graf_cosmograph_stranice"):
+    for kljuc in ("graf_cosmograph_domene", "graf_cosmograph_stranice",
+                  "graf_cosmograph_greska"):
         assert i18n.t(kljuc, "hr") != kljuc
         assert i18n.t(kljuc, "en") != kljuc

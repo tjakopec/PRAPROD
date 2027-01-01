@@ -247,3 +247,7 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   (`tvrdnje/static/cosmograph-2.6.1`, CC-BY-NC-4.0, obnova
   `ops/napravi-cosmograph-bundle.sh`), bez CDN-a; nazivi samo u
   sustavu, javno agregati; strop 200.000 najjačih bridova.
+- **JS fetch samo relativno** (ADR 0120): sustav izvana radi iza
+  `/sustav/` prefiksa, a nginx `sub_filter` ne prepisuje
+  `fetch(...)` u JavaScriptu; apsolutna putanja u fetchu pogađa
+  početnu stranicu i vraća HTML umjesto JSON-a.

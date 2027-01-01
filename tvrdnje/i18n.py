@@ -909,6 +909,9 @@ PRIJEVODI = {
         "en": "The strongest edges are shown; there are more in total."},
     "graf_ucitavanje": {"hr": "Učitavanje grafa…",
                         "en": "Loading the graph…"},
+    "graf_cosmograph_greska": {
+        "hr": "Podaci za graf nisu učitani. Pokušajte ponovno.",
+        "en": "The graph data could not be loaded. Please try again."},
     "graf_razina": {"hr": "Razine", "en": "Levels"},
     "graf_niti": {"hr": "Niti", "en": "Threads"},
     "graf_pocetak": {"hr": "Početak", "en": "Start"},

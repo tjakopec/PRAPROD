@@ -865,10 +865,16 @@ header h1{{font-size:1.3rem;margin:0}}
 <span>{meta}</span>{skraceno}</header>
 <div id="stanje">{i18n.t("graf_ucitavanje", lang)}</div>
 <div id="graf"></div>
-<script src="/static/cosmograph-2.6.1/cosmograph.js"></script>
+<script src="../static/cosmograph-2.6.1/cosmograph.js"></script>
 <script>
-fetch("/graf-poveznica/cosmograph.json?vrsta={vrsta}")
- .then(r => r.json())
+fetch("cosmograph.json?vrsta={vrsta}")
+ .then(r => {{
+   const vrstaSadrzaja = r.headers.get("content-type") || "";
+   if (!r.ok || !vrstaSadrzaja.includes("application/json")) {{
+     throw new Error("{i18n.t("graf_cosmograph_greska", lang)}");
+   }}
+   return r.json();
+ }})
  .then(async podaci => {{
    const config = {{
      points: {{ pointIdBy: "id", pointLabelBy: "naziv",
