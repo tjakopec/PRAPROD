@@ -239,7 +239,8 @@ VRSTE = (("pobiranje", "poslovi_pobiranje", "job_crawl"),
          ("postkvantna", "poslovi_postkvantna", "job_post_quantum"),
          ("semantika", "poslovi_semantika", "job_semantics"),
          ("sigurnost", "poslovi_sigurnost", "job_security_privacy"),
-         ("graf", "poslovi_graf", "job_link_graph"))
+         ("graf", "poslovi_graf", "job_link_graph"),
+         ("portovi", "poslovi_portovi", "job_port_scan"))
 
 
 def _opseg_select(ime, vrijednost, lang):
@@ -929,6 +930,72 @@ def _cloud_polja(domena, lang):
                     domena.get("cloud_checked_at"))]
 
 
+def _portovi_panel_html(domena, lang):
+    """Skeniranje portova (ADR 0109): hide/show panel u Statistici
+    domene, zasad bez filtriranja. Otvoreni portovi s opisom iz
+    šifrarnika; filtered ishod (vatrozid zabranjuje čitanje) je
+    podatak, ne greška."""
+    sken = domena.get("port_sken")
+    naslov = i18n.t("stat_portovi", lang)
+    if not sken:
+        tijelo = f"<p>{e(i18n.t('portovi_nema', lang))}</p>"
+        return (f'<details class="panel"><summary><h3 '
+                f'style="display:inline">{e(naslov)}</h3></summary>'
+                f'{tijelo}</details>')
+    status_kljuc = "portovi_status_" + str(sken.get("status") or "")
+    status = i18n.t(status_kljuc, lang)
+    if status == status_kljuc:
+        status = str(sken.get("status") or "")
+    sazetak = (
+        f"{sken.get('tcp_open') or 0} / "
+        f"{sken.get('tcp_filtered') or 0} / "
+        f"{sken.get('tcp_closed') or 0} · "
+        f"{sken.get('udp_open') or 0} (+"
+        f"{sken.get('udp_open_filtered') or 0} open|filtered) / "
+        f"{sken.get('udp_filtered') or 0} / "
+        f"{sken.get('udp_closed') or 0}")
+    polja = [
+        ("portovi_ip", sken.get("ip_address")),
+        ("portovi_status", status),
+        ("portovi_sazetak", sazetak),
+        ("portovi_provjereno", sken.get("finished_at")
+         or sken.get("started_at")),
+        ("portovi_trajanje", sken.get("duration_s")),
+        ("portovi_napomena", sken.get("note")),
+    ]
+    redovi = "".join(
+        f"<tr><th>{e(i18n.t(kljuc, lang))}</th>"
+        f"<td>{_stat_vrijednost(vrijednost, lang)}</td></tr>"
+        for kljuc, vrijednost in polja)
+    portovi = domena.get("portovi") or []
+    if portovi:
+        redovi_portova = []
+        for p in portovi:
+            naziv = (p.get("name_en") if lang == "en"
+                     else p.get("name_hr")) or p.get("service") or ""
+            opis = (p.get("description_en") if lang == "en"
+                    else p.get("description_hr")) or ""
+            detalj = " · ".join(x for x in (
+                p.get("state"), p.get("service"),
+                p.get("evidence")) if x)
+            redovi_portova.append(
+                f"<tr><th>{e(p.get('port_number'))}/"
+                f"{e(p.get('protocol'))} {e(naziv)}</th>"
+                f"<td>{e(detalj)}"
+                + (f"<br>{e(opis)}" if opis else "")
+                + "</td></tr>")
+        otvoreni = (f"<h4>{e(i18n.t('portovi_otvoreni', lang))} "
+                    f"({len(portovi)})</h4>"
+                    f'<table class="detalji">'
+                    f'{"".join(redovi_portova)}</table>')
+    else:
+        otvoreni = f"<p>{e(i18n.t('portovi_nema_otvorenih', lang))}</p>"
+    return (f'<details class="panel"><summary><h3 '
+            f'style="display:inline">{e(naslov)}</h3></summary>'
+            f'<table class="detalji">{redovi}</table>'
+            f'{otvoreni}</details>')
+
+
 def _panel_statistike_domene(domena, lang):
     """Svi podaci crawling_domain + zadnje postkvantno mjerenje
     (domain_pq_tls) u zatvorenom show/hide panelu (ADR 0038/0052)."""
@@ -1108,6 +1175,7 @@ def _panel_statistike_domene(domena, lang):
         dijelovi.append(
             f"<h3>{e(i18n.t(naslov_kljuc, lang))}</h3>"
             f'<table class="detalji">{"".join(redovi)}</table>')
+    dijelovi.append(_portovi_panel_html(domena, lang))
     return f"""<details class="panel">
 <summary><h2 style="display:inline">{i18n.t("podaci_statistika_domene", lang)}</h2></summary>
 {"".join(dijelovi)}

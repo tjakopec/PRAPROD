@@ -1,0 +1,18 @@
+[Unit]
+Description=PRAPROD trajni worker skeniranja portova (ADR 0109)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/praprod/praprod.env
+WorkingDirectory=/opt/praprod/repo
+ExecStart=/opt/praprod/venv/bin/python scripts/skeniranje_portova.py --trajni --limit 5 --poll-seconds 30
+Restart=always
+RestartSec=10
+Nice=10
+Slice=praprod-batch.slice
+CPUWeight=20
+
+[Install]
+WantedBy=multi-user.target

@@ -446,6 +446,27 @@ def get_crawling_domain(conn, cd_id):
                 red[kljuc] = _svi(conn, sql, (cd_id,))
             except Exception:
                 red[kljuc] = []
+        # skeniranje portova (ADR 0109); prije migracije 033 prazno
+        try:
+            red["port_sken"] = _jedan(
+                conn,
+                "SELECT ip_address::text AS ip_address, status, "
+                "source_domain_id, tcp_open, tcp_filtered, "
+                "tcp_closed, udp_open, udp_open_filtered, "
+                "udp_filtered, udp_closed, duration_s, tool, note, "
+                "started_at, finished_at FROM domain_port_scan "
+                "WHERE crawling_domain_id = %s", (cd_id,))
+            red["portovi"] = _svi(
+                conn,
+                "SELECT pt.code, pt.category, pt.name_hr, "
+                "pt.name_en, pt.description_hr, pt.description_en, "
+                "o.protocol, o.port_number, o.state, o.service, "
+                "o.evidence FROM domain_open_port o "
+                "JOIN port_type pt ON pt.id = o.port_type_id "
+                "WHERE o.crawling_domain_id = %s "
+                "ORDER BY o.protocol, o.port_number", (cd_id,))
+        except Exception:
+            red["port_sken"], red["portovi"] = None, []
         if not red["tehnologije"]:
             red["tehnologije"] = _svi(
                 conn,

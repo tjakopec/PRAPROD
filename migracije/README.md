@@ -85,3 +85,11 @@ Ekstenzija `vector` se ne uklanja (koriste je i budući embeddingi).
   `page_w3c_result.error` za završne greške s razlogom.
 - Queued `page_job`/`embedding_job` s budućim `next_attempt_at`
   (odgođeno ponavljanje) postaju `failed` s razlogom.
+
+## 033_skeniranje_portova.sql
+
+- ADR 0109: `crawling.job_port_scan` (zadano isključeno),
+  `crawling_domain.ports_checked_at`/`ports_error`, šifrarnik
+  `port_type` (broj + opis hr/en, početni IANA opisi),
+  `domain_port_scan` (ishod i sažetak po domeni) i
+  `domain_open_port` (otvoreni portovi).

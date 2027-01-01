@@ -734,6 +734,8 @@ PRIJEVODI = {
     "poslovi_sigurnost": {"hr": "Sigurnost i privatnost",
                           "en": "Security and privacy"},
     "poslovi_graf": {"hr": "Graf poveznica", "en": "Link graph"},
+    "poslovi_portovi": {"hr": "Skeniranje portova",
+                        "en": "Port scanning"},
     "stat_semantika": {"hr": "Semantika i licence",
                        "en": "Semantics and licences"},
     "stat_sigurnost": {"hr": "Sigurnost i privatnost",
@@ -751,6 +753,47 @@ PRIJEVODI = {
     "trece_usluge": {"hr": "Treće usluge", "en": "Third-party services"},
     "relacije_poveznica": {"hr": "Relacije poveznica",
                            "en": "Link relations"},
+    "sifrarnik_portova": {"hr": "Šifrarnik portova",
+                          "en": "Port codebook"},
+    # skeniranje portova (ADR 0109)
+    "stat_portovi": {"hr": "Skeniranje portova",
+                     "en": "Port scanning"},
+    "portovi_nema": {
+        "hr": "Nema zapisa skeniranja portova (vrsta posla nije "
+              "uključena ili skeniranje još nije obavljeno).",
+        "en": "No port scan record (the job type is not enabled "
+              "or the scan has not run yet)."},
+    "portovi_ip": {"hr": "IP adresa", "en": "IP address"},
+    "portovi_status": {"hr": "Ishod skeniranja",
+                       "en": "Scan outcome"},
+    "portovi_status_ok": {"hr": "skenirano", "en": "scanned"},
+    "portovi_status_filtered": {
+        "hr": "vatrozid zabranjuje čitanje portova (filtered)",
+        "en": "firewall blocks port reading (filtered)"},
+    "portovi_status_kopija": {
+        "hr": "isti IP kao druga domena pobiranja, rezultat kopiran",
+        "en": "same IP as another domain of the crawling, "
+              "result copied"},
+    "portovi_status_bez-ip": {"hr": "bez IP adrese",
+                              "en": "no IP address"},
+    "portovi_status_privatna-ip": {
+        "hr": "IP adresa nije javna, nije skenirano",
+        "en": "IP address is not public, not scanned"},
+    "portovi_status_running": {"hr": "skeniranje u tijeku",
+                               "en": "scan in progress"},
+    "portovi_status_greska": {"hr": "greška skeniranja",
+                              "en": "scan error"},
+    "portovi_sazetak": {
+        "hr": "Otvoreni / filtrirani / zatvoreni (TCP · UDP)",
+        "en": "Open / filtered / closed (TCP · UDP)"},
+    "portovi_otvoreni": {"hr": "Otvoreni portovi",
+                         "en": "Open ports"},
+    "portovi_nema_otvorenih": {"hr": "Nijedan otvoreni port.",
+                               "en": "No open ports."},
+    "portovi_provjereno": {"hr": "Skenirano", "en": "Scanned at"},
+    "portovi_trajanje": {"hr": "Trajanje skeniranja (s)",
+                         "en": "Scan duration (s)"},
+    "portovi_napomena": {"hr": "Napomena", "en": "Note"},
     "sifrarnik_analiza_opis": {
         "hr": "Nova vrijednost upisuje se automatski kao čeka opis; "
               "naziv i opis hr/en dopunjuju se ovdje.",

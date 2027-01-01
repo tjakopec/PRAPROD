@@ -173,3 +173,11 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
 - **Jezične poruke**: svaki `i18n.t("kljuc")` u kodu mora imati hr i en
   poruku u `tvrdnje/i18n.py`; sirovi ključ (npr. `novi_nacrt`) ne smije
   se prikazati korisniku (test `test_i18n_kljucevi_koristeni_u_kodu_postoje`).
+- **Skeniranje portova** (ADR 0109): vrsta posla pobiranja, zadano
+  isključena; svih 65535 TCP+UDP polite tempom (nmap -T2, bez -sV),
+  domena/poddomena zasebno samo uz različit IP (isti IP kopija
+  rezultata), šifrarnik portova broj+opis hr/en (nepoznat port
+  „čeka opis“), filtered/vatrozid zapisuje se kao podatak ne
+  greška (bez ponovnih pokušaja, ADR 0105), samo javne IP .hr
+  domena, hide/show panel u Statistici domene, javno samo
+  agregati bez naziva domena i IP adresa.

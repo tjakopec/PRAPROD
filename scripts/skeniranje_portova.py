@@ -1,0 +1,413 @@
+"""Skeniranje portova kao vrsta posla pobiranja (ADR 0109).
+
+Opcija na pobiranju, zadano isključena (job_port_scan): vlasnik je
+uključuje u postavkama pobiranja. Skenira se svih 65535 TCP i UDP
+portova polite tempom (nmap -T2), domena/poddomena zasebno samo
+ako ima različit IP u istom pobiranju — isti IP ne skenira se
+dvaput, rezultat se kopira uz naznaku izvora. Ako poslužitelj ili
+vatrozid zabranjuje čitanje portova (filtered, odbijanje,
+blokada), to se zapisuje u bazu kao podatak (status filtered i
+broj filtriranih portova), ne kao greška koja se ponavlja
+(ADR 0105): zapiše se i ide se dalje, novo pobiranje donosi novu
+provjeru. Bez ponovnih pokušaja i bez ponovnih provjera izvan
+pobiranja; pauzirano/nacrt se ne obrađuje, završeno smije
+dovršiti (ADR 0022), FIFO po pobiranju.
+
+Skenira se samo javna IP adresa .hr domene iz pobiranja; privatne
+i rezervirane adrese se ne skeniraju nego zapisuju kao nalaz.
+Banner/verzija usluge ne dohvaća se aktivnim sondiranjem (-sV se
+ne koristi); bilježi se samo naziv usluge iz nmap baze i stanje
+porta (razlog iz --reason).
+
+Pokretanje: python scripts/skeniranje_portova.py --trajni
+Okruženje: DATABASE_URL, PRAPROD_NMAP (putanja do nmapa).
+"""
+import argparse
+import ipaddress
+import os
+import shutil
+import socket
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+DB = os.environ.get("DATABASE_URL",
+                    "dbname=praprod_db user=praprod host=127.0.0.1")
+NMAP = os.environ.get("PRAPROD_NMAP") or shutil.which("nmap") or "nmap"
+# Polite puno skeniranje (65535 TCP + 65535 UDP) traje dugo; strop
+# je zaštita od vječnog posla, nakon njega ishod je završna greška
+# s razlogom (ADR 0105), bez ponovnog pokušaja.
+TIMEOUT_S = int(os.environ.get("PRAPROD_PORT_SCAN_TIMEOUT_S", "21600"))
+
+
+def nmap_naredba(ip):
+    """Polite nmap naredba za svih 65535 TCP i UDP portova."""
+    naredba = [NMAP, "-T2", "-Pn", "-n", "--reason",
+               "-sS", "-sU", "-p", "T:1-65535,U:1-65535",
+               "--max-retries", "1", "-oX", "-"]
+    if ":" in str(ip):
+        naredba.insert(1, "-6")
+    naredba.append(str(ip))
+    return naredba
+
+
+def parsiraj_nmap_xml(xml_tekst):
+    """nmap XML -> {otvoreni, sazetak, host_status, note}.
+
+    otvoreni: [{protocol, port, state, service, evidence}] za
+    open i UDP open|filtered portove. sazetak broji stanja po
+    protokolu uključujući extraports (filtered/closed) — tako se
+    vidi i kad vatrozid zabranjuje čitanje portova.
+    """
+    korijen = ET.fromstring(xml_tekst)
+    otvoreni = []
+    sazetak = {"tcp_open": 0, "tcp_filtered": 0, "tcp_closed": 0,
+               "udp_open": 0, "udp_open_filtered": 0,
+               "udp_filtered": 0, "udp_closed": 0}
+    host_status, biljeske = None, []
+    for host in korijen.findall("host"):
+        status = host.find("status")
+        if status is not None:
+            host_status = status.get("state")
+            if status.get("reason"):
+                biljeske.append(status.get("reason"))
+        ports = host.find("ports")
+        if ports is None:
+            continue
+        for extra in ports.findall("extraports"):
+            stanje = extra.get("state") or ""
+            broj = int(extra.get("count") or 0)
+            for razlog in extra.findall("extrareasons"):
+                proto = (razlog.get("proto") or "").lower()
+                kljuc = f"{proto}_{stanje.replace('|', '_')}"
+                if kljuc in sazetak:
+                    sazetak[kljuc] += int(razlog.get("count") or 0)
+            else:
+                # Bez razrade po protokolu: pripiši TCP-u samo ako
+                # nema extrareasons (stariji nmap).
+                if not extra.findall("extrareasons"):
+                    kljuc = f"tcp_{stanje.replace('|', '_')}"
+                    if kljuc in sazetak:
+                        sazetak[kljuc] += broj
+        for port in ports.findall("port"):
+            proto = (port.get("protocol") or "").lower()
+            broj = int(port.get("portid") or 0)
+            stanje_el = port.find("state")
+            stanje = (stanje_el.get("state") if stanje_el is not None
+                      else "")
+            razlog = (stanje_el.get("reason")
+                      if stanje_el is not None else "")
+            kljuc = f"{proto}_{stanje.replace('|', '_')}"
+            if kljuc in sazetak:
+                sazetak[kljuc] += 1
+            if stanje in ("open", "open|filtered") and broj:
+                usluga_el = port.find("service")
+                usluga = (usluga_el.get("name")
+                          if usluga_el is not None else None)
+                otvoreni.append({
+                    "protocol": proto, "port": broj, "state": stanje,
+                    "service": usluga,
+                    "evidence": razlog or None})
+    otvoreni.sort(key=lambda o: (o["protocol"], o["port"]))
+    return {"otvoreni": otvoreni, "sazetak": sazetak,
+            "host_status": host_status,
+            "note": "; ".join(b for b in biljeske if b) or None}
+
+
+def status_ishoda(rezultat):
+    """Status zapisa skeniranja iz parsiranog rezultata.
+
+    filtered = vatrozid zabranjuje čitanje (svi ili gotovo svi
+    portovi filtrirani, nijedan otvoren/zatvoren odgovor); to je
+    podatak o domeni, ne greška.
+    """
+    s = rezultat["sazetak"]
+    odgovora = (s["tcp_open"] + s["tcp_closed"] + s["udp_open"]
+                + s["udp_closed"])
+    filtrirano = (s["tcp_filtered"] + s["udp_filtered"]
+                  + s["udp_open_filtered"])
+    if rezultat["host_status"] == "down" or (filtrirano and not odgovora):
+        return "filtered"
+    return "ok"
+
+
+def odaberi_ip(meta):
+    """IP za skeniranje iz zapisa domene ili DNS razrješenja.
+
+    Vraća (ip, status, note): ip je None uz status bez-ip ili
+    privatna-ip kad se ne skenira.
+    """
+    kandidati = []
+    for vrijednost in (meta.get("ipv4_address"), meta.get("ipv6_address")):
+        if vrijednost:
+            kandidati.append(str(vrijednost).split("/")[0])
+    for vrijednost in meta.get("resolved_ips") or []:
+        kandidati.append(str(vrijednost).split("/")[0])
+    if not kandidati:
+        host = (meta.get("domainname") or "").strip().lower()
+        if not host.endswith(".hr"):
+            return None, "bez-ip", "domena nije .hr ili nema hosta"
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except OSError as e:
+            return None, "bez-ip", f"DNS: {e}"[:500]
+        kandidati = [info[4][0] for info in infos]
+    # IPv4 prije IPv6, bez duplikata, redom kako su zapisani.
+    kandidati = sorted(dict.fromkeys(kandidati),
+                       key=lambda ip: ":" in ip)
+    for kandidat in kandidati:
+        try:
+            adresa = ipaddress.ip_address(kandidat)
+        except ValueError:
+            continue
+        if not adresa.is_global:
+            return None, "privatna-ip", (
+                f"IP {kandidat} nije javna adresa; ne skenira se")
+        return str(adresa), None, None
+    return None, "bez-ip", "nema valjane IP adrese"
+
+
+def mete(conn, limit=0):
+    """Domene pobiranja s uključenim skeniranjem portova koje još
+    nisu provjerene; FIFO po pobiranju (ADR 0072). Domena čije
+    pobiranje domena još traje (queued/running) čeka, da poddomene
+    i IP budu poznati; failed/skipped domene skeniraju se po IP-u
+    ako ga imaju."""
+    sql = """SELECT cd.id AS crawling_domain_id, cd.crawling_id,
+                    d.domainname, cd.realurl, cd.ipv4_address,
+                    cd.ipv6_address, cd.resolved_ips
+             FROM crawling_domain cd
+             JOIN crawling c ON c.id = cd.crawling_id
+                  AND c.job_port_scan
+                  AND c.status NOT IN ('paused','draft')
+             JOIN domain_history dh ON dh.id = cd.domain_history_id
+             JOIN domains d ON d.id = dh.domain_id
+             WHERE cd.alias_of_id IS NULL
+               AND cd.status IN ('done','failed','skipped')
+               AND cd.ports_checked_at IS NULL
+             ORDER BY cd.crawling_id, cd.id"""
+    if limit:
+        sql += f" LIMIT {int(limit)}"
+    return conn.execute(sql).fetchall()
+
+
+def _port_type_id(conn, protocol, port, service):
+    """Šifrarnik portova: poznati ostaje, nepoznat se upisuje kao
+    čeka opis; ručno dopunjeni opis se ne prepisuje."""
+    code = f"{port}/{protocol}"
+    red = conn.execute(
+        "INSERT INTO port_type (code, port_number, protocol, category,"
+        " name_hr, name_en, sort_order) VALUES (%s,%s,%s,%s,%s,%s,%s) "
+        "ON CONFLICT (code) DO UPDATE SET "
+        "last_seen_at = CURRENT_TIMESTAMP RETURNING id",
+        (code, port, protocol, protocol, service or code,
+         service or code, port)).fetchone()
+    return red["id"]
+
+
+def _zapisi_ishod(conn, cd_id, ip, status, sazetak=None, note=None,
+                  duration_s=None, source_domain_id=None, greska=None):
+    sazetak = sazetak or {}
+    conn.execute(
+        """INSERT INTO domain_port_scan
+           (crawling_domain_id, ip_address, status, source_domain_id,
+            tcp_open, tcp_filtered, tcp_closed, udp_open,
+            udp_open_filtered, udp_filtered, udp_closed, duration_s,
+            tool, note, finished_at)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                   CURRENT_TIMESTAMP)
+           ON CONFLICT (crawling_domain_id) DO UPDATE SET
+            ip_address = EXCLUDED.ip_address,
+            status = EXCLUDED.status,
+            source_domain_id = EXCLUDED.source_domain_id,
+            tcp_open = EXCLUDED.tcp_open,
+            tcp_filtered = EXCLUDED.tcp_filtered,
+            tcp_closed = EXCLUDED.tcp_closed,
+            udp_open = EXCLUDED.udp_open,
+            udp_open_filtered = EXCLUDED.udp_open_filtered,
+            udp_filtered = EXCLUDED.udp_filtered,
+            udp_closed = EXCLUDED.udp_closed,
+            duration_s = EXCLUDED.duration_s,
+            tool = EXCLUDED.tool, note = EXCLUDED.note,
+            finished_at = CURRENT_TIMESTAMP""",
+        (cd_id, ip, status, source_domain_id,
+         sazetak.get("tcp_open", 0), sazetak.get("tcp_filtered", 0),
+         sazetak.get("tcp_closed", 0), sazetak.get("udp_open", 0),
+         sazetak.get("udp_open_filtered", 0),
+         sazetak.get("udp_filtered", 0),
+         sazetak.get("udp_closed", 0), duration_s,
+         "nmap -T2 -sS -sU -p T:1-65535,U:1-65535", note))
+    conn.execute(
+        "UPDATE crawling_domain SET ports_checked_at = "
+        "CURRENT_TIMESTAMP, ports_error = %s WHERE id = %s",
+        (greska, cd_id))
+
+
+def _kopiraj_s_istog_ip(conn, meta, ip):
+    """Isti IP već skeniran u istom pobiranju -> kopija rezultata.
+
+    Vraća True ako je kopirano (domena se ne skenira ponovno)."""
+    izvor = conn.execute(
+        """SELECT s.crawling_domain_id, s.status, s.tcp_open,
+                  s.tcp_filtered, s.tcp_closed, s.udp_open,
+                  s.udp_open_filtered, s.udp_filtered, s.udp_closed,
+                  s.note
+           FROM domain_port_scan s
+           JOIN crawling_domain cd ON cd.id = s.crawling_domain_id
+           WHERE cd.crawling_id = %s AND s.ip_address = %s
+             AND s.crawling_domain_id <> %s
+             AND s.status IN ('ok','filtered')
+             AND s.finished_at IS NOT NULL
+           ORDER BY s.finished_at LIMIT 1""",
+        (meta["crawling_id"], ip, meta["crawling_domain_id"])).fetchone()
+    if not izvor:
+        return False
+    cd_id = meta["crawling_domain_id"]
+    conn.execute("DELETE FROM domain_open_port "
+                 "WHERE crawling_domain_id = %s", (cd_id,))
+    conn.execute(
+        """INSERT INTO domain_open_port
+           (crawling_domain_id, port_type_id, protocol, port_number,
+            state, service, evidence)
+           SELECT %s, port_type_id, protocol, port_number, state,
+                  service, evidence
+           FROM domain_open_port WHERE crawling_domain_id = %s""",
+        (cd_id, izvor["crawling_domain_id"]))
+    sazetak = {k: izvor[k] for k in
+               ("tcp_open", "tcp_filtered", "tcp_closed", "udp_open",
+                "udp_open_filtered", "udp_filtered", "udp_closed")}
+    _zapisi_ishod(
+        conn, cd_id, ip, "kopija", sazetak,
+        note=(f"isti IP kao domena {izvor['crawling_domain_id']} "
+              f"istog pobiranja ({izvor['status']}); nije skenirano "
+              "ponovno"),
+        source_domain_id=izvor["crawling_domain_id"])
+    return True
+
+
+def skeniraj_ip(ip, pokreni=None):
+    """Pokreni nmap i parsiraj XML; vraća rezultat parsiranja."""
+    pokreni = pokreni or subprocess.run
+    pocetak = time.time()
+    proces = pokreni(nmap_naredba(ip), capture_output=True, text=True,
+                     timeout=TIMEOUT_S)
+    if proces.returncode not in (0, 1) or not proces.stdout.strip():
+        raise RuntimeError(
+            f"nmap izlaz {proces.returncode}: "
+            f"{(proces.stderr or '').strip()[:400]}")
+    rezultat = parsiraj_nmap_xml(proces.stdout)
+    rezultat["duration_s"] = round(time.time() - pocetak, 2)
+    return rezultat
+
+
+def obradi_domenu(conn, meta, skeniraj=None):
+    """Jedna domena: IP, dedup po IP-u, skeniranje, zapis ishoda."""
+    cd_id = meta["crawling_domain_id"]
+    ip, status, note = odaberi_ip(meta)
+    if ip is None:
+        _zapisi_ishod(conn, cd_id, None, status, note=note)
+        return status
+    if _kopiraj_s_istog_ip(conn, meta, ip):
+        return "kopija"
+    # Zapis u tijeku prije dugog skeniranja: ploča vidi da radi, a
+    # nadzor zaglavljenih ima početak. Commit prije subprocessa da
+    # veza ne drži transakciju satima.
+    conn.execute(
+        """INSERT INTO domain_port_scan
+           (crawling_domain_id, ip_address, status, tool)
+           VALUES (%s,%s,'running',%s)
+           ON CONFLICT (crawling_domain_id) DO UPDATE SET
+            ip_address = EXCLUDED.ip_address, status = 'running',
+            started_at = CURRENT_TIMESTAMP, finished_at = NULL""",
+        (cd_id, ip, "nmap -T2 -sS -sU -p T:1-65535,U:1-65535"))
+    conn.commit()
+    rezultat = (skeniraj or skeniraj_ip)(ip)
+    conn.execute("DELETE FROM domain_open_port "
+                 "WHERE crawling_domain_id = %s", (cd_id,))
+    for o in rezultat["otvoreni"]:
+        tip_id = _port_type_id(conn, o["protocol"], o["port"],
+                               o["service"])
+        conn.execute(
+            """INSERT INTO domain_open_port
+               (crawling_domain_id, port_type_id, protocol,
+                port_number, state, service, evidence)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (crawling_domain_id, protocol, port_number)
+               DO UPDATE SET state = EXCLUDED.state,
+                   service = EXCLUDED.service,
+                   evidence = EXCLUDED.evidence,
+                   detected_at = CURRENT_TIMESTAMP""",
+            (cd_id, tip_id, o["protocol"], o["port"], o["state"],
+             o["service"], o["evidence"]))
+    status = status_ishoda(rezultat)
+    note = rezultat.get("note")
+    if status == "filtered":
+        note = ((note + "; ") if note else "") + (
+            "poslužitelj/vatrozid zabranjuje čitanje portova "
+            "(filtered); zapisano kao podatak")
+    _zapisi_ishod(conn, cd_id, ip, status, rezultat["sazetak"],
+                  note=note, duration_s=rezultat.get("duration_s"))
+    return status
+
+
+def obradi_batch(limit=5, skeniraj=None):
+    import psycopg
+    from psycopg.rows import dict_row
+    if not shutil.which(NMAP) and not os.path.exists(NMAP):
+        # Bez alata se domene ne troše: ishod bi bio lažna greška
+        # bez ponovnog pokušaja. Instalacija: ops/instaliraj-nmap.sh.
+        print("nmap nije instaliran; skeniranje čeka instalaciju "
+              "(ops/instaliraj-nmap.sh)", flush=True)
+        return 0
+    obradjeno = 0
+    with psycopg.connect(DB, row_factory=dict_row) as conn:
+        for meta in mete(conn, limit):
+            try:
+                obradi_domenu(conn, meta, skeniraj=skeniraj)
+                conn.commit()
+                obradjeno += 1
+            except Exception as e:
+                # Završna greška ovog pobiranja (ADR 0105).
+                conn.rollback()
+                try:
+                    _zapisi_ishod(
+                        conn, meta["crawling_domain_id"], None,
+                        "greska", note=str(e)[:500],
+                        greska=str(e)[:500])
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                print(f"portovi domena {meta['crawling_domain_id']}: "
+                      f"greška zapisana: {e}", flush=True)
+    return obradjeno
+
+
+def run_trajan(limit=5, poll_s=30, max_ciklusa=None, spavaj=time.sleep,
+               obradi=None):
+    obradi = obradi or (lambda: obradi_batch(limit))
+    ukupno = ciklusi = 0
+    while max_ciklusa is None or ciklusi < max_ciklusa:
+        ciklusi += 1
+        obradjeno = obradi() or 0
+        ukupno += obradjeno
+        if limit and obradjeno >= limit:
+            continue
+        if max_ciklusa is None or ciklusi < max_ciklusa:
+            spavaj(poll_s)
+    return ukupno
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Skeniranje portova")
+    ap.add_argument("--limit", type=int, default=5)
+    ap.add_argument("--trajni", action="store_true")
+    ap.add_argument("--poll-seconds", type=int, default=30)
+    args = ap.parse_args()
+    if args.trajni:
+        run_trajan(limit=args.limit, poll_s=args.poll_seconds)
+    else:
+        print(f"obrađeno domena: {obradi_batch(args.limit)}")
+
+
+if __name__ == "__main__":
+    main()

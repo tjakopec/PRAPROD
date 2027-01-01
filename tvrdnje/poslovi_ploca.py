@@ -355,6 +355,39 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                      f"AND c.{stupac} AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                      f"WHERE cd.{provjereno} > "
                      "now() - interval '1 hour'", (u))})
+    # Skeniranje portova (ADR 0109): čeka = neprovjerena domena
+    # (bez ponovne provjere), u tijeku = zapis skeniranja running,
+    # greške = završne greške; filtered je podatak, ne greška.
+    vrste.append({
+        "kljuc": "portovi",
+        "greske": _broj(
+            cur, "SELECT count(*) FROM crawling_domain cd "
+                 "JOIN crawling c ON c.id=cd.crawling_id "
+                 "AND c.job_port_scan AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                 "WHERE cd.ports_error IS NOT NULL", (u)),
+        "ceka": _broj(
+            cur, "SELECT count(*) FROM crawling_domain cd "
+                 "JOIN crawling c ON c.id=cd.crawling_id "
+                 "AND c.job_port_scan AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                 "WHERE cd.alias_of_id IS NULL "
+                 "AND cd.status IN ('done','failed','skipped') "
+                 "AND cd.ports_checked_at IS NULL "
+                 "AND NOT EXISTS (SELECT 1 FROM domain_port_scan s "
+                 "WHERE s.crawling_domain_id=cd.id "
+                 "AND s.status='running')", (u)),
+        "radi": _broj(
+            cur, "SELECT count(*) FROM domain_port_scan s "
+                 "JOIN crawling_domain cd "
+                 "ON cd.id=s.crawling_domain_id "
+                 "JOIN crawling c ON c.id=cd.crawling_id "
+                 "AND c.job_port_scan AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                 "WHERE s.status='running'", (u)),
+        "tempo_sat": _broj(
+            cur, "SELECT count(*) FROM crawling_domain cd "
+                 "JOIN crawling c ON c.id=cd.crawling_id "
+                 "AND c.job_port_scan AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                 "WHERE cd.ports_checked_at > "
+                 "now() - interval '1 hour'", (u))})
     for v in vrste:
         # Procjena i tempo gledaju preostali posao (čeka + u tijeku):
         # kad ništa ne čeka, ali poslovi još rade, procjena ne smije
@@ -551,6 +584,28 @@ def _upit_poslova(kljuc):
                 "WHERE c.job_post_quantum "
                 "AND (q.id IS NULL OR q.error IS NOT NULL)",
                 "CASE WHEN q.error IS NULL THEN 0 ELSE 1 END, c.id, cd.id")
+    if kljuc == "portovi":
+        # Skeniranje portova (ADR 0109): čeka/u tijeku/greška po
+        # domeni; filtered ishod je završen podatak, ne lista se.
+        return ("SELECT cd.id, c.name, d.domainname, "
+                "CASE WHEN cd.ports_error IS NOT NULL THEN 'failed' "
+                "WHEN s.status='running' THEN 'running' "
+                "ELSE 'queued' END, "
+                "coalesce(s.started_at, cd.enddate), "
+                "extract(epoch FROM (now() - "
+                "coalesce(s.started_at, cd.enddate))), "
+                "coalesce(cd.ports_error, ''), NULL, "
+                "coalesce(s.ip_address::text, cd.realurl) "
+                "FROM crawling_domain cd " + _DOMENA +
+                "LEFT JOIN domain_port_scan s "
+                "ON s.crawling_domain_id=cd.id "
+                "WHERE c.job_port_scan AND cd.alias_of_id IS NULL "
+                "AND cd.status IN ('done','failed','skipped') "
+                "AND (cd.ports_checked_at IS NULL "
+                "OR cd.ports_error IS NOT NULL)",
+                "CASE WHEN cd.ports_error IS NOT NULL THEN 2 "
+                "WHEN s.status='running' THEN 0 ELSE 1 END, "
+                "c.id, cd.id")
     stupci = {"tehnologije": ("job_technologies",
                                "technologies_checked_at",
                                "technologies_error"),

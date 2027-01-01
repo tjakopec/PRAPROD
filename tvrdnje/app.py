@@ -1018,6 +1018,9 @@ JAVNI_TEKST = {
   "pq_ocjene": "Ocjene domena", "pq_slabe": "Najčešće slabe točke",
   "posta": "DNS sigurnost pošte", "posta_mjereno": "Izmjereno domena",
   "posta_ocjene": "Ocjene domena", "posta_slabe": "Najčešće slabe točke",
+  "portovi": "Skeniranje portova", "portovi_mjereno": "Skenirano domena",
+  "portovi_filtered": "Vatrozid zabranjuje čitanje portova",
+  "portovi_najcesci": "Najčešće otvoreni portovi",
   "w3c": "W3C valjanost", "w3c_provjereno": "Provjereno stranica",
   "w3c_html": "HTML bez grešaka", "w3c_css": "CSS bez grešaka",
   "lh": "Lighthouse i WCAG",
@@ -1060,7 +1063,7 @@ JAVNI_TEKST = {
   "vrsta_w3c": "W3C valjanost HTML i CSS", "vrsta_postkvantna": "postkvantna spremnost",
   "vrsta_semantika": "semantika i licence",
   "vrsta_sigurnost": "sigurnost i privatnost",
-  "vrsta_graf": "graf poveznica",
+  "vrsta_graf": "graf poveznica", "vrsta_portovi": "skeniranje portova",
   "opseg_naslovnice": "samo naslovnice", "opseg_sve": "sve stranice",
   "azurirano": "Podaci do", "bez_podataka": "Još nema dovršenog pobiranja za javni pregled.",
   "preskoci": "Preskoči na sadržaj", "vrijednost": "Broj domena",
@@ -1096,6 +1099,9 @@ JAVNI_TEKST = {
   "pq_ocjene": "Domain grades", "pq_slabe": "Most common weak points",
   "posta": "Mail DNS security", "posta_mjereno": "Domains measured",
   "posta_ocjene": "Domain grades", "posta_slabe": "Most common weak points",
+  "portovi": "Port scanning", "portovi_mjereno": "Domains scanned",
+  "portovi_filtered": "Firewall blocks port reading",
+  "portovi_najcesci": "Most common open ports",
   "w3c": "W3C validity", "w3c_provjereno": "Pages checked",
   "w3c_html": "HTML without errors", "w3c_css": "CSS without errors",
   "lh": "Lighthouse and WCAG",
@@ -1138,7 +1144,7 @@ JAVNI_TEKST = {
   "vrsta_w3c": "W3C HTML and CSS validity", "vrsta_postkvantna": "post-quantum readiness",
   "vrsta_semantika": "semantics and licences",
   "vrsta_sigurnost": "security and privacy",
-  "vrsta_graf": "link graph",
+  "vrsta_graf": "link graph", "vrsta_portovi": "port scanning",
   "opseg_naslovnice": "homepages only", "opseg_sve": "all pages",
   "azurirano": "Data up to", "bez_podataka": "No completed crawling for the public overview yet.",
   "preskoci": "Skip to content", "vrijednost": "Domains",
@@ -1357,6 +1363,29 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                 " AND cd.mail_security_checked_at IS NOT NULL",
                 pobiranje_id)
             posta_agregat = dns_posta_procjena.agregat(posta_redovi)
+            # Skeniranje portova (ADR 0109): javno samo agregati,
+            # bez naziva domena i IP adresa.
+            portovi_st = jedan(
+                "SELECT count(*) AS mjereno, "
+                "count(*) FILTER (WHERE s.status='filtered') "
+                "AS filtered FROM domain_port_scan s "
+                "JOIN crawling_domain cd "
+                "ON cd.id=s.crawling_domain_id "
+                "WHERE cd.crawling_id=%s AND cd.alias_of_id IS NULL "
+                "AND s.finished_at IS NOT NULL", pobiranje_id)
+            portovi_najcesci = {
+                f"{r['port_number']}/{r['protocol']}": r["n"]
+                for r in svi(
+                    "SELECT o.protocol, o.port_number, "
+                    "count(DISTINCT o.crawling_domain_id) AS n "
+                    "FROM domain_open_port o "
+                    "JOIN crawling_domain cd "
+                    "ON cd.id=o.crawling_domain_id "
+                    "WHERE cd.crawling_id=%s "
+                    "AND cd.alias_of_id IS NULL AND o.state='open' "
+                    "GROUP BY o.protocol, o.port_number "
+                    "ORDER BY n DESC, o.port_number LIMIT 15",
+                    pobiranje_id)}
             w3c_st = jedan(
                 "SELECT count(*) AS provjereno,"
                 " count(*) FILTER (WHERE html_errors=0) AS html_valjano,"
@@ -1393,7 +1422,8 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
         ("postkvantna", "job_post_quantum"),
         ("semantika", "job_semantics"),
         ("sigurnost", "job_security_privacy"),
-        ("graf", "job_link_graph")) if pob.get(stupac)]
+        ("graf", "job_link_graph"),
+        ("portovi", "job_port_scan")) if pob.get(stupac)]
     return {
         "pobiranje_meta": {"naziv": pob["name"],
                            "pocetak": datum(pob["startdate"]),
@@ -1408,6 +1438,9 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                "ocjene": pq_agregat["ocjene"],
                "slabe_tocke": pq_agregat["slabe_tocke"]},
         "posta": posta_agregat,
+        "portovi": {"mjereno": portovi_st["mjereno"],
+                    "filtered": portovi_st["filtered"],
+                    "najcesci": portovi_najcesci},
         "w3c": {"provjereno": w3c_st["provjereno"],
                 "html_valjano": w3c_st["html_valjano"],
                 "css_valjano": w3c_st["css_valjano"]},
@@ -1679,6 +1712,22 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
                       + (f'<p>{e(t["posta_slabe"])}:</p><ul>{posta_slabe}</ul>'
                          if posta_slabe else "")
                       + '</section>')
+    portovi = podaci.get("portovi") or {}
+    portovi_html = ""
+    if portovi.get("mjereno"):
+        najcesci = "".join(
+            f'<li>{e(k)}: <strong>{broj(v)}</strong></li>'
+            for k, v in (portovi.get("najcesci") or {}).items())
+        portovi_html = (
+            f'<section class="panel javni-panel"><h3>{e(t["portovi"])}</h3>'
+            f'<p>{e(t["portovi_mjereno"])}: '
+            f'<strong>{broj(portovi["mjereno"])}</strong><br>'
+            f'{e(t["portovi_filtered"])}: '
+            f'<strong>{broj(portovi.get("filtered") or 0)}</strong> '
+            f'({pct(portovi.get("filtered") or 0, portovi["mjereno"])} %)</p>'
+            + (f'<p>{e(t["portovi_najcesci"])}:</p><ul>{najcesci}</ul>'
+               if najcesci else "")
+            + '</section>')
     w3c = podaci.get("w3c") or {}
     w3c_html = ""
     if w3c.get("provjereno"):
@@ -1758,7 +1807,8 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
 {_javna_tablica(t['kategorije_tehnologija'], podaci.get('kategorije_tehnologija') or {}, t, ukupno=ukupno)}
 {_javna_tablica(t['tls'], podaci['tls'], t, t['tls_opis'])}
 {pq_html}
-{posta_html}</div>
+{posta_html}
+{portovi_html}</div>
 <h2 class="javni-sekcija" id="kvaliteta">{e(t['sek_kvaliteta'])}</h2>
 <section class="panel javni-panel"><h3>{e(t['lh'])}</h3>
 <p>{e(t['lh_opis'])}</p>

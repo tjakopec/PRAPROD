@@ -30,13 +30,15 @@ VRSTE_POSLOVA = {
     "semantika": "job_semantics",
     "sigurnost": "job_security_privacy",
     "graf": "job_link_graph",
+    "portovi": "job_port_scan",
 }
 # Zadano pobiranje i tehnologije (jeftina lokalna analiza, ADR 0033);
 # skupe vrste vlasnik uključuje sam.
 ZADANE_VRSTE = {"pobiranje": True, "embedding": False, "ocr": False,
                 "snimke": False, "lighthouse": False,
                 "tehnologije": True, "w3c": False, "postkvantna": False,
-                "semantika": False, "sigurnost": False, "graf": False}
+                "semantika": False, "sigurnost": False, "graf": False,
+                "portovi": False}
 OPSEZI = ("naslovnice", "sve")
 
 # Broj niti pobiranja (ADR 0097): koliko domena/poddomena pobiranje
@@ -541,6 +543,15 @@ _UPITI_ZAVRSETKA = {
         "(cd.link_graph_checked_at IS NULL OR "
         "cd.link_graph_checked_at < cd.enddate)",
         "SELECT max(cd.link_graph_checked_at) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s"),
+    # Skeniranje portova (ADR 0109): bez ponovne provjere; čeka
+    # domena koja još nije provjerena (queued/running domenu drži
+    # vrsta pobiranja, ovdje se broji da pobiranje ne završi prije).
+    "portovi": (
+        "SELECT count(*) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s AND cd.alias_of_id IS NULL AND "
+        "cd.ports_checked_at IS NULL",
+        "SELECT max(cd.ports_checked_at) FROM crawling_domain cd "
         "WHERE cd.crawling_id = %s"),
 }
 
@@ -1835,6 +1846,8 @@ SIFRARNICI_ANALIZA = {
     "third_party_service": ("domain_third_party", "service_id",
                             ("category", "host_pattern")),
     "link_relation": ("domain_link_edge", "relation_id", ()),
+    # Šifrarnik portova (ADR 0109): broj + opis hr/en.
+    "port_type": ("domain_open_port", "port_type_id", ("category",)),
 }
 
 

@@ -15,7 +15,8 @@ def test_zadane_vrste_samo_pobiranje():
     assert vrste == {"pobiranje": True, "embedding": False, "ocr": False,
                      "snimke": False, "lighthouse": False,
                      "tehnologije": True, "w3c": False, "postkvantna": False,
-                     "semantika": False, "sigurnost": False, "graf": False}
+                     "semantika": False, "sigurnost": False, "graf": False,
+                     "portovi": False}
     vrste = api.normaliziraj_vrste({"embedding": True, "nepoznato": True})
     assert vrste["embedding"] is True and vrste["pobiranje"] is True
     assert api.normaliziraj_opseg("sve") == "sve"

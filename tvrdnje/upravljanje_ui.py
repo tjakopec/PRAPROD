@@ -723,6 +723,7 @@ _SIFRARNICI_ANALIZA_UI = (
     ("security_finding_type", "sigurnosni_nalazi"),
     ("third_party_service", "trece_usluge"),
     ("link_relation", "relacije_poveznica"),
+    ("port_type", "sifrarnik_portova"),
 )
 
 
