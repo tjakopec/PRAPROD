@@ -44,7 +44,7 @@ class _Conn:
         self.commitano = True
 
 
-@pytest.mark.parametrize("status", ["active", "draft", "done"])
+@pytest.mark.parametrize("status", ["active", "draft"])
 def test_zavrsi_odbijeno_ako_nije_pauzirano(status):
     conn = _Conn([(status,)])
     with pytest.raises(ValueError, match="samo na pauziranom"):

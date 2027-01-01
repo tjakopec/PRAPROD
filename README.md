@@ -52,7 +52,10 @@ stručnjaka ostaju u sustavu.
 - **Završi** je moguće samo na pauziranom pobiranju (gumb je inače
   onemogućen, potvrda modalnim panelom); neodrađene domene tada
   dobivaju datum završetka i napomenu da je obrada domene
-  prekinuta od strane čovjeka.
+  prekinuta od strane čovjeka. Jednom završeno pobiranje ne može se
+  više pokrenuti (gumb Pokreni onemogućen); za novu provjeru radi se
+  Novi nacrt i pokreće njega, a promjene se prate između dvaju
+  pobiranja.
 - Pauza vrijedi za sve vrste poslova. Red poslova je FIFO: novo pobiranje
   ide na kraj reda, a pauzirano starije pobiranje ne blokira novije.
 - **Bez ponovnih pokušaja**: ako nešto ne uspije, ishod i razlog zapišu se

@@ -213,6 +213,11 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   status `cancelled` i napomenu da je obrada domene prekinuta od
   strane čovjeka (hr/en prikaz), bez ponovnog pokušaja.
 
+- **Završeno se ne pokreće** (ADR 0116): jednom završeno
+  pobiranje ne može se više pokrenuti ni mijenjati status
+  (backend odbija, gumb Pokreni onemogućen s objašnjenjem
+  hr/en); za novu provjeru radi se Novi nacrt i pokreće njega,
+  promjene se kasnije prate između dvaju pobiranja.
 - **URLhaus lokalni popis** (ADR 0115): Sigurnost preglednika
   stranicu provjerava i lokalno nad URLhaus popisom
   zlonamjernih URL-ova (abuse.ch) — otvorena alternativa

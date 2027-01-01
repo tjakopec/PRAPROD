@@ -223,6 +223,12 @@ def akcije_pobiranja(pobiranje, lang, povratak):
     if pobiranje["status"] == "paused":
         dijelovi.append(_gumb_status(pobiranje, "active",
                                      i18n.t("nastavi", lang), povratak, lang))
+    elif pobiranje["status"] == "done":
+        # ADR 0116: završeno se ne pokreće ponovno, ide Novi nacrt.
+        dijelovi.append(
+            f'<button type="submit" disabled class="gumb-onemogucen" '
+            f'title="{e(i18n.t("zavrseno_ne_pokrece", lang))}">'
+            f'{e(i18n.t("pokreni", lang))}</button>')
     elif pobiranje["status"] != "active":
         dijelovi.append(_gumb_status(pobiranje, "active",
                                      i18n.t("pokreni", lang), povratak, lang))

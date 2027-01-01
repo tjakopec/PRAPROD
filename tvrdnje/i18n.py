@@ -247,6 +247,11 @@ PRIJEVODI = {
     "domena_prekinuta_covjek": {
         "hr": "Obrada domene prekinuta od strane čovjeka.",
         "en": "Domain processing interrupted by a human."},
+    "zavrseno_ne_pokrece": {
+        "hr": "Završeno pobiranje ne može se više pokrenuti; "
+              "napravite Novi nacrt i pokrenite njega.",
+        "en": "A finished crawling cannot be started again; "
+              "make a New draft and start that one."},
     "novi_nacrt": {"hr": "Novi nacrt", "en": "New draft"},
     "obrisi_domenu": {"hr": "Obriši domenu", "en": "Delete domain"},
     "poslovi": {"hr": "Poslovi", "en": "Jobs"},

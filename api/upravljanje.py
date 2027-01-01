@@ -420,28 +420,35 @@ NAPOMENA_PREKINUTA = "Obrada domene prekinuta od strane čovjeka."
 
 
 def set_wave_status(conn, wave_id, status, actor="sustav"):
-    """Pokretanje/pauza/završetak pobiranja (ADR 0114).
+    """Pokretanje/pauza/završetak pobiranja (ADR 0114, 0116).
 
     Pauza zaustavlja sve vrste poslova (workeri provjeravaju status
     pobiranja). Završi je moguće samo na pauziranom pobiranju: čovjek
     prvo pauzira, pa odluči završiti. Završetak svim neodrađenim
     domenama (queued/running/paused) stavlja datum završetka, status
     cancelled i napomenu da je obrada domene prekinuta od strane
-    čovjeka; nije greška i ne ponavlja se (ADR 0105)."""
+    čovjeka; nije greška i ne ponavlja se (ADR 0105).
+    Jednom završeno pobiranje ne može se više pokrenuti ni
+    mijenjati status (ADR 0116): za novu provjeru radi se Novi
+    nacrt (kopija) i on se pokreće; promjene će se pratiti
+    između dvaju pobiranja."""
     if status not in STATUSI_VALA:
         raise ValueError(f"nepoznat status vala: {status}")
     prekinuto = 0
     with conn.cursor() as cur:
-        if status == "done":
-            cur.execute("SELECT status FROM crawling WHERE id = %s",
-                        (wave_id,))
-            red = cur.fetchone()
-            if not red:
-                raise ValueError(f"pobiranje {wave_id} ne postoji")
-            if red[0] != "paused":
-                raise ValueError(
-                    "Završi je moguće samo na pauziranom pobiranju "
-                    f"(trenutačni status: {red[0]}); prvo pauzirajte.")
+        cur.execute("SELECT status FROM crawling WHERE id = %s",
+                    (wave_id,))
+        red = cur.fetchone()
+        if not red:
+            raise ValueError(f"pobiranje {wave_id} ne postoji")
+        if red[0] == "done":
+            raise ValueError(
+                "Završeno pobiranje ne može se više pokrenuti; "
+                "napravite Novi nacrt i pokrenite njega.")
+        if status == "done" and red[0] != "paused":
+            raise ValueError(
+                "Završi je moguće samo na pauziranom pobiranju "
+                f"(trenutačni status: {red[0]}); prvo pauzirajte.")
         cur.execute(
             "UPDATE crawling SET status = %s, is_active = %s, "
             "enddate = CASE WHEN %s = 'done' THEN CURRENT_TIMESTAMP "
