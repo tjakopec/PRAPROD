@@ -1,5 +1,5 @@
 [Unit]
-Description=PRAPROD trajni worker dodatnih analiza: semantika i licence, sigurnost i privatnost, graf poveznica (ADR 0100)
+Description=PRAPROD trajni worker dodatnih analiza: semantika i licence, sigurnost i privatnost, graf poveznica, spremnost za AI (ADR 0100, 0124)
 After=network-online.target postgresql.service
 Wants=network-online.target
 

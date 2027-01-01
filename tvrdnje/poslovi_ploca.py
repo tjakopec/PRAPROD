@@ -334,7 +334,9 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
             ("sigurnost", "job_security_privacy", "security_checked_at",
              "security_error"),
             ("graf", "job_link_graph", "link_graph_checked_at",
-             "link_graph_error")):
+             "link_graph_error"),
+            ("ai", "job_ai_readiness", "ai_readiness_checked_at",
+             "ai_readiness_error")):
         vrste.append({
             "kljuc": kljuc,
             "greske": _broj(
@@ -671,7 +673,9 @@ def _upit_poslova(kljuc):
               "sigurnost": ("job_security_privacy",
                             "security_checked_at", "security_error"),
               "graf": ("job_link_graph", "link_graph_checked_at",
-                       "link_graph_error")}
+                       "link_graph_error"),
+              "ai": ("job_ai_readiness", "ai_readiness_checked_at",
+                     "ai_readiness_error")}
     if kljuc in stupci:
         stupac, provjereno, stupac_greske = stupci[kljuc]
         return ("SELECT cd.id, c.name, d.domainname, "

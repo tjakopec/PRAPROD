@@ -98,7 +98,8 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         "c.job_crawl, c.job_embedding, c.job_ocr, c.job_screenshots, "
         "c.job_lighthouse, c.job_technologies, c.job_w3c, c.job_post_quantum, "
         "c.job_semantics, c.job_security_privacy, c.job_link_graph, "
-        "c.job_port_scan, c.job_browser_security, c.screenshot_scope, "
+        "c.job_port_scan, c.job_browser_security, c.job_ai_readiness, "
+        "c.screenshot_scope, "
         "c.lighthouse_scope, c.w3c_scope, c.browser_security_scope, "
         "c.startdate, c.enddate, "
         # Domene i poddomene odvojeno (ADR 0055): domene su samo
@@ -296,7 +297,8 @@ def get_crawling(conn, crawling_id):
                   "job_crawl, job_embedding, job_ocr, job_screenshots, "
                   "job_lighthouse, job_technologies, job_w3c, job_post_quantum, "
                   "job_semantics, job_security_privacy, job_link_graph, "
-                  "job_port_scan, job_browser_security, screenshot_scope, "
+                  "job_port_scan, job_browser_security, job_ai_readiness, "
+                  "screenshot_scope, "
                   "lighthouse_scope, w3c_scope, browser_security_scope, "
                   "startdate, enddate, (SELECT count(*) FROM crawling_domain cd "
                   "WHERE cd.crawling_id = crawling.id AND cd.status IN "
@@ -441,6 +443,16 @@ def get_crawling_domain(conn, cd_id):
              "t.host, t.resource_count FROM domain_third_party t "
              "JOIN third_party_service s ON s.id = t.service_id "
              "WHERE t.crawling_domain_id = %s ORDER BY s.code, t.host"),
+            ("ai",
+             "SELECT st.code, st.category, st.name_hr, st.name_en, "
+             "st.description_hr, st.description_en, f.value, "
+             "f.evidence, st.severity, st.solution_hr, "
+             "st.solution_en, NULL AS target_host, "
+             "NULL AS link_count FROM domain_ai_finding f "
+             "JOIN ai_finding_type st "
+             "ON st.id = f.finding_type_id "
+             "WHERE f.crawling_domain_id = %s "
+             "ORDER BY st.sort_order, st.code, f.value"),
             ("graf",
              "SELECT r.code, NULL AS category, r.name_hr, r.name_en, "
              "r.description_hr, r.description_en, NULL AS value, "

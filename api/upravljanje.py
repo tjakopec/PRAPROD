@@ -32,6 +32,7 @@ VRSTE_POSLOVA = {
     "graf": "job_link_graph",
     "portovi": "job_port_scan",
     "preglednik": "job_browser_security",
+    "ai": "job_ai_readiness",
 }
 # Zadano pobiranje i tehnologije (jeftina lokalna analiza, ADR 0033);
 # skupe vrste vlasnik uključuje sam.
@@ -39,7 +40,7 @@ ZADANE_VRSTE = {"pobiranje": True, "embedding": False, "ocr": False,
                 "snimke": False, "lighthouse": False,
                 "tehnologije": True, "w3c": False, "postkvantna": False,
                 "semantika": False, "sigurnost": False, "graf": False,
-                "portovi": False, "preglednik": False}
+                "portovi": False, "preglednik": False, "ai": False}
 OPSEZI = ("naslovnice", "sve")
 
 # Broj niti pobiranja (ADR 0097): koliko domena/poddomena pobiranje
@@ -616,6 +617,14 @@ _UPITI_ZAVRSETKA = {
         "(cd.link_graph_checked_at IS NULL OR "
         "cd.link_graph_checked_at < cd.enddate)",
         "SELECT max(cd.link_graph_checked_at) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s"),
+    # Spremnost za AI (ADR 0124): kao ostale dodatne analize.
+    "ai": (
+        "SELECT count(*) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s AND cd.status = 'done' AND "
+        "(cd.ai_readiness_checked_at IS NULL OR "
+        "cd.ai_readiness_checked_at < cd.enddate)",
+        "SELECT max(cd.ai_readiness_checked_at) FROM crawling_domain cd "
         "WHERE cd.crawling_id = %s"),
     # Skeniranje portova (ADR 0109): bez ponovne provjere; čeka
     # domena koja još nije provjerena (queued/running domenu drži
@@ -1956,6 +1965,10 @@ SIFRARNICI_ANALIZA = {
     # Šifrarnik vrsta nalaza Sigurnosti preglednika (ADR 0112).
     "browser_security_finding_type": (
         "page_browser_security", "finding_type_id", ("category",)),
+    # Šifrarnik nalaza spremnosti za AI (ADR 0124).
+    "ai_finding_type": ("domain_ai_finding", "finding_type_id",
+                        ("category", "severity", "solution_hr",
+                         "solution_en")),
 }
 
 

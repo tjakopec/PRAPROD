@@ -784,6 +784,8 @@ PRIJEVODI = {
                         "en": "Port scanning"},
     "poslovi_preglednik": {"hr": "Sigurnost preglednika",
                            "en": "Browser security"},
+    "poslovi_ai": {"hr": "Spremnost za AI i strojno čitanje",
+                   "en": "AI and machine-reading readiness"},
     "opseg_preglednik": {"hr": "Opseg sigurnosti preglednika",
                          "en": "Browser security scope"},
     "stat_preglednik": {"hr": "Sigurnost preglednika",
@@ -819,6 +821,11 @@ PRIJEVODI = {
     "stat_sigurnost": {"hr": "Sigurnost i privatnost",
                        "en": "Security and privacy"},
     "stat_graf": {"hr": "Graf poveznica", "en": "Link graph"},
+    "stat_ai": {"hr": "Spremnost za AI i strojno čitanje",
+                "en": "AI and machine-reading readiness"},
+    "sifrarnik_ai": {
+        "hr": "Vrste nalaza spremnosti za AI",
+        "en": "AI readiness finding types"},
     "stat_trece_strane": {"hr": "Treće usluge", "en": "Third-party services"},
     "analiza_nema": {"hr": "Nema nalaza (vrsta posla nije uključena "
                            "ili analiza još nije obavljena).",

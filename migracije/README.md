@@ -111,3 +111,10 @@ Ekstenzija `vector` se ne uklanja (koriste je i budući embeddingi).
   `dns_next_attempt_at`, `dns_last_error` i indeks reda.
   Prolazni DNS pad odgađa domenu na kraj reda, najviše
   3 pokušaja u 15 minuta.
+
+## 038_ai_spremnost.sql
+
+- ADR 0124: `crawling.job_ai_readiness` (zadano isključeno),
+  `crawling_domain.ai_readiness_checked_at`/`ai_readiness_error`,
+  šifrarnik `ai_finding_type` hr/en i `domain_ai_finding`
+  (s `value_num` za omjer sadržaja i udio hrvatskog).

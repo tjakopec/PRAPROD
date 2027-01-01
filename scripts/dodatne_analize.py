@@ -1,6 +1,6 @@
 """Dodatne analize kao vrste poslova pobiranja (ADR 0100).
 
-Tri opcije na pobiranju, zadano isključene:
+Četiri opcije na pobiranju, zadano isključene:
 - semantika i licence (job_semantics): JSON-LD/microdata/RDFa
   tipovi, autor i datumi, licence, trajni identifikatori
   (DOI/Handle/URN/ORCID/ROR), jezične verzije, feedovi i API-ji;
@@ -9,7 +9,15 @@ Tri opcije na pobiranju, zadano isključene:
   miješanog sadržaja, SRI-ja, obrazaca i zastarjelih biblioteka;
   bez aktivnog traženja ranjivosti;
 - graf poveznica (job_link_graph): čvor domena/poddomena, strelica
-  poveznica iz external_link; nazivi samo u sustavu.
+  poveznica iz external_link; nazivi samo u sustavu;
+- spremnost za AI i strojno čitanje (job_ai_readiness, ADR 0124):
+  upravljanje AI botovima (robots.txt pravila za AI crawlere,
+  ai.txt, llms.txt), omjer sadržaja i šuma naslovnice,
+  strukturirani podaci (Schema.org JSON-LD/microdata/RDFa,
+  OpenGraph, Twitter Card) i jezik/višejezičnost (lang, hreflang,
+  udio hrvatskog). Naslovnica se analizira lokalno; robots.txt,
+  ai.txt i llms.txt dohvaćaju se pristojno (PRAPROD User-Agent,
+  razmak 2 s po hostu, bez ponovnog pokušaja, ADR 0105).
 
 Analiza je lokalna nad već pobranim HTML-om naslovnice, zaglavljima,
 resursima i poveznicama, bez novog dohvata i bez arhiviranja
@@ -36,6 +44,8 @@ VRSTE = {
                   "security_error"),
     "graf": ("job_link_graph", "link_graph_checked_at",
              "link_graph_error"),
+    "ai": ("job_ai_readiness", "ai_readiness_checked_at",
+           "ai_readiness_error"),
 }
 
 # ---------------------------------------------------------- semantika
@@ -324,6 +334,386 @@ def agregiraj_bridove(poveznice, source_host=""):
             for (h, r), n in sorted(bridovi.items())]
 
 
+# --------------------------------- spremnost za AI (ADR 0124)
+# Poznati AI crawleri (trening, pretraživanje i korisnički agenti).
+AI_BOTOVI = (
+    "GPTBot", "ChatGPT-User", "OAI-SearchBot", "ClaudeBot",
+    "Claude-User", "Claude-SearchBot", "anthropic-ai", "CCBot",
+    "Google-Extended", "Applebot-Extended", "Bytespider",
+    "PerplexityBot", "Perplexity-User", "Meta-ExternalAgent",
+    "FacebookBot", "Amazonbot", "cohere-ai", "Diffbot",
+    "ImagesiftBot", "Omgilibot", "YouBot", "AI2Bot", "Timpibot",
+    "DuckAssistBot", "MistralAI-User", "DeepSeekBot",
+)
+
+
+def parsiraj_robots(tekst):
+    """robots.txt -> {agent (malim slovima): [pravila]}.
+
+    Pravilo je (vrsta, putanja), vrsta 'disallow'/'allow'.
+    Komentari i ostale direktive (sitemap, crawl-delay) preskaču se.
+    """
+    grupe, agenti, ima_pravila = {}, [], False
+    for redak in (tekst or "").splitlines():
+        redak = redak.split("#", 1)[0].strip()
+        if not redak or ":" not in redak:
+            continue
+        kljuc, vrijednost = (d.strip() for d in redak.split(":", 1))
+        kljuc = kljuc.lower()
+        if kljuc == "user-agent":
+            if ima_pravila:
+                # Pravila zatvaraju grupu; sljedeći agent nova je grupa.
+                agenti, ima_pravila = [], False
+            agenti.append(vrijednost.lower())
+            grupe.setdefault(vrijednost.lower(), [])
+        elif kljuc in ("disallow", "allow") and agenti:
+            ima_pravila = True
+            for agent in agenti:
+                grupe[agent].append((kljuc, vrijednost))
+        elif kljuc not in ("sitemap", "crawl-delay", "host"):
+            agenti, ima_pravila = [], False
+    return grupe
+
+
+def _bot_blokiran(pravila):
+    """Blokiran je korijen: Disallow: / bez Allow: / istog dosega."""
+    zabrane = [p for v, p in pravila if v == "disallow"]
+    dopustenja = [p for v, p in pravila if v == "allow"]
+    if "/" in dopustenja:
+        return False
+    return "/" in zabrane
+
+
+def analiziraj_botove(robots_tekst=None, robots_status=None,
+                      ai_status=None, llms_status=None,
+                      llms_velicina=None):
+    """Čista analiza upravljanja botovima: [{code, value, evidence}].
+
+    Status je HTTP status dohvata datoteke (None = nije dohvaćeno).
+    """
+    nalazi = []
+
+    def dodaj(code, value="", evidence=None):
+        nalazi.append({"code": code, "value": str(value)[:500],
+                       "evidence": (evidence or "")[:500] or None})
+
+    if robots_tekst is None:
+        dodaj("robots-nema", robots_status or "",
+              f"robots.txt HTTP {robots_status}")
+    else:
+        grupe = parsiraj_robots(robots_tekst)
+        spomenuti = 0
+        for bot in AI_BOTOVI:
+            pravila = grupe.get(bot.lower())
+            if pravila is None:
+                continue
+            spomenuti += 1
+            if _bot_blokiran(pravila):
+                dodaj("ai-bot-blokiran", bot,
+                      f"User-agent: {bot} / Disallow: /")
+            else:
+                dodaj("ai-bot-dopusten", bot,
+                      f"zasebna grupa za {bot} bez Disallow: /")
+        opca = grupe.get("*") or []
+        if spomenuti == 0 and _bot_blokiran(opca):
+            # Opća zabrana korijena blokira i sve AI botove.
+            for bot in AI_BOTOVI:
+                dodaj("ai-bot-blokiran", bot,
+                      "User-agent: * / Disallow: /")
+        elif spomenuti == 0:
+            dodaj("robots-bez-ai-pravila", "",
+                  "nijedan poznati AI crawler nije spomenut")
+    if llms_status == 200:
+        dodaj("llms-txt", llms_velicina or "",
+              "llms.txt HTTP 200"
+              + (f", {llms_velicina} B" if llms_velicina else ""))
+    elif llms_status is not None:
+        dodaj("llms-txt-nema", llms_status,
+              f"llms.txt HTTP {llms_status}")
+    if ai_status == 200:
+        dodaj("ai-txt", "", "ai.txt HTTP 200")
+    return nalazi
+
+
+_BOILERPLATE_OZNAKE = ("script", "style", "nav", "footer", "header",
+                       "aside", "form", "noscript", "svg", "iframe",
+                       "button", "select")
+
+
+def _tekst_iz_html(html):
+    """Vidljivi tekst: bez skripti/stilova, oznake u razmake."""
+    html = re.sub(r"<!--.*?-->", " ", html or "", flags=re.S)
+    for oznaka in ("script", "style", "noscript", "svg"):
+        html = re.sub(rf"<{oznaka}\b[^>]*>.*?</{oznaka}>", " ", html,
+                      flags=re.I | re.S)
+    tekst = re.sub(r"<[^>]+>", " ", html)
+    tekst = (tekst.replace("&nbsp;", " ").replace("&amp;", "&")
+             .replace("&lt;", "<").replace("&gt;", ">")
+             .replace("&quot;", '"').replace("&#39;", "'"))
+    return re.sub(r"\s+", " ", tekst).strip()
+
+
+def omjer_sadrzaja(html=""):
+    """(udio sadržaja %, znakova sadržaja, znakova ukupno).
+
+    Sadržaj je tekst <main>/<article> ako postoji, inače tekst
+    tijela bez navigacije, zaglavlja, podnožja, bočnih stupaca i
+    obrazaca. Bez teksta vraća (None, 0, 0).
+    """
+    html = html or ""
+    ukupno = len(_tekst_iz_html(html))
+    if not ukupno:
+        return None, 0, 0
+    glavni = re.findall(r"<(?:main|article)\b[^>]*>(.*?)</(?:main|article)>",
+                        html, re.I | re.S)
+    if glavni:
+        sadrzaj = sum(len(_tekst_iz_html(dio)) for dio in glavni)
+    else:
+        tijelo = html
+        for oznaka in _BOILERPLATE_OZNAKE:
+            tijelo = re.sub(rf"<{oznaka}\b[^>]*>.*?</{oznaka}>", " ",
+                            tijelo, flags=re.I | re.S)
+        sadrzaj = len(_tekst_iz_html(tijelo))
+    sadrzaj = min(sadrzaj, ukupno)
+    return round(100.0 * sadrzaj / ukupno, 1), sadrzaj, ukupno
+
+
+_OG_OBVEZNI = ("og:title", "og:type", "og:image", "og:url",
+               "og:description")
+
+
+def analiziraj_strukturu(html=""):
+    """Strukturirani podaci naslovnice: [{code, value, evidence}]."""
+    html = html or ""
+    nalazi = []
+
+    def dodaj(code, value="", evidence=None):
+        nalazi.append({"code": code, "value": str(value)[:500],
+                       "evidence": (evidence or "")[:500] or None})
+
+    tipovi, neispravni = [], 0
+    for blok in re.findall(
+            r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>'
+            r"(.*?)</script>", html, re.I | re.S):
+        try:
+            podaci = json.loads(blok)
+        except ValueError:
+            neispravni += 1
+            continue
+        stavke = podaci if isinstance(podaci, list) else [podaci]
+        for stavka in stavke:
+            if not isinstance(stavka, dict):
+                continue
+            for pod in [stavka] + (stavka.get("@graph") or []):
+                if not isinstance(pod, dict):
+                    continue
+                t = pod.get("@type") or []
+                tipovi += [t] if isinstance(t, str) else list(t)
+    if tipovi:
+        dodaj("json-ld", ", ".join(sorted(set(tipovi))),
+              "JSON-LD @type")
+    if neispravni:
+        dodaj("json-ld-neispravan", neispravni,
+              "JSON-LD blok se ne parsira")
+    micro = sorted(set(re.findall(
+        r'itemtype=["\']https?://schema\.org/([\w]+)', html, re.I)))
+    rdfa = sorted(set(re.findall(
+        r'typeof=["\'](?:schema:)?([\w]+)["\']', html, re.I)))
+    if micro or rdfa:
+        dodaj("microdata-rdfa", ", ".join(micro + rdfa),
+              "microdata itemtype / RDFa typeof")
+    if not tipovi and not micro and not rdfa and not neispravni:
+        dodaj("bez-strukturiranih-podataka", "",
+              "nema JSON-LD, microdata ni RDFa")
+    og = {ime for ime in _OG_OBVEZNI if _meta(html, ime)}
+    if len(og) == len(_OG_OBVEZNI):
+        dodaj("og-potpun", "", "svih 5 og: oznaka")
+    elif og:
+        dodaj("og-djelomican",
+              ", ".join(i for i in _OG_OBVEZNI if i not in og),
+              "nedostaju og: oznake")
+    else:
+        dodaj("bez-og", "", "nema og: oznaka")
+    kartica = _meta(html, "twitter:card")
+    if kartica:
+        dodaj("twitter-card", kartica, "meta twitter:card")
+    return nalazi
+
+
+_STOP_HR = frozenset(
+    "i u na je se za od do s a o po iz koji koja koje su nije bit će "
+    "kao ali ili pa te ne da li više također ovaj ova ovo".split())
+_STOP_EN = frozenset(
+    "the and of to in is are for with on as by an be this that from "
+    "or it at our your we you".split())
+_DIJAKRITICI = "čćžšđČĆŽŠĐ"
+
+
+def otkrij_jezik(tekst):
+    """(jezik 'hr'/'en'/'nepoznat', udio hrvatskog %).
+
+    Rečenice se razvrstavaju po stop-riječima i dijakriticima;
+    udio je postotak znakova rečenica razvrstanih kao hrvatske
+    među razvrstanima. Bez dovoljno teksta ('nepoznat', None).
+    """
+    tekst = tekst or ""
+    if len(tekst) < 200:
+        return "nepoznat", None
+    hr_znakova = en_znakova = 0
+    for recenica in re.split(r"[.!?\n]+", tekst):
+        rijeci = re.findall(r"[a-zčćžšđ]+", recenica.lower())
+        if len(rijeci) < 3:
+            continue
+        hr = sum(1 for r in rijeci if r in _STOP_HR)
+        hr += 2 * sum(1 for r in rijeci
+                      if any(z in _DIJAKRITICI for z in r))
+        en = sum(1 for r in rijeci if r in _STOP_EN)
+        if hr > en:
+            hr_znakova += len(recenica)
+        elif en > hr:
+            en_znakova += len(recenica)
+    ukupno = hr_znakova + en_znakova
+    if not ukupno:
+        return "nepoznat", None
+    udio = round(100.0 * hr_znakova / ukupno, 1)
+    jezik = "hr" if udio >= 50 else "en"
+    return jezik, udio
+
+
+def analiziraj_jezik(html=""):
+    """Jezik i višejezičnost naslovnice: [{code, value, value_num}]."""
+    html = html or ""
+    nalazi = []
+
+    def dodaj(code, value="", value_num=None, evidence=None):
+        nalazi.append({"code": code, "value": str(value)[:500],
+                       "value_num": value_num,
+                       "evidence": (evidence or "")[:500] or None})
+
+    tekst = _tekst_iz_html(html)
+    jezik, udio_hr = otkrij_jezik(tekst)
+    if jezik != "nepoznat":
+        dodaj("jezik-sadrzaja", jezik, udio_hr,
+              f"udio hrvatskog {udio_hr} %")
+    lang_m = re.search(r'<html[^>]+lang=["\']([\w-]+)', html, re.I)
+    lang = lang_m.group(1).lower() if lang_m else None
+    if lang:
+        dodaj("lang-atribut", lang, evidence="html lang")
+        if jezik != "nepoznat" and not lang.startswith(jezik):
+            dodaj("lang-nesklad", f"{lang} / {jezik}",
+                  evidence="lang atribut vs otkriveni jezik")
+    else:
+        dodaj("lang-nedostaje", "", evidence="nema html lang")
+    hreflang = sorted(set(
+        h.lower() for h in re.findall(
+            r'<link[^>]+hreflang=["\']([\w-]+)["\']', html, re.I)))
+    if hreflang:
+        dodaj("hreflang", ", ".join(hreflang),
+              evidence="link hreflang")
+    elif udio_hr is not None and 20 <= udio_hr <= 80:
+        dodaj("visejezicno-bez-hreflang", "", udio_hr,
+              f"udio hrvatskog {udio_hr} % bez hreflang oznaka")
+    return nalazi
+
+
+def analiziraj_ai(html="", robots_tekst=None, robots_status=None,
+                  ai_status=None, llms_status=None,
+                  llms_velicina=None):
+    """Svi nalazi spremnosti za AI jedne domene."""
+    nalazi = analiziraj_botove(robots_tekst, robots_status,
+                               ai_status, llms_status, llms_velicina)
+    for n in nalazi:
+        n.setdefault("value_num", None)
+    meta_robots = (_meta(html, "robots") or "").lower()
+    if "noai" in meta_robots or "noimageai" in meta_robots:
+        nalazi.append({"code": "meta-robots-noai",
+                       "value": meta_robots, "value_num": None,
+                       "evidence": "meta robots"})
+    udio, sadrzaj, ukupno = omjer_sadrzaja(html)
+    if udio is not None:
+        nalazi.append({
+            "code": "omjer-sadrzaja", "value": f"{udio} %",
+            "value_num": udio,
+            "evidence": f"sadržaj {sadrzaj} od {ukupno} znakova"})
+        if udio < 30:
+            nalazi.append({
+                "code": "boilerplate-visok", "value": f"{udio} %",
+                "value_num": udio,
+                "evidence": "sadržaj ispod 30 % vidljivog teksta"})
+    for n in analiziraj_strukturu(html) + analiziraj_jezik(html):
+        n.setdefault("value_num", None)
+        nalazi.append(n)
+    return nalazi
+
+
+AI_USER_AGENT = ("PRAPROD/1.0 (+https://praprod.ffos.hr; "
+                 "istrazivacko pobiranje .hr domene)")
+
+
+def dohvati_datoteku(url, timeout_s=10):
+    """(HTTP status, tekst) jedne datoteke; greška je status None.
+
+    Bez ponovnog pokušaja (ADR 0105); tekst se reže na 512 KB.
+    """
+    import urllib.error
+    import urllib.request
+    zahtjev = urllib.request.Request(
+        url, headers={"User-Agent": AI_USER_AGENT})
+    try:
+        with urllib.request.urlopen(zahtjev, timeout=timeout_s) as odg:
+            return odg.status, odg.read(512 * 1024).decode(
+                "utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, None
+    except Exception:
+        return None, None
+
+
+def _obradi_ai(conn, meta, dohvat=None, razmak_s=2.0,
+               spavaj=time.sleep):
+    """Spremnost za AI: lokalni HTML + robots/ai/llms dohvat."""
+    cd_id = meta["crawling_domain_id"]
+    html, _resursi = _naslovnica(conn, cd_id)
+    dohvat = dohvat or dohvati_datoteku
+    baza = ""
+    realurl = meta.get("realurl") or ""
+    if realurl:
+        dijelovi = urllib.parse.urlparse(realurl)
+        if dijelovi.scheme and dijelovi.netloc:
+            baza = f"{dijelovi.scheme}://{dijelovi.netloc}"
+    robots_tekst = robots_status = ai_status = None
+    llms_status = llms_velicina = None
+    if baza:
+        robots_status, robots_tekst = dohvat(baza + "/robots.txt")
+        if razmak_s:
+            spavaj(razmak_s)
+        ai_status, _ai_tekst = dohvat(baza + "/ai.txt")
+        if razmak_s:
+            spavaj(razmak_s)
+        llms_status, llms_tekst = dohvat(baza + "/llms.txt")
+        if llms_tekst:
+            llms_velicina = len(llms_tekst.encode("utf-8"))
+    nalazi = analiziraj_ai(html, robots_tekst, robots_status,
+                           ai_status, llms_status, llms_velicina)
+    conn.execute("DELETE FROM domain_ai_finding "
+                 "WHERE crawling_domain_id = %s", (cd_id,))
+    for n in nalazi:
+        tip_id = _sifrarnik_id(
+            conn, "ai_finding_type", n["code"],
+            ("name_hr", "name_en"), (n["code"], n["code"]))
+        conn.execute(
+            """INSERT INTO domain_ai_finding
+               (crawling_domain_id, finding_type_id, value,
+                value_num, evidence)
+               VALUES (%s,%s,%s,%s,%s)
+               ON CONFLICT (crawling_domain_id, finding_type_id, value)
+               DO UPDATE SET value_num = EXCLUDED.value_num,
+                   evidence = EXCLUDED.evidence,
+                   detected_at = CURRENT_TIMESTAMP""",
+            (cd_id, tip_id, n["value"], n.get("value_num"),
+             n["evidence"]))
+
+
 # ------------------------------------------------------------- worker
 def mete(conn, vrsta, limit=0):
     stupac, provjereno, _greska = VRSTE[vrsta]
@@ -478,7 +868,8 @@ def _obradi_graf(conn, meta):
 
 _OBRADJIVACI = {"semantika": _obradi_semantiku,
                 "sigurnost": _obradi_sigurnost,
-                "graf": _obradi_graf}
+                "graf": _obradi_graf,
+                "ai": _obradi_ai}
 
 
 def obradi_batch(limit=50):

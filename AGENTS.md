@@ -271,3 +271,13 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   UDP bez ponovnog pokušaja, RTT rokovi do 1 s, strop po
   protokolu 15 minuta pa zaglavljen scan završava greškom i
   oslobađa mjesto (ADR 0105).
+
+- **Spremnost za AI** (ADR 0124): vrsta posla pobiranja, zadano
+  isključena; upravljanje AI botovima (robots.txt pravila za AI
+  crawlere, ai.txt, llms.txt), omjer sadržaja i šuma naslovnice,
+  strukturirani podaci (JSON-LD ispravnost, microdata/RDFa,
+  OpenGraph potpunost, Twitter Card) i jezik/višejezičnost (lang,
+  hreflang, udio hrvatskog). Naslovnica lokalno, robots/ai/llms
+  pristojan dohvat (razmak 2 s/host, bez ponovnog pokušaja);
+  šifrarnik nalaza hr/en, panel u Statistici domene, javno samo
+  agregati bez naziva domena.

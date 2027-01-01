@@ -100,6 +100,7 @@ prema potrebi i trošku.
 | Graf poveznica | Bridovi domena → host, top izvori i ciljevi poveznica |
 | Skeniranje portova | Otvoreni TCP/UDP portovi poslužitelja, šifrarnik portova |
 | Sigurnost preglednika | Crvena Safe Browsing obavijest (virus) u pravom pregledniku + URLhaus lokalni popis, opseg naslovnice/sve |
+| Spremnost za AI i strojno čitanje | Upravljanje AI botovima (robots.txt, ai.txt, llms.txt), omjer sadržaja i šuma, strukturirani podaci, jezik i hreflang |
 
 ### Pobiranje
 
@@ -173,6 +174,15 @@ prema potrebi i trošku.
   označava na stranici, domena dobiva flag,
   snimka dokaza čuva se samo za nalaz, voditelj potvrđuje nalaz prije
   javnog objavljivanja, javno samo naziv virusa i agregati.
+- **Spremnost za AI i strojno čitanje** (zadano isključeno):
+  koliko domena eksplicitno blokira ili dopušta AI crawlere
+  (GPTBot, ClaudeBot, CCBot i dr.) u robots.txt te usvaja li
+  ai.txt i llms.txt; omjer stvarnog teksta i šuma naslovnice
+  (kvaliteta chunkova); prisutnost i ispravnost Schema.org
+  JSON-LD/microdata/RDFa, OpenGraph i Twitter Card oznaka;
+  otkriveni jezik, udio hrvatskog, lang atribut i hreflang.
+  Šifrarnik nalaza hr/en, panel u statistici domene, javno samo
+  agregati bez naziva domena.
 - **Statistika domene**: HTTP telemetrija, DNS/WHOIS, IP adrese,
   geolokacija (IP2Location), cloud sustavi (šifrarnik; origin iza
   Cloudflarea ne nagađa se) i svi nalazi vrsta poslova na jednom mjestu.

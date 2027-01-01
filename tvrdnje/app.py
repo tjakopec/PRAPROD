@@ -1021,6 +1021,15 @@ JAVNI_TEKST = {
   "portovi": "Skeniranje portova", "portovi_mjereno": "Skenirano domena",
   "portovi_filtered": "Vatrozid zabranjuje čitanje portova",
   "portovi_najcesci": "Najčešće otvoreni portovi",
+  "ai": "Spremnost za AI i strojno čitanje",
+  "ai_mjereno": "Izmjereno domena",
+  "ai_llms": "Ima llms.txt", "ai_ai_txt": "Ima ai.txt",
+  "ai_blokira": "Blokira barem jednog AI bota",
+  "ai_bez_pravila": "robots.txt bez pravila za AI botove",
+  "ai_omjer": "Prosječan omjer sadržaja i šuma (%)",
+  "ai_strukturirano": "Ima strukturirane podatke (JSON-LD/microdata/RDFa)",
+  "ai_og": "OpenGraph potpun",
+  "ai_hr_udio": "Prosječan udio hrvatskog sadržaja (%)",
   "preglednik": "Sigurnost preglednika",
   "preglednik_provjereno": "Provjereno stranica",
   "preglednik_nalazi": "Potvrđeni nalazi virusa (naziv virusa)",
@@ -1068,6 +1077,7 @@ JAVNI_TEKST = {
   "vrsta_sigurnost": "sigurnost i privatnost",
   "vrsta_graf": "graf poveznica", "vrsta_portovi": "skeniranje portova",
   "vrsta_preglednik": "sigurnost preglednika",
+  "vrsta_ai": "spremnost za AI i strojno čitanje",
   "opseg_naslovnice": "samo naslovnice", "opseg_sve": "sve stranice",
   "azurirano": "Podaci do", "bez_podataka": "Još nema dovršenog pobiranja za javni pregled.",
   "preskoci": "Preskoči na sadržaj", "vrijednost": "Broj domena",
@@ -1106,6 +1116,15 @@ JAVNI_TEKST = {
   "portovi": "Port scanning", "portovi_mjereno": "Domains scanned",
   "portovi_filtered": "Firewall blocks port reading",
   "portovi_najcesci": "Most common open ports",
+  "ai": "AI and machine-reading readiness",
+  "ai_mjereno": "Domains measured",
+  "ai_llms": "Has llms.txt", "ai_ai_txt": "Has ai.txt",
+  "ai_blokira": "Blocks at least one AI bot",
+  "ai_bez_pravila": "robots.txt without AI bot rules",
+  "ai_omjer": "Average content-to-boilerplate ratio (%)",
+  "ai_strukturirano": "Has structured data (JSON-LD/microdata/RDFa)",
+  "ai_og": "Complete OpenGraph",
+  "ai_hr_udio": "Average Croatian content share (%)",
   "preglednik": "Browser security",
   "preglednik_provjereno": "Pages checked",
   "preglednik_nalazi": "Confirmed virus findings (virus name)",
@@ -1153,6 +1172,7 @@ JAVNI_TEKST = {
   "vrsta_sigurnost": "security and privacy",
   "vrsta_graf": "link graph", "vrsta_portovi": "port scanning",
   "vrsta_preglednik": "browser security",
+  "vrsta_ai": "AI and machine-reading readiness",
   "opseg_naslovnice": "homepages only", "opseg_sve": "all pages",
   "azurirano": "Data up to", "bez_podataka": "No completed crawling for the public overview yet.",
   "preskoci": "Skip to content", "vrijednost": "Domains",
@@ -1251,6 +1271,7 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                 "job_w3c, job_post_quantum, job_semantics, "
                 "job_security_privacy, job_link_graph, "
                 "job_port_scan, job_browser_security, "
+                "job_ai_readiness, "
                 "screenshot_scope, lighthouse_scope, w3c_scope, "
                 "browser_security_scope FROM crawling "
                 "WHERE id=%s", (pobiranje_id,)).fetchone()
@@ -1422,6 +1443,35 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                     "AND s.confirmation_status='potvrdjeno' "
                     "GROUP BY t.name_hr, s.threat_name "
                     "ORDER BY n DESC", pobiranje_id)}
+            # Spremnost za AI (ADR 0124): javno samo agregati,
+            # bez naziva domena.
+            ai_st = jedan(
+                "SELECT count(DISTINCT cd.id) AS mjereno, "
+                "count(DISTINCT cd.id) FILTER (WHERE t.code='llms-txt') "
+                "AS llms, "
+                "count(DISTINCT cd.id) FILTER (WHERE t.code='ai-txt') "
+                "AS ai_txt, "
+                "count(DISTINCT cd.id) FILTER "
+                "(WHERE t.code='ai-bot-blokiran') AS blokira, "
+                "count(DISTINCT cd.id) FILTER "
+                "(WHERE t.code='robots-bez-ai-pravila') AS bez_pravila, "
+                "count(DISTINCT cd.id) FILTER "
+                "(WHERE t.code IN ('json-ld','microdata-rdfa')) "
+                "AS strukturirano, "
+                "count(DISTINCT cd.id) FILTER (WHERE t.code='og-potpun') "
+                "AS og_potpun, "
+                "avg(f.value_num) FILTER "
+                "(WHERE t.code='omjer-sadrzaja') AS omjer, "
+                "avg(f.value_num) FILTER "
+                "(WHERE t.code='jezik-sadrzaja') AS hr_udio "
+                "FROM crawling_domain cd "
+                "LEFT JOIN domain_ai_finding f "
+                "ON f.crawling_domain_id = cd.id "
+                "LEFT JOIN ai_finding_type t "
+                "ON t.id = f.finding_type_id "
+                "WHERE cd.crawling_id=%s AND cd.alias_of_id IS NULL "
+                "AND cd.ai_readiness_checked_at IS NOT NULL",
+                pobiranje_id)
             w3c_st = jedan(
                 "SELECT count(*) AS provjereno,"
                 " count(*) FILTER (WHERE html_errors=0) AS html_valjano,"
@@ -1460,7 +1510,8 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
         ("sigurnost", "job_security_privacy"),
         ("graf", "job_link_graph"),
         ("portovi", "job_port_scan"),
-        ("preglednik", "job_browser_security")) if pob.get(stupac)]
+        ("preglednik", "job_browser_security"),
+        ("ai", "job_ai_readiness")) if pob.get(stupac)]
     return {
         "pobiranje_meta": {"naziv": pob["name"],
                            "pocetak": datum(pob["startdate"]),
@@ -1482,6 +1533,15 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                     "najcesci": portovi_najcesci},
         "preglednik": {"provjereno": preglednik_st["provjereno"],
                        "nalazi": preglednik_nalazi},
+        "ai": {"mjereno": ai_st["mjereno"], "llms": ai_st["llms"],
+               "ai_txt": ai_st["ai_txt"], "blokira": ai_st["blokira"],
+               "bez_pravila": ai_st["bez_pravila"],
+               "strukturirano": ai_st["strukturirano"],
+               "og_potpun": ai_st["og_potpun"],
+               "omjer": (round(ai_st["omjer"], 1)
+                         if ai_st["omjer"] is not None else None),
+               "hr_udio": (round(ai_st["hr_udio"], 1)
+                           if ai_st["hr_udio"] is not None else None)},
         "w3c": {"provjereno": w3c_st["provjereno"],
                 "html_valjano": w3c_st["html_valjano"],
                 "css_valjano": w3c_st["css_valjano"]},
@@ -1783,6 +1843,28 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
             + (f'<p>{e(t["preglednik_nalazi"])}:</p>'
                f'<ul>{nalazi}</ul>' if nalazi else "")
             + '</section>')
+    ai = podaci.get("ai") or {}
+    ai_html = ""
+    if ai.get("mjereno"):
+        ai_redovi = "".join(
+            f'<li>{e(t[kljuc])}: <strong>{broj(ai.get(polje) or 0)}'
+            f'</strong> ({pct(ai.get(polje) or 0, ai["mjereno"])} %)</li>'
+            for kljuc, polje in (("ai_llms", "llms"),
+                                 ("ai_ai_txt", "ai_txt"),
+                                 ("ai_blokira", "blokira"),
+                                 ("ai_bez_pravila", "bez_pravila"),
+                                 ("ai_strukturirano", "strukturirano"),
+                                 ("ai_og", "og_potpun")))
+        ai_prosjeci = "".join(
+            f'<li>{e(t[kljuc])}: <strong>{broj(ai[polje])}</strong></li>'
+            for kljuc, polje in (("ai_omjer", "omjer"),
+                                 ("ai_hr_udio", "hr_udio"))
+            if ai.get(polje) is not None)
+        ai_html = (
+            f'<section class="panel javni-panel"><h3>{e(t["ai"])}</h3>'
+            f'<p>{e(t["ai_mjereno"])}: '
+            f'<strong>{broj(ai["mjereno"])}</strong></p>'
+            f'<ul>{ai_redovi}{ai_prosjeci}</ul></section>')
     w3c = podaci.get("w3c") or {}
     w3c_html = ""
     if w3c.get("provjereno"):
@@ -1863,7 +1945,7 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
 {_javna_tablica(t['tls'], podaci['tls'], t, t['tls_opis'])}
 {pq_html}
 {posta_html}
-{portovi_html}{preglednik_html}</div>
+{portovi_html}{preglednik_html}{ai_html}</div>
 <h2 class="javni-sekcija" id="kvaliteta">{e(t['sek_kvaliteta'])}</h2>
 <section class="panel javni-panel"><h3>{e(t['lh'])}</h3>
 <p>{e(t['lh_opis'])}</p>

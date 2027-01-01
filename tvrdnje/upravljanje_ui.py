@@ -731,6 +731,7 @@ _SIFRARNICI_ANALIZA_UI = (
     ("link_relation", "relacije_poveznica"),
     ("port_type", "sifrarnik_portova"),
     ("browser_security_finding_type", "sifrarnik_preglednika"),
+    ("ai_finding_type", "sifrarnik_ai"),
 )
 
 
