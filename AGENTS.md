@@ -124,3 +124,9 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   nazive domena pokazuje samo u sustavu, javno samo agregati.
   Promjena kao zaseban događaj: backlog nakon prvog uspješnog
   pobiranja.
+- **Popis poslova na ploči** (ADR 0101): svaka vrsta posla hide/show,
+  u početku skriveno; otvaranjem popis poslova svih aktivnosti i
+  svih pobiranja s nazivom pobiranja, straničenje po 10, klik na
+  posao otvara detalje (domena, pobiranje, status, početak,
+  trajanje, greška, pokušaji). Završeni poslovi se ne listaju;
+  učitava se samo odabrana vrsta.

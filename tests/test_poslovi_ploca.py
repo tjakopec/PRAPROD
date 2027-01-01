@@ -210,3 +210,51 @@ def test_ceka_ne_ukljucuje_u_tijeku():
     for lang in ("hr", "en"):
         html = pp.panel(lang, [dict(pobiranje)], [])
         assert ">0</strong>" in html and ">27</td>" in html
+
+def test_vrste_hide_show_zatvoreno_zadano():
+    # ADR 0101: svaka vrsta hide/show, u početku skriveno; otvaranje
+    # učitava popis poslova svih pobiranja, 10 po stranici.
+    vrste = [{"kljuc": "pobiranje", "ceka": 0, "radi": 27,
+              "tempo_sat": 60, "procjena_sati": 0.5},
+             {"kljuc": "embedding", "ceka": 100, "radi": 2,
+              "tempo_sat": 1000, "procjena_sati": 0.1}]
+    for lang, popis in (("hr", "Popis poslova po vrsti"),
+                        ("en", "Jobs by kind")):
+        html = pp.panel(lang, vrste, [])
+        assert popis in html
+        assert html.count('<details class="vrsta-poslovi"') == 2
+        assert "vrsta-poslovi\" id=\"poslovi-pobiranje\" open" not in html
+        assert "/?poslovi_vrsta=pobiranje#poslovi-pobiranje" in html
+        assert "/?poslovi_vrsta=embedding#poslovi-embedding" in html
+
+def test_popis_poslova_stranicenje_i_detalji():
+    poslovi = [{"id": i, "pobiranje": "Top 100 dvije razine",
+                "domena": f"domena{i}.hr", "status": "running",
+                "pocetak": "2027-01-01 08:00:00+01",
+                "trajanje_s": 3661, "greska": "", "pokusaji": 2,
+                "dodatno": "https://domena.hr/"} for i in range(10)]
+    for lang, pocetak, pokusaji in (("hr", "Početak", "Pokušaji"),
+                                    ("en", "Start", "Attempts")):
+        html = pp._popis_poslova_html(lang, "pobiranje", 25, poslovi, 2)
+        assert html.count('<details class="posao">') == 10
+        assert "Top 100 dvije razine" in html
+        assert pocetak in html and pokusaji in html
+        assert "1/3" not in html and "2/3" in html
+        assert "poslovi_stranica=1" in html
+        assert "poslovi_stranica=3" in html
+    assert pp.POSLOVI_PO_STRANICI == 10
+    assert pp._trajanje_posla(3661, "hr") == "1 h 1 min"
+
+def test_upiti_poslova_sve_vrste_sva_pobiranja():
+    # Svaka vrsta s ploče ima upit; popis nije sužen na odabrano ni
+    # aktivno pobiranje, ali završeni poslovi se ne listaju.
+    for kljuc in ("pobiranje", "embedding", "ocr", "snimke",
+                  "lighthouse", "tehnologije", "w3c", "postkvantna",
+                  "semantika", "sigurnost", "graf"):
+        osnovni, poredak = pp._upit_poslova(kljuc)
+        assert "c.name" in osnovni and "domainname" in osnovni, kljuc
+        assert "c.status=" not in osnovni, kljuc
+        assert "'done'" not in osnovni.split("WHERE")[-1] or \
+            kljuc in ("ocr", "tehnologije", "semantika", "sigurnost",
+                      "graf"), kljuc
+    assert pp._upit_poslova("nepoznata") is None

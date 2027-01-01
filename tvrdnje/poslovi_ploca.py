@@ -413,6 +413,243 @@ def _oznaka_vrste(v, lang):
     return oznaka
 
 
+
+# Popis poslova po vrsti (ADR 0101): svaka vrsta na ploči je
+# hide/show, u početku skriveno; otvaranjem se učitava popis poslova
+# svih aktivnosti i svih pobiranja (s nazivom pobiranja), 10 po
+# stranici, klik na posao otvara detalje. Završeni poslovi se ne
+# listaju (popis bi narastao na milijune); listaju se čekanje, u
+# tijeku, pauzirano i greške. Učitava se samo odabrana vrsta
+# (?poslovi_vrsta=...&poslovi_stranica=...), ostale ostaju zatvorene.
+POSLOVI_PO_STRANICI = 10
+
+_DOMENA = ("JOIN domain_history dh ON dh.id=cd.domain_history_id "
+           "JOIN domains d ON d.id=dh.domain_id "
+           "JOIN crawling c ON c.id=cd.crawling_id ")
+_EPOHA = "extract(epoch FROM (now() - %s))"
+
+
+def _upit_poslova(kljuc):
+    """(osnovni upit, poredak) poslova vrste; stupci su ujednačeni:
+    id, pobiranje, domena, status, početak, trajanje_s, greška,
+    pokušaji, dodatno."""
+    if kljuc == "pobiranje":
+        return ("SELECT cd.id, c.name, d.domainname, cd.status, "
+                "cd.startdate, extract(epoch FROM "
+                "(coalesce(cd.enddate, now()) - cd.startdate)), "
+                "cd.remarks, cd.attempts, cd.realurl "
+                "FROM crawling_domain cd " + _DOMENA +
+                "WHERE c.job_crawl AND cd.status IN "
+                "('queued','running','paused','failed')",
+                "CASE cd.status WHEN 'running' THEN 0 "
+                "WHEN 'queued' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, "
+                "c.id, cd.id")
+    if kljuc == "embedding":
+        return ("SELECT j.id, c.name, "
+                "coalesce(d1.domainname, d2.domainname), j.status, "
+                "j.created_at, " + _EPOHA % "j.created_at" + ", "
+                "j.last_error, j.attempts, 'chunk ' || j.text_chunk_id "
+                "FROM embedding_job j "
+                "JOIN crawling c ON c.id=j.crawling_id "
+                "AND c.job_embedding "
+                "LEFT JOIN text_chunk tc ON tc.id=j.text_chunk_id "
+                "LEFT JOIN page p ON p.id=tc.page_id "
+                "LEFT JOIN crawling_domain cd1 "
+                "ON cd1.id=p.crawling_domain_id "
+                "LEFT JOIN domain_history dh1 "
+                "ON dh1.id=cd1.domain_history_id "
+                "LEFT JOIN domains d1 ON d1.id=dh1.domain_id "
+                "LEFT JOIN document_text dt "
+                "ON dt.id=tc.document_text_id "
+                "LEFT JOIN page_resource pr "
+                "ON pr.id=dt.page_resource_id "
+                "LEFT JOIN crawling_domain cd2 "
+                "ON cd2.id=pr.crawling_domain_id "
+                "LEFT JOIN domain_history dh2 "
+                "ON dh2.id=cd2.domain_history_id "
+                "LEFT JOIN domains d2 ON d2.id=dh2.domain_id "
+                "WHERE j.status IN ('queued','running','failed')",
+                "j.crawling_id, j.id")
+    if kljuc == "ocr":
+        return ("SELECT pr.id, c.name, d.domainname, "
+                "coalesce(pr.ocr_status, 'queued'), pr.ocr_checked_at, "
+                + _EPOHA % "pr.created_at" + ", pr.ocr_error, NULL, "
+                "pr.resource_url FROM page_resource pr "
+                "JOIN crawling_domain cd "
+                "ON cd.id=pr.crawling_domain_id " + _DOMENA +
+                "WHERE c.job_ocr AND (pr.is_document OR "
+                "(pr.mime_type LIKE 'image/%%' AND "
+                "coalesce(pr.file_size_bytes,0) > 20000)) "
+                "AND NOT EXISTS (SELECT 1 FROM document_text dt WHERE "
+                "dt.page_resource_id=pr.id AND dt.status='done' "
+                "AND coalesce(dt.char_count,0) > 20) "
+                "AND (pr.ocr_checked_at IS NULL OR pr.ocr_status IN "
+                "('ne-moze-renderirati','nema-datoteke','greska'))",
+                "c.id, pr.id")
+    if kljuc in ("snimke", "lighthouse"):
+        stupac = ("job_screenshots" if kljuc == "snimke"
+                  else "job_lighthouse")
+        opseg = ("screenshot_scope" if kljuc == "snimke"
+                 else "lighthouse_scope")
+        return ("SELECT j.id, c.name, d.domainname, j.status, "
+                "j.created_at, " + _EPOHA % "j.created_at" + ", "
+                "j.last_error, j.attempts, p.url FROM page_job j "
+                "JOIN page p ON p.id=j.page_id "
+                "JOIN crawling_domain cd "
+                "ON cd.id=p.crawling_domain_id " + _DOMENA +
+                f"WHERE c.{stupac} AND j.kind='{kljuc}' "
+                "AND j.status IN ('queued','running','failed') "
+                "AND p.status_code=200 AND p.robots_allowed "
+                f"AND (c.{opseg}='sve' OR p.level=1)",
+                "CASE j.status WHEN 'running' THEN 0 "
+                "WHEN 'queued' THEN 1 ELSE 2 END, c.id, j.id")
+    if kljuc == "w3c":
+        return ("SELECT p.id, c.name, d.domainname, 'queued', "
+                "p.timestamp, " + _EPOHA % "p.timestamp" + ", '', "
+                "NULL, p.url FROM page p "
+                "JOIN crawling_domain cd "
+                "ON cd.id=p.crawling_domain_id " + _DOMENA +
+                "WHERE c.job_w3c AND p.status_code=200 "
+                "AND p.html_local_path IS NOT NULL "
+                "AND (c.w3c_scope='sve' OR p.level=1) "
+                "AND NOT EXISTS (SELECT 1 FROM page_w3c_result r "
+                "WHERE r.page_id=p.id)",
+                "c.id, p.id")
+    if kljuc == "postkvantna":
+        return ("SELECT cd.id, c.name, d.domainname, 'queued', "
+                "cd.startdate, extract(epoch FROM "
+                "(now() - cd.startdate)), '', NULL, cd.realurl "
+                "FROM crawling_domain cd " + _DOMENA +
+                "WHERE c.job_post_quantum AND NOT EXISTS "
+                "(SELECT 1 FROM domain_pq_tls q "
+                "WHERE q.crawling_domain_id=cd.id)",
+                "c.id, cd.id")
+    stupci = {"tehnologije": ("job_technologies",
+                               "technologies_checked_at"),
+              "semantika": ("job_semantics", "semantics_checked_at"),
+              "sigurnost": ("job_security_privacy",
+                            "security_checked_at"),
+              "graf": ("job_link_graph", "link_graph_checked_at")}
+    if kljuc in stupci:
+        stupac, provjereno = stupci[kljuc]
+        return ("SELECT cd.id, c.name, d.domainname, 'queued', "
+                "cd.enddate, extract(epoch FROM (now() - cd.enddate)), "
+                "'', NULL, cd.realurl FROM crawling_domain cd "
+                + _DOMENA +
+                f"WHERE c.{stupac} AND cd.status='done' AND "
+                f"(cd.{provjereno} IS NULL OR "
+                f"cd.{provjereno} < cd.enddate)",
+                "c.id, cd.id")
+    return None
+
+
+def poslovi_vrste(conn, kljuc, stranica=1):
+    """(ukupno, poslovi stranice) vrste iz svih pobiranja."""
+    upit = _upit_poslova(kljuc)
+    if upit is None:
+        return 0, []
+    osnovni, poredak = upit
+    stranica = max(1, int(stranica or 1))
+    with conn.cursor() as cur:
+        ukupno = _broj(cur, f"SELECT count(*) FROM ({osnovni}) t")
+        cur.execute(osnovni + f" ORDER BY {poredak} LIMIT %s OFFSET %s",
+                    (POSLOVI_PO_STRANICI,
+                     (stranica - 1) * POSLOVI_PO_STRANICI))
+        redovi = cur.fetchall()
+    kljucevi = ("id", "pobiranje", "domena", "status", "pocetak",
+                "trajanje_s", "greska", "pokusaji", "dodatno")
+    return ukupno, [dict(zip(kljucevi, r)) for r in redovi]
+
+
+def _trajanje_posla(sekunde, lang):
+    if sekunde is None:
+        return "—"
+    sekunde = max(0, int(sekunde))
+    if sekunde < 60:
+        return f"{sekunde} s"
+    if sekunde < 3600:
+        return f"{sekunde // 60} min"
+    if sekunde < 86400:
+        return f"{sekunde // 3600} h {sekunde % 3600 // 60} min"
+    return f"{sekunde // 86400} d {sekunde % 86400 // 3600} h"
+
+
+def _status_posla(status, lang):
+    kljuc = "status_" + str(status or "")
+    oznaka = i18n.t(kljuc, lang)
+    return oznaka if oznaka != kljuc else str(status or "")
+
+
+def _posao_html(posao, lang):
+    """Jedan posao: hide/show, klik otvara sve detalje."""
+    detalji = [
+        ("domena", posao.get("domena")),
+        ("poslovi_pobiranje_naziv", posao.get("pobiranje")),
+        ("status", _status_posla(posao.get("status"), lang)),
+        ("poslovi_pocetak",
+         str(posao["pocetak"])[:19] if posao.get("pocetak") else "—"),
+        ("poslovi_trajanje",
+         _trajanje_posla(posao.get("trajanje_s"), lang)),
+        ("greska", posao.get("greska") or "—"),
+        ("poslovi_pokusaji",
+         posao["pokusaji"] if posao.get("pokusaji") is not None
+         else "—"),
+        ("poslovi_dodatno", posao.get("dodatno") or "—"),
+    ]
+    redovi = "".join(
+        f'<tr><td>{e(i18n.t(k, lang))}</td>'
+        f'<td style="text-align:right">{e(v)}</td></tr>'
+        for k, v in detalji)
+    return (f'<details class="posao"><summary>'
+            f'<strong>{e(posao.get("domena") or "—")}</strong> · '
+            f'{e(posao.get("pobiranje") or "")} · '
+            f'{e(_status_posla(posao.get("status"), lang))}</summary>'
+            f'<div class="tab-omot"><table>{redovi}</table></div>'
+            f'</details>')
+
+
+def _popis_poslova_html(lang, kljuc, ukupno, poslovi, stranica):
+    """Popis poslova odabrane vrste sa straničenjem po 10."""
+    if not poslovi:
+        return f'<p class="meta">{e(i18n.t("poslovi_nema_poslova", lang))}</p>'
+    stranica = max(1, int(stranica or 1))
+    stranica_ukupno = max(1, -(-ukupno // POSLOVI_PO_STRANICI))
+    dijelovi = []
+    if stranica > 1:
+        dijelovi.append(
+            f'<a href="/?poslovi_vrsta={kljuc}'
+            f'&poslovi_stranica={stranica - 1}#poslovi-{kljuc}">'
+            f'{e(i18n.t("prethodna", lang))}</a>')
+    dijelovi.append(
+        f'{e(i18n.t("stranica_od", lang))} {stranica}/{stranica_ukupno} '
+        f'({e(i18n.t("ukupno_redova", lang))}: '
+        f'{ukupno:,})'.replace(",", "."))
+    if stranica < stranica_ukupno:
+        dijelovi.append(
+            f'<a href="/?poslovi_vrsta={kljuc}'
+            f'&poslovi_stranica={stranica + 1}#poslovi-{kljuc}">'
+            f'{e(i18n.t("sljedeca", lang))}</a>')
+    return ("".join(_posao_html(p, lang) for p in poslovi)
+            + '<p class="stranicenje">' + " · ".join(dijelovi) + "</p>")
+
+
+def _vrsta_hide_show(lang, v, odabrana, popis_html=""):
+    """Vrsta posla kao hide/show (zatvoreno zadano, ADR 0101).
+
+    Klik na naziv učitava stranicu s popisom te vrste otvorenim;
+    klik na otvorenu vrstu vraća zatvoreno stanje."""
+    kljuc = v["kljuc"]
+    otvoreno = kljuc == odabrana
+    veza = "/" if otvoreno else f"/?poslovi_vrsta={kljuc}#poslovi-{kljuc}"
+    return (f'<details class="vrsta-poslovi" id="poslovi-{kljuc}"'
+            f'{" open" if otvoreno else ""}>'
+            f'<summary><a href="{veza}">{_oznaka_vrste(v, lang)} '
+            f'({_preostalo(v):,})</a></summary>'
+            .replace(f"({_preostalo(v):,})",
+                     "(" + f"{_preostalo(v):,}".replace(",", ".") + ")")
+            + (popis_html if otvoreno else "") + "</details>")
+
+
 def _hide_panel(lang, naslov_kljuc, vrste):
     if not vrste:
         return ""
@@ -427,13 +664,24 @@ def _hide_panel(lang, naslov_kljuc, vrste):
             .replace(f"({ukupno:,})", "(" + f"{ukupno:,}".replace(",", ".") + ")"))
 
 
-def panel(lang, vrste=None, po_satu=None, dodatno=None, wave_id=None):
+def panel(lang, vrste=None, po_satu=None, dodatno=None, wave_id=None,
+          par=None, popis=None):
     """HTML panel; bez podataka čita bazu (DATABASE_URL)."""
+    par = par or {}
+    odabrana = par.get("poslovi_vrsta", "")
+    try:
+        stranica = max(1, int(par.get("poslovi_stranica", 1) or 1))
+    except (TypeError, ValueError):
+        stranica = 1
     if vrste is None:
         import os
         import psycopg
         with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
             vrste, po_satu, dodatno = podaci_iz_baze(conn, wave_id)
+            if odabrana and _upit_poslova(odabrana) is not None:
+                ukupno, poslovi = poslovi_vrste(conn, odabrana, stranica)
+                popis = _popis_poslova_html(lang, odabrana, ukupno,
+                                            poslovi, stranica)
     uk = sazetak(vrste)
     napomena = (f' {e(i18n.t("poslovi_dio_nepoznat", lang))}'
                 if uk["ima_nepoznato"] else "")
@@ -458,6 +706,8 @@ def panel(lang, vrste=None, po_satu=None, dodatno=None, wave_id=None):
 <th style="text-align:right">{e(i18n.t("poslovi_tempo", lang))}</th>
 <th style="text-align:right">{e(i18n.t("poslovi_procjena", lang))}</th></tr>
 {redovi}</table></div>
+<h3>{e(i18n.t("poslovi_popis", lang))}</h3>
+{"".join(_vrsta_hide_show(lang, v, odabrana, popis or "") for v in vrste)}
 <h3>{e(i18n.t("poslovi_graf_preostalo", lang))}</h3>
 {_graf_preostalo(vrste, lang)}
 <h3>{e(i18n.t("poslovi_graf_sat", lang))}</h3>

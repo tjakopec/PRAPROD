@@ -2080,7 +2080,7 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
         sve = moje_tvrdnje(tvrdnje(self._pid), slug)
         odg = odgovori_za_prikaz(slug, sve)
         if url.path == "/":
-            self._nadzorna(slug, sve, odg)
+            self._nadzorna(slug, sve, odg, par)
         elif url.path == "/podaci" or url.path.startswith("/podaci/"):
             self._podaci(slug, sve, odg, par, url.path)
         elif url.path == "/tvrdnje":
@@ -2521,7 +2521,7 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
         self._posalji(podaci, tip=tip,
                       zaglavlja={"Cache-Control": "private, max-age=86400"})
 
-    def _nadzorna(self, slug, sve, odg):
+    def _nadzorna(self, slug, sve, odg, par=None):
         st = statistika(sve, odg)
         kartice = "".join(
             f'<div class="kartica-stat"><div class="naziv">{n}</div>'
@@ -2562,7 +2562,7 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
         naslov_paketa = ("Svi paketi tvrdnji" if je_admin(slug) else
                          f"Vaš paket: {STRUCNJACI[slug][1]}")
         try:
-            panel_poslova = poslovi_ploca.panel(self._jezik(), wave_id=self._pid)
+            panel_poslova = poslovi_ploca.panel(self._jezik(), wave_id=self._pid, par=par)
         except Exception as ex:
             panel_poslova = f'<p class="greska">{e(ex)}</p>'
         sadrzaj = (f"<h1>Nadzorna ploča</h1>{panel_poslova}<p>{e(naslov_paketa)} — "
