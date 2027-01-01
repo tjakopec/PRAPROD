@@ -31,6 +31,7 @@ VRSTE_POSLOVA = {
     "sigurnost": "job_security_privacy",
     "graf": "job_link_graph",
     "portovi": "job_port_scan",
+    "preglednik": "job_browser_security",
 }
 # Zadano pobiranje i tehnologije (jeftina lokalna analiza, ADR 0033);
 # skupe vrste vlasnik uključuje sam.
@@ -38,7 +39,7 @@ ZADANE_VRSTE = {"pobiranje": True, "embedding": False, "ocr": False,
                 "snimke": False, "lighthouse": False,
                 "tehnologije": True, "w3c": False, "postkvantna": False,
                 "semantika": False, "sigurnost": False, "graf": False,
-                "portovi": False}
+                "portovi": False, "preglednik": False}
 OPSEZI = ("naslovnice", "sve")
 
 # Broj niti pobiranja (ADR 0097): koliko domena/poddomena pobiranje
@@ -215,6 +216,7 @@ def list_waves(conn, search="", status="", page=1, per_page=20):
 def create_wave(conn, name, levels=1, description=None, actor="sustav",
                 vrste=None, snimke_opseg="naslovnice",
                 lighthouse_opseg="naslovnice", w3c_opseg="naslovnice",
+                preglednik_opseg="naslovnice",
                 domene=None, niti=None):
     """Novo pobiranje (ADR 0019): razina zadano 1, vrste poslova zadano
     samo pobiranje, domene se odmah stavljaju u red."""
@@ -226,15 +228,16 @@ def create_wave(conn, name, levels=1, description=None, actor="sustav",
             "INSERT INTO crawling (name, description, startdate, levels_crawling, "
             "thread_count, "
             f"status, is_active, {stupci}, screenshot_scope, "
-            "lighthouse_scope, w3c_scope) "
+            "lighthouse_scope, w3c_scope, browser_security_scope) "
             "VALUES (%s,%s,CURRENT_TIMESTAMP,%s,%s,'draft',FALSE,"
-            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 3))
+            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 4))
             + ") RETURNING id",
             (name, description, levels, niti,
              *(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),
              normaliziraj_opseg(lighthouse_opseg),
-             normaliziraj_opseg(w3c_opseg)))
+             normaliziraj_opseg(w3c_opseg),
+             normaliziraj_opseg(preglednik_opseg)))
         wave_id = cur.fetchone()[0]
         _log(cur, actor, "create", "crawling", wave_id,
              {"name": name, "vrste": vrste, "niti": niti})
@@ -259,7 +262,8 @@ def kopiraj_wave(conn, wave_id, actor="sustav"):
     with conn.cursor() as cur:
         cur.execute(
             "SELECT name, description, levels_crawling, thread_count, "
-            f"{stupci}, screenshot_scope, lighthouse_scope, w3c_scope "
+            f"{stupci}, screenshot_scope, lighthouse_scope, w3c_scope, "
+            "browser_security_scope "
             "FROM crawling WHERE id = %s", (wave_id,))
         red = cur.fetchone()
         if not red:
@@ -268,9 +272,10 @@ def kopiraj_wave(conn, wave_id, actor="sustav"):
         cur.execute(
             "INSERT INTO crawling (name, description, startdate, "
             "levels_crawling, thread_count, status, is_active, "
-            f"{stupci}, screenshot_scope, lighthouse_scope, w3c_scope) "
+            f"{stupci}, screenshot_scope, lighthouse_scope, w3c_scope, "
+            "browser_security_scope) "
             "VALUES (%s,%s,CURRENT_TIMESTAMP,%s,%s,'draft',FALSE,"
-            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 3))
+            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 4))
             + ") RETURNING id",
             (naziv, red[1], red[2], red[3], *red[4:]))
         novi_id = cur.fetchone()[0]
@@ -331,7 +336,7 @@ def _status_pobiranja(cur, wave_id):
 
 def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
                   lighthouse_opseg="naslovnice", w3c_opseg="naslovnice",
-                  actor="sustav"):
+                  preglednik_opseg="naslovnice", actor="sustav"):
     """Naknadno uključivanje/isključivanje vrsta poslova pobiranja."""
     vrste = normaliziraj_vrste(vrste)
     with conn.cursor() as cur:
@@ -340,11 +345,13 @@ def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
     with conn.cursor() as cur:
         cur.execute(
             f"UPDATE crawling SET {postavke}, screenshot_scope = %s, "
-            "lighthouse_scope = %s, w3c_scope = %s WHERE id = %s",
+            "lighthouse_scope = %s, w3c_scope = %s, "
+            "browser_security_scope = %s WHERE id = %s",
             (*(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),
              normaliziraj_opseg(lighthouse_opseg),
-             normaliziraj_opseg(w3c_opseg), wave_id))
+             normaliziraj_opseg(w3c_opseg),
+             normaliziraj_opseg(preglednik_opseg), wave_id))
         _log(cur, actor, "vrste_poslova", "crawling", wave_id,
              {"vrste": vrste})
         izmijenjeno = cur.rowcount
@@ -354,7 +361,8 @@ def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
 
 def uredi_wave(conn, wave_id, name, levels, description, vrste,
                snimke_opseg="naslovnice", lighthouse_opseg="naslovnice",
-               w3c_opseg="naslovnice", actor="sustav", niti=None):
+               w3c_opseg="naslovnice", preglednik_opseg="naslovnice",
+               actor="sustav", niti=None):
     """Promjena podataka pobiranja (naziv, opis, razine, vrste poslova i
     opsezi) u jednoj izmjeni; samo pauzirano ili nacrt (ADR 0021)."""
     name = (name or "").strip()
@@ -370,12 +378,14 @@ def uredi_wave(conn, wave_id, name, levels, description, vrste,
             "UPDATE crawling SET name = %s, description = %s, "
             f"levels_crawling = %s, thread_count = %s, {postavke}, "
             "screenshot_scope = %s, "
-            "lighthouse_scope = %s, w3c_scope = %s WHERE id = %s",
+            "lighthouse_scope = %s, w3c_scope = %s, "
+            "browser_security_scope = %s WHERE id = %s",
             (name, description or None, levels, niti,
              *(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),
              normaliziraj_opseg(lighthouse_opseg),
-             normaliziraj_opseg(w3c_opseg), wave_id))
+             normaliziraj_opseg(w3c_opseg),
+             normaliziraj_opseg(preglednik_opseg), wave_id))
         _log(cur, actor, "uredi", "crawling", wave_id,
              {"name": name, "razine": levels, "vrste": vrste, "niti": niti})
         izmijenjeno = cur.rowcount
@@ -552,6 +562,20 @@ _UPITI_ZAVRSETKA = {
         "WHERE cd.crawling_id = %s AND cd.alias_of_id IS NULL AND "
         "cd.ports_checked_at IS NULL",
         "SELECT max(cd.ports_checked_at) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s"),
+    # Sigurnost preglednika (ADR 0112): neprovjerena stranica u
+    # opsegu (naslovnice / sve), bez ponovne provjere.
+    "preglednik": (
+        "SELECT count(*) FROM page p "
+        "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "JOIN crawling c ON c.id = cd.crawling_id "
+        "WHERE cd.crawling_id = %s AND cd.alias_of_id IS NULL "
+        "AND p.status_code = 200 AND p.robots_allowed "
+        "AND (c.browser_security_scope = 'sve' OR p.level = 1) "
+        "AND NOT EXISTS (SELECT 1 FROM page_browser_security s "
+        "WHERE s.page_id = p.id)",
+        "SELECT max(s.checked_at) FROM page_browser_security s "
+        "JOIN crawling_domain cd ON cd.id = s.crawling_domain_id "
         "WHERE cd.crawling_id = %s"),
 }
 
@@ -1848,6 +1872,9 @@ SIFRARNICI_ANALIZA = {
     "link_relation": ("domain_link_edge", "relation_id", ()),
     # Šifrarnik portova (ADR 0109): broj + opis hr/en.
     "port_type": ("domain_open_port", "port_type_id", ("category",)),
+    # Šifrarnik vrsta nalaza Sigurnosti preglednika (ADR 0112).
+    "browser_security_finding_type": (
+        "page_browser_security", "finding_type_id", ("category",)),
 }
 
 
@@ -1953,3 +1980,29 @@ def graf_poveznica(conn, crawling_id, search="", page=1, per_page=10):
                       for r in cur.fetchall()]
     return {"sazetak": sazetak, "bridovi": bridovi,
             "top_ciljevi": top_ciljevi, "top_izvori": top_izvori}
+
+
+def potvrdi_nalaz_preglednika(conn, nalaz_id, odluka,
+                              actor="sustav"):
+    """Voditelj potvrđuje/odbija nalaz Sigurnosti preglednika
+    prije javnog objavljivanja (ADR 0112). Javno idu samo
+    potvrđeni nalazi, naziv virusa i agregati."""
+    if odluka not in ("potvrdjeno", "odbijeno"):
+        raise ValueError("odluka mora biti potvrdjeno ili odbijeno")
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE page_browser_security SET "
+            "confirmation_status = %s, confirmed_by = %s, "
+            "confirmed_at = CURRENT_TIMESTAMP "
+            "WHERE id = %s AND status = 'nalaz' "
+            "RETURNING crawling_domain_id",
+            (odluka, actor, nalaz_id))
+        red = cur.fetchone()
+        if not red:
+            raise ValueError("nalaz ne postoji")
+        _log(cur, actor, f"preglednik_nalaz:{odluka}",
+             "page_browser_security", nalaz_id,
+             {"crawling_domain_id": red[0]})
+    conn.commit()
+    return {"id": nalaz_id, "confirmation_status": odluka,
+            "crawling_domain_id": red[0]}

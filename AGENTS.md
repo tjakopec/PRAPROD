@@ -187,8 +187,16 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   klik izvan teksta otvara prazan panel. Klik na posao otvara
   detalje (klikabilan `summary`).
 
-- **Karta poslužitelja — filtar domene** (ADR 0111): na vrhu karte
+- **Karta poslužitelja — filtar domene** (ADR 0112): na vrhu karte
   tražilica za dio naziva domene; klik „Filtriraj“ ostavlja samo
   lokacije s domenom koja sadrži uneseni dio naziva (bez obzira na
   velika/mala slova), popis ispod karte prati filtar, prazan upis
   vraća sve lokacije.
+- **Sigurnost preglednika** (ADR 0112): vrsta posla pobiranja, zadano
+  isključena, opseg kao W3C (naslovnice/sve stranice); stranica se
+  otvara pravim preglednikom i prepoznaje crvena Safe Browsing
+  obavijest, uz Safe Browsing Lookup API kad je ključ u okruženju.
+  Nalaz na stranici + flag na domeni, šifrarnik vrsta nalaza hr/en,
+  snimka dokaza samo za nalaz, voditelj potvrđuje prije javnog
+  objavljivanja, javno samo naziv virusa i agregati bez naziva
+  domene. Bez ponovnih provjera/pokušaja (ADR 0105).

@@ -388,6 +388,39 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                  "AND c.job_port_scan AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                  "WHERE cd.ports_checked_at > "
                  "now() - interval '1 hour'", (u))})
+    # Sigurnost preglednika (ADR 0112): čeka = neprovjerena
+    # stranica u opsegu, greške = završne greške provjere.
+    vrste.append({
+        "kljuc": "preglednik",
+        "greske": _broj(
+            cur, "SELECT count(*) FROM page_browser_security s "
+                 "JOIN crawling_domain cd "
+                 "ON cd.id=s.crawling_domain_id "
+                 "JOIN crawling c ON c.id=cd.crawling_id "
+                 "AND c.job_browser_security AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                 "WHERE s.status='greska'", (u)),
+        "ceka": _broj(
+            cur, "SELECT count(*) FROM page p "
+                 "JOIN crawling_domain cd "
+                 "ON cd.id=p.crawling_domain_id "
+                 "JOIN crawling c ON c.id=cd.crawling_id "
+                 "AND c.job_browser_security AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                 "WHERE cd.alias_of_id IS NULL "
+                 "AND p.status_code=200 AND p.robots_allowed "
+                 "AND (c.browser_security_scope='sve' "
+                 "OR p.level=1) "
+                 "AND NOT EXISTS (SELECT 1 "
+                 "FROM page_browser_security s "
+                 "WHERE s.page_id=p.id)", (u)),
+        "radi": 0,
+        "tempo_sat": _broj(
+            cur, "SELECT count(*) FROM page_browser_security s "
+                 "JOIN crawling_domain cd "
+                 "ON cd.id=s.crawling_domain_id "
+                 "JOIN crawling c ON c.id=cd.crawling_id "
+                 "AND c.job_browser_security AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                 "WHERE s.checked_at > "
+                 "now() - interval '1 hour'", (u))})
     for v in vrste:
         # Procjena i tempo gledaju preostali posao (čeka + u tijeku):
         # kad ništa ne čeka, ali poslovi još rade, procjena ne smije
@@ -606,6 +639,24 @@ def _upit_poslova(kljuc):
                 "CASE WHEN cd.ports_error IS NOT NULL THEN 2 "
                 "WHEN s.status='running' THEN 0 ELSE 1 END, "
                 "c.id, cd.id")
+    if kljuc == "preglednik":
+        return ("SELECT p.id, c.name, d.domainname, "
+                "CASE WHEN s.status='greska' THEN 'failed' "
+                "ELSE 'queued' END, "
+                "coalesce(s.checked_at, p.timestamp), "
+                + _EPOHA % "coalesce(s.checked_at, p.timestamp)" +
+                ", coalesce(s.error, ''), NULL, p.url FROM page p "
+                "JOIN crawling_domain cd "
+                "ON cd.id=p.crawling_domain_id " + _DOMENA +
+                "LEFT JOIN page_browser_security s "
+                "ON s.page_id=p.id "
+                "WHERE c.job_browser_security "
+                "AND p.status_code=200 AND p.robots_allowed "
+                "AND (c.browser_security_scope='sve' "
+                "OR p.level=1) "
+                "AND (s.id IS NULL OR s.status='greska')",
+                "CASE WHEN s.id IS NULL THEN 0 ELSE 1 END, "
+                "c.id, p.id")
     stupci = {"tehnologije": ("job_technologies",
                                "technologies_checked_at",
                                "technologies_error"),

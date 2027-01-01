@@ -96,8 +96,10 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         "SELECT c.id, c.name, c.description, c.status, c.levels_crawling, "
         "c.thread_count, "
         "c.job_crawl, c.job_embedding, c.job_ocr, c.job_screenshots, "
-        "c.job_lighthouse, c.job_technologies, c.job_w3c, c.job_post_quantum, c.screenshot_scope, "
-        "c.lighthouse_scope, c.w3c_scope, "
+        "c.job_lighthouse, c.job_technologies, c.job_w3c, c.job_post_quantum, "
+        "c.job_semantics, c.job_security_privacy, c.job_link_graph, "
+        "c.job_port_scan, c.job_browser_security, c.screenshot_scope, "
+        "c.lighthouse_scope, c.w3c_scope, c.browser_security_scope, "
         "c.startdate, c.enddate, "
         # Domene i poddomene odvojeno (ADR 0055): domene su samo
         # početne domene pobiranja, poddomene ukupno pronađene
@@ -290,8 +292,10 @@ def get_crawling(conn, crawling_id):
     return _jedan(conn,
                   "SELECT id, name, description, status, levels_crawling, thread_count, "
                   "job_crawl, job_embedding, job_ocr, job_screenshots, "
-                  "job_lighthouse, job_technologies, job_w3c, job_post_quantum, screenshot_scope, "
-                  "lighthouse_scope, w3c_scope, "
+                  "job_lighthouse, job_technologies, job_w3c, job_post_quantum, "
+                  "job_semantics, job_security_privacy, job_link_graph, "
+                  "job_port_scan, job_browser_security, screenshot_scope, "
+                  "lighthouse_scope, w3c_scope, browser_security_scope, "
                   "startdate, enddate FROM crawling WHERE id = %s",
                   (crawling_id,))
 
@@ -467,6 +471,28 @@ def get_crawling_domain(conn, cd_id):
                 "ORDER BY o.protocol, o.port_number", (cd_id,))
         except Exception:
             red["port_sken"], red["portovi"] = None, []
+        # Sigurnost preglednika (ADR 0112); prije migracije 034 prazno
+        try:
+            red["preglednik_nalazi"] = _svi(
+                conn,
+                "SELECT s.id, s.status, s.threat_name, s.method, "
+                "s.evidence, s.screenshot_path, s.error, "
+                "s.confirmation_status, s.confirmed_by, "
+                "s.confirmed_at, s.checked_at, p.url, "
+                "t.code, t.name_hr, t.name_en, t.description_hr, "
+                "t.description_en FROM page_browser_security s "
+                "JOIN page p ON p.id = s.page_id "
+                "LEFT JOIN browser_security_finding_type t "
+                "ON t.id = s.finding_type_id "
+                "WHERE s.crawling_domain_id = %s "
+                "ORDER BY (s.status = 'nalaz') DESC, s.checked_at",
+                (cd_id,))
+            red["preglednik_provjereno"] = sum(
+                1 for n in red["preglednik_nalazi"]
+                if n["status"] in ("ok", "nalaz"))
+        except Exception:
+            red["preglednik_nalazi"] = []
+            red["preglednik_provjereno"] = 0
         if not red["tehnologije"]:
             red["tehnologije"] = _svi(
                 conn,

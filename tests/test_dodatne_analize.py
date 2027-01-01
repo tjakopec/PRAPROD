@@ -114,9 +114,11 @@ def test_migracija_i_sifrarnici():
         assert f"CREATE TABLE IF NOT EXISTS {tablica}" in migracija
     assert "job_semantics" in migracija
     assert "WARC" not in migracija.replace("bez WARC-a", "")
-    # port_type je šifrarnik skeniranja portova (migracija 033)
+    # port_type je šifrarnik skeniranja portova (migracija 033),
+    # browser_security_finding_type sigurnosti preglednika (034)
     for tablica in api.SIFRARNICI_ANALIZA:
-        if tablica != "port_type":
+        if tablica not in ("port_type",
+                           "browser_security_finding_type"):
             assert tablica in migracija
 
 

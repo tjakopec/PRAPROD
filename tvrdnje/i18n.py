@@ -742,6 +742,38 @@ PRIJEVODI = {
     "poslovi_graf": {"hr": "Graf poveznica", "en": "Link graph"},
     "poslovi_portovi": {"hr": "Skeniranje portova",
                         "en": "Port scanning"},
+    "poslovi_preglednik": {"hr": "Sigurnost preglednika",
+                           "en": "Browser security"},
+    "opseg_preglednik": {"hr": "Opseg sigurnosti preglednika",
+                         "en": "Browser security scope"},
+    "stat_preglednik": {"hr": "Sigurnost preglednika",
+                        "en": "Browser security"},
+    "sifrarnik_preglednika": {
+        "hr": "Vrste nalaza sigurnosti preglednika (virusi)",
+        "en": "Browser security finding types (viruses)"},
+    "preglednik_nema": {
+        "hr": "Nema zapisa sigurnosti preglednika (vrsta posla "
+              "nije uključena ili provjera još nije obavljena).",
+        "en": "No browser security record (the job type is not "
+              "enabled or the check has not run yet)."},
+    "preglednik_provjereno": {"hr": "Provjereno stranica",
+                              "en": "Pages checked"},
+    "preglednik_nalaza": {"hr": "Nalaza (virus)",
+                          "en": "Findings (virus)"},
+    "preglednik_greske": {"hr": "Grešaka provjere",
+                          "en": "Check errors"},
+    "preglednik_potvrda_ceka": {
+        "hr": "čeka potvrdu voditelja",
+        "en": "waiting for the project leader's confirmation"},
+    "preglednik_potvrda_potvrdjeno": {
+        "hr": "potvrdio voditelj", "en": "confirmed by the leader"},
+    "preglednik_potvrda_odbijeno": {
+        "hr": "voditelj odbio nalaz",
+        "en": "rejected by the leader"},
+    "preglednik_potvrdi": {"hr": "Potvrdi nalaz",
+                           "en": "Confirm finding"},
+    "preglednik_odbij": {"hr": "Odbij nalaz",
+                         "en": "Reject finding"},
     "stat_semantika": {"hr": "Semantika i licence",
                        "en": "Semantics and licences"},
     "stat_sigurnost": {"hr": "Sigurnost i privatnost",

@@ -1021,6 +1021,9 @@ JAVNI_TEKST = {
   "portovi": "Skeniranje portova", "portovi_mjereno": "Skenirano domena",
   "portovi_filtered": "Vatrozid zabranjuje čitanje portova",
   "portovi_najcesci": "Najčešće otvoreni portovi",
+  "preglednik": "Sigurnost preglednika",
+  "preglednik_provjereno": "Provjereno stranica",
+  "preglednik_nalazi": "Potvrđeni nalazi virusa (naziv virusa)",
   "w3c": "W3C valjanost", "w3c_provjereno": "Provjereno stranica",
   "w3c_html": "HTML bez grešaka", "w3c_css": "CSS bez grešaka",
   "lh": "Lighthouse i WCAG",
@@ -1064,6 +1067,7 @@ JAVNI_TEKST = {
   "vrsta_semantika": "semantika i licence",
   "vrsta_sigurnost": "sigurnost i privatnost",
   "vrsta_graf": "graf poveznica", "vrsta_portovi": "skeniranje portova",
+  "vrsta_preglednik": "sigurnost preglednika",
   "opseg_naslovnice": "samo naslovnice", "opseg_sve": "sve stranice",
   "azurirano": "Podaci do", "bez_podataka": "Još nema dovršenog pobiranja za javni pregled.",
   "preskoci": "Preskoči na sadržaj", "vrijednost": "Broj domena",
@@ -1102,6 +1106,9 @@ JAVNI_TEKST = {
   "portovi": "Port scanning", "portovi_mjereno": "Domains scanned",
   "portovi_filtered": "Firewall blocks port reading",
   "portovi_najcesci": "Most common open ports",
+  "preglednik": "Browser security",
+  "preglednik_provjereno": "Pages checked",
+  "preglednik_nalazi": "Confirmed virus findings (virus name)",
   "w3c": "W3C validity", "w3c_provjereno": "Pages checked",
   "w3c_html": "HTML without errors", "w3c_css": "CSS without errors",
   "lh": "Lighthouse and WCAG",
@@ -1145,6 +1152,7 @@ JAVNI_TEKST = {
   "vrsta_semantika": "semantics and licences",
   "vrsta_sigurnost": "security and privacy",
   "vrsta_graf": "link graph", "vrsta_portovi": "port scanning",
+  "vrsta_preglednik": "browser security",
   "opseg_naslovnice": "homepages only", "opseg_sve": "all pages",
   "azurirano": "Data up to", "bez_podataka": "No completed crawling for the public overview yet.",
   "preskoci": "Skip to content", "vrijednost": "Domains",
@@ -1240,8 +1248,11 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                 "SELECT id, name, status, startdate, enddate, "
                 "levels_crawling, job_crawl, job_embedding, job_ocr, "
                 "job_screenshots, job_lighthouse, job_technologies, "
-                "job_w3c, job_post_quantum, screenshot_scope, "
-                "lighthouse_scope, w3c_scope FROM crawling "
+                "job_w3c, job_post_quantum, job_semantics, "
+                "job_security_privacy, job_link_graph, "
+                "job_port_scan, job_browser_security, "
+                "screenshot_scope, lighthouse_scope, w3c_scope, "
+                "browser_security_scope FROM crawling "
                 "WHERE id=%s", (pobiranje_id,)).fetchone()
             if not pob or pob["status"] != "done":
                 return None
@@ -1386,6 +1397,31 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                     "GROUP BY o.protocol, o.port_number "
                     "ORDER BY n DESC, o.port_number LIMIT 15",
                     pobiranje_id)}
+            # Sigurnost preglednika (ADR 0112): javno samo
+            # potvrđeni nalazi, naziv virusa i agregati, bez
+            # naziva domene.
+            preglednik_st = jedan(
+                "SELECT count(*) AS provjereno FROM "
+                "page_browser_security s JOIN crawling_domain cd "
+                "ON cd.id=s.crawling_domain_id "
+                "WHERE cd.crawling_id=%s AND cd.alias_of_id IS NULL "
+                "AND s.status IN ('ok','nalaz')", pobiranje_id)
+            preglednik_nalazi = {
+                (r["name_hr"] or r["threat_name"] or "—"): r["n"]
+                for r in svi(
+                    "SELECT coalesce(t.name_hr, s.threat_name) "
+                    "AS name_hr, s.threat_name, count(*) AS n "
+                    "FROM page_browser_security s "
+                    "JOIN crawling_domain cd "
+                    "ON cd.id=s.crawling_domain_id "
+                    "LEFT JOIN browser_security_finding_type t "
+                    "ON t.id=s.finding_type_id "
+                    "WHERE cd.crawling_id=%s "
+                    "AND cd.alias_of_id IS NULL "
+                    "AND s.status='nalaz' "
+                    "AND s.confirmation_status='potvrdjeno' "
+                    "GROUP BY t.name_hr, s.threat_name "
+                    "ORDER BY n DESC", pobiranje_id)}
             w3c_st = jedan(
                 "SELECT count(*) AS provjereno,"
                 " count(*) FILTER (WHERE html_errors=0) AS html_valjano,"
@@ -1423,7 +1459,8 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
         ("semantika", "job_semantics"),
         ("sigurnost", "job_security_privacy"),
         ("graf", "job_link_graph"),
-        ("portovi", "job_port_scan")) if pob.get(stupac)]
+        ("portovi", "job_port_scan"),
+        ("preglednik", "job_browser_security")) if pob.get(stupac)]
     return {
         "pobiranje_meta": {"naziv": pob["name"],
                            "pocetak": datum(pob["startdate"]),
@@ -1432,7 +1469,9 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                            "vrste": vrste,
                            "opsezi": {"snimke": pob.get("screenshot_scope"),
                                       "lighthouse": pob.get("lighthouse_scope"),
-                                      "w3c": pob.get("w3c_scope")}},
+                                      "w3c": pob.get("w3c_scope"),
+                                      "preglednik": pob.get(
+                                          "browser_security_scope")}},
         "resursi": dodatno["resursi"], "dokumenti": dodatno["dokumenti"],
         "pq": {"mjereno": pq_st["mjereno"], "podrzano": pq_st["podrzano"],
                "ocjene": pq_agregat["ocjene"],
@@ -1441,6 +1480,8 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
         "portovi": {"mjereno": portovi_st["mjereno"],
                     "filtered": portovi_st["filtered"],
                     "najcesci": portovi_najcesci},
+        "preglednik": {"provjereno": preglednik_st["provjereno"],
+                       "nalazi": preglednik_nalazi},
         "w3c": {"provjereno": w3c_st["provjereno"],
                 "html_valjano": w3c_st["html_valjano"],
                 "css_valjano": w3c_st["css_valjano"]},
@@ -1728,6 +1769,20 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
             + (f'<p>{e(t["portovi_najcesci"])}:</p><ul>{najcesci}</ul>'
                if najcesci else "")
             + '</section>')
+    preglednik = podaci.get("preglednik") or {}
+    preglednik_html = ""
+    if preglednik.get("provjereno"):
+        nalazi = "".join(
+            f'<li>{e(k)}: <strong>{broj(v)}</strong></li>'
+            for k, v in (preglednik.get("nalazi") or {}).items())
+        preglednik_html = (
+            f'<section class="panel javni-panel">'
+            f'<h3>{e(t["preglednik"])}</h3>'
+            f'<p>{e(t["preglednik_provjereno"])}: '
+            f'<strong>{broj(preglednik["provjereno"])}</strong></p>'
+            + (f'<p>{e(t["preglednik_nalazi"])}:</p>'
+               f'<ul>{nalazi}</ul>' if nalazi else "")
+            + '</section>')
     w3c = podaci.get("w3c") or {}
     w3c_html = ""
     if w3c.get("provjereno"):
@@ -1808,7 +1863,7 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
 {_javna_tablica(t['tls'], podaci['tls'], t, t['tls_opis'])}
 {pq_html}
 {posta_html}
-{portovi_html}</div>
+{portovi_html}{preglednik_html}</div>
 <h2 class="javni-sekcija" id="kvaliteta">{e(t['sek_kvaliteta'])}</h2>
 <section class="panel javni-panel"><h3>{e(t['lh'])}</h3>
 <p>{e(t['lh_opis'])}</p>

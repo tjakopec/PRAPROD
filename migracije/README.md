@@ -93,3 +93,12 @@ Ekstenzija `vector` se ne uklanja (koriste je i budući embeddingi).
   `port_type` (broj + opis hr/en, početni IANA opisi),
   `domain_port_scan` (ishod i sažetak po domeni) i
   `domain_open_port` (otvoreni portovi).
+
+## 034_sigurnost_preglednika.sql
+
+- ADR 0112: `crawling.job_browser_security` (zadano isključeno) i
+  `browser_security_scope` (naslovnice/sve),
+  `crawling_domain.browser_security_flag`, šifrarnik
+  `browser_security_finding_type` hr/en i
+  `page_browser_security` (nalaz po stranici, snimka dokaza samo
+  za nalaz, potvrda voditelja).

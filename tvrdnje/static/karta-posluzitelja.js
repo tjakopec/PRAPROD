@@ -11,7 +11,7 @@
    upis dijela naziva domene i klik "Filtriraj" ostavlja samo
    lokacije s domenom koja sadrzi uneseni dio naziva (bez obzira
    na velika/mala slova); prazan upis vraca sve lokacije
-   (ADR 0111).
+   (ADR 0112).
    Bez Leafleta/JS-a ostaje popis lokacija. */
 (function () {
   "use strict";
@@ -148,7 +148,7 @@
   }
   primijeniNazive();
 
-  /* Filtar po dijelu naziva domene (ADR 0111). */
+  /* Filtar po dijelu naziva domene (ADR 0112). */
   var filtarUnos = document.getElementById("karta-filtar-domene");
   var filtarGumb = document.getElementById("karta-filtriraj");
   var filtarStatus = document.getElementById("karta-filtar-status");

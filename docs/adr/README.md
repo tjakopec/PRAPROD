@@ -64,3 +64,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0107 Tvrdnje se ne kreiraju tijekom pobiranja (OCR worker bez kreiranja tvrdnji, brisanje datoteka ne čeka tvrdnje; sustav tvrdnji osmislit će se pomnije)
 - 0110 Ploča: hide/show poslova otvara cijeli redak vrste (klik bilo gdje na redak, bez praznog details panela; klik na posao otvara detalje)
 - 0111 Karta poslužitelja: tražilica po dijelu naziva domene (gumb Filtriraj ostavlja samo lokacije s odgovarajućom domenom, prazan upis vraća sve)
+- 0112 Sigurnost preglednika: vrsta posla, opseg kao W3C, crvena Safe Browsing obavijest u pravom pregledniku + Lookup API s ključem, nalaz na stranici, flag na domeni, šifrarnik virusa hr/en, snimka dokaza samo za nalaz, potvrda voditelja, javno samo naziv virusa i agregati

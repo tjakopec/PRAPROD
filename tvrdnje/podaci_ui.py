@@ -240,7 +240,9 @@ VRSTE = (("pobiranje", "poslovi_pobiranje", "job_crawl"),
          ("semantika", "poslovi_semantika", "job_semantics"),
          ("sigurnost", "poslovi_sigurnost", "job_security_privacy"),
          ("graf", "poslovi_graf", "job_link_graph"),
-         ("portovi", "poslovi_portovi", "job_port_scan"))
+         ("portovi", "poslovi_portovi", "job_port_scan"),
+         ("preglednik", "poslovi_preglednik",
+          "job_browser_security"))
 
 
 def _opseg_select(ime, vrijednost, lang):
@@ -277,6 +279,12 @@ def polja_vrsta_poslova(lang, pobiranje=None):
         f'<label>{i18n.t("opseg_w3c", lang)} '
         + _opseg_select("w3c_opseg",
                         (pobiranje or {}).get("w3c_scope"), lang)
+        + "</label>")
+    dijelovi.append(
+        f'<label>{i18n.t("opseg_preglednik", lang)} '
+        + _opseg_select(
+            "preglednik_opseg",
+            (pobiranje or {}).get("browser_security_scope"), lang)
         + "</label></fieldset>")
     return "".join(dijelovi)
 
@@ -503,7 +511,7 @@ def _karta_leaflet(lokacije, lang, cloud=None):
     cijelo vrijeme (ADR 0108). Trazilica na vrhu karte filtrira
     lokacije po dijelu naziva domene: gumb "Filtriraj" ostavlja
     samo lokacije s domenom koja sadrzi uneseni dio naziva,
-    prazan upis vraca sve lokacije (ADR 0111)."""
+    prazan upis vraca sve lokacije (ADR 0112)."""
     najvise = max(l["posluzitelja"] for l in lokacije) or 1
     podaci = []
     redovi = []
@@ -1010,6 +1018,74 @@ def _portovi_panel_html(domena, lang):
             f'{otvoreni}</details>')
 
 
+def _preglednik_panel_html(domena, lang):
+    """Sigurnost preglednika (ADR 0112): hide/show panel u
+    Statistici domene. Nalaz na stranici, flag na domeni,
+    snimka dokaza samo za nalaz; voditelj potvrđuje/odbija
+    nalaz prije javnog objavljivanja (akcija je samo za
+    voditelja, provjerava se na poslužitelju)."""
+    nalazi = domena.get("preglednik_nalazi") or []
+    pravi = [n for n in nalazi if n.get("status") == "nalaz"]
+    naslov = i18n.t("stat_preglednik", lang)
+    if not nalazi:
+        tijelo = f"<p>{e(i18n.t('preglednik_nema', lang))}</p>"
+        return (f'<details class="panel"><summary><h3 '
+                f'style="display:inline">{e(naslov)}</h3></summary>'
+                f'{tijelo}</details>')
+    redovi = [f"<tr><th>{e(i18n.t('preglednik_provjereno', lang))}"
+              f"</th><td>{domena.get('preglednik_provjereno') or 0}"
+              f"</td></tr>",
+              f"<tr><th>{e(i18n.t('preglednik_nalaza', lang))}</th>"
+              f"<td>{len(pravi)}</td></tr>"]
+    for n in pravi:
+        naziv = (n.get("name_en") if lang == "en"
+                 else n.get("name_hr")) or n.get("threat_name") or ""
+        opis = (n.get("description_en") if lang == "en"
+                else n.get("description_hr")) or ""
+        status_kljuc = ("preglednik_potvrda_"
+                        + str(n.get("confirmation_status") or "ceka"))
+        status = i18n.t(status_kljuc, lang)
+        if status == status_kljuc:
+            status = str(n.get("confirmation_status") or "")
+        detalj = " · ".join(x for x in (
+            n.get("method"), n.get("evidence"),
+            n.get("screenshot_path")) if x)
+        gumbi = ""
+        if n.get("confirmation_status") == "ceka":
+            for odluka, kljuc in (
+                    ("potvrdjeno", "preglednik_potvrdi"),
+                    ("odbijeno", "preglednik_odbij")):
+                gumbi += (
+                    f'<form method="post" '
+                    f'action="/upravljanje/preglednik-nalaz" '
+                    f'style="display:inline">'
+                    f'<input type="hidden" name="id" '
+                    f'value="{n["id"]}">'
+                    f'<input type="hidden" name="odluka" '
+                    f'value="{odluka}">'
+                    f'<input type="hidden" name="domena_id" '
+                    f'value="{domena["id"]}">'
+                    f'<button type="submit">'
+                    f'{e(i18n.t(kljuc, lang))}</button></form> ')
+        redovi.append(
+            f"<tr><th>{e(naziv)}</th><td>{e(n.get('url') or '')}"
+            f"<br>{e(status)}"
+            + (f"<br><span class=\"meta\">{e(detalj)}</span>"
+               if detalj else "")
+            + (f"<br>{e(opis)}" if opis else "")
+            + (f"<br>{gumbi}" if gumbi else "")
+            + "</td></tr>")
+    greske = [n for n in nalazi if n.get("status") == "greska"]
+    if greske:
+        redovi.append(
+            f"<tr><th>{e(i18n.t('preglednik_greske', lang))}</th>"
+            f"<td>{len(greske)}</td></tr>")
+    return (f'<details class="panel"><summary><h3 '
+            f'style="display:inline">{e(naslov)}</h3></summary>'
+            f'<table class="detalji">{"".join(redovi)}</table>'
+            f'</details>')
+
+
 def _panel_statistike_domene(domena, lang):
     """Svi podaci crawling_domain + zadnje postkvantno mjerenje
     (domain_pq_tls) u zatvorenom show/hide panelu (ADR 0038/0052)."""
@@ -1190,6 +1266,7 @@ def _panel_statistike_domene(domena, lang):
             f"<h3>{e(i18n.t(naslov_kljuc, lang))}</h3>"
             f'<table class="detalji">{"".join(redovi)}</table>')
     dijelovi.append(_portovi_panel_html(domena, lang))
+    dijelovi.append(_preglednik_panel_html(domena, lang))
     return f"""<details class="panel">
 <summary><h2 style="display:inline">{i18n.t("podaci_statistika_domene", lang)}</h2></summary>
 {"".join(dijelovi)}

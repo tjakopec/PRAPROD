@@ -1,4 +1,4 @@
-# ADR 0111 — Karta poslužitelja: filtar po dijelu naziva domene
+# ADR 0112 — Karta poslužitelja: filtar po dijelu naziva domene
 
 Datum: 2027-01-01. Odluka vlasnika.
 
