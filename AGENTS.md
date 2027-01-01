@@ -181,3 +181,8 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   greška (bez ponovnih pokušaja, ADR 0105), samo javne IP .hr
   domena, hide/show panel u Statistici domene, javno samo
   agregati bez naziva domena i IP adresa.
+- **Hide/show cijeli redak** (ADR 0110): u „Popisu poslova po
+  vrsti“ cijeli redak vrste je poveznica koja otvara popis; ne
+  koristiti nativni `<details>` s poveznicom samo na tekstu jer
+  klik izvan teksta otvara prazan panel. Klik na posao otvara
+  detalje (klikabilan `summary`).

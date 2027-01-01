@@ -62,3 +62,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0100 Dodatne analize kao vrste poslova: semantika i licence, sigurnost i privatnost, graf poveznica (šifrarnici hr/en, statistika domene, bez WARC-a)
 - 0102 Panel pobiranja: opis desno od naziva, vrijeme desno, karta obična poveznica, Pauziraj/Završi skroz desno uz uži napredak
 - 0107 Tvrdnje se ne kreiraju tijekom pobiranja (OCR worker bez kreiranja tvrdnji, brisanje datoteka ne čeka tvrdnje; sustav tvrdnji osmislit će se pomnije)
+- 0110 Ploča: hide/show poslova otvara cijeli redak vrste (klik bilo gdje na redak, bez praznog details panela; klik na posao otvara detalje)

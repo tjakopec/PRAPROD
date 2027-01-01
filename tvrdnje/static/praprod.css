@@ -104,6 +104,9 @@ h1{font-size:2rem;margin:.2rem 0 1rem}h2{margin-top:0}
 .pq-podpanel>ul{margin:.2rem 0 .8rem}
 .w3c-domena{width:100%}
 .w3c-domena>summary{cursor:pointer;padding:.4rem 0}
+.vrsta-poslovi-red{display:block;cursor:pointer;font-weight:700;color:#26282a;text-decoration:none;padding:.55rem .2rem}
+.vrsta-poslovi-red:hover{color:#cc2229;text-decoration:underline}
+details.posao>summary{cursor:pointer;padding:.55rem .2rem}
 .panel-statistika .stat-naziv{font-weight:700}
 .naslov-red{display:flex;align-items:baseline;gap:1rem;flex-wrap:wrap}
 .naslov-red h1{margin-bottom:.4rem}

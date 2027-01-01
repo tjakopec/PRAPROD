@@ -728,18 +728,22 @@ def _popis_poslova_html(lang, kljuc, ukupno, poslovi, stranica):
 def _vrsta_hide_show(lang, v, odabrana, popis_html=""):
     """Vrsta posla kao hide/show (zatvoreno zadano, ADR 0101).
 
-    Klik na naziv učitava stranicu s popisom te vrste otvorenim;
-    klik na otvorenu vrstu vraća zatvoreno stanje."""
+    Cijeli redak vrste je poveznica (ADR 0110): klik bilo gdje na
+    redak učitava popis te vrste otvoren, klik na otvorenu vrstu
+    vraća zatvoreno stanje. Nativni <details> ovdje se ne koristi
+    jer bi klik izvan teksta poveznice otvorio prazan panel — popis
+    se učitava tek odabirom vrste."""
     kljuc = v["kljuc"]
     otvoreno = kljuc == odabrana
     veza = "/" if otvoreno else f"/?poslovi_vrsta={kljuc}#poslovi-{kljuc}"
-    return (f'<details class="vrsta-poslovi" id="poslovi-{kljuc}"'
-            f'{" open" if otvoreno else ""}>'
-            f'<summary><a href="{veza}">{_oznaka_vrste(v, lang)} '
-            f'({_preostalo(v):,})</a></summary>'
-            .replace(f"({_preostalo(v):,})",
-                     "(" + f"{_preostalo(v):,}".replace(",", ".") + ")")
-            + (popis_html if otvoreno else "") + "</details>")
+    strelica = "▾" if otvoreno else "▸"
+    broj = f"{_preostalo(v):,}".replace(",", ".")
+    return (f'<div class="vrsta-poslovi" id="poslovi-{kljuc}">'
+            f'<a class="vrsta-poslovi-red" href="{veza}" '
+            f'aria-expanded="{"true" if otvoreno else "false"}">'
+            f'<span aria-hidden="true">{strelica}</span> '
+            f'{_oznaka_vrste(v, lang)} ({broj})</a>'
+            + (popis_html if otvoreno else "") + "</div>")
 
 
 def _popis_vrsta_html(lang, vrste, odabrana, popis):

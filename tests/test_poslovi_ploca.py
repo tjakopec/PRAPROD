@@ -222,8 +222,9 @@ def test_vrste_hide_show_zatvoreno_zadano():
                         ("en", "Jobs by kind")):
         html = pp.panel(lang, vrste, [])
         assert popis in html
-        assert html.count('<details class="vrsta-poslovi"') == 2
-        assert "vrsta-poslovi\" id=\"poslovi-pobiranje\" open" not in html
+        assert html.count('<div class="vrsta-poslovi"') == 2
+        assert '<details class="vrsta-poslovi"' not in html
+        assert 'class="vrsta-poslovi-red" href="/?poslovi_vrsta=pobiranje#poslovi-pobiranje" aria-expanded="false"' in html
         assert "/?poslovi_vrsta=pobiranje#poslovi-pobiranje" in html
         assert "/?poslovi_vrsta=embedding#poslovi-embedding" in html
 
@@ -284,3 +285,32 @@ def test_popis_vrsta_samo_vise_od_nula():
                          ("en", "No jobs of this kind.")):
         html = pp.panel(lang, nula, [])
         assert poruka in html and 'class="vrsta-poslovi"' not in html
+
+
+def test_hide_show_cijeli_redak_otvara_detalje():
+    # ADR 0110: klik bilo gdje na redak vrste otvara popis (cijeli
+    # redak je poveznica), nema praznog <details>; posao ima
+    # klikabilan summary s detaljima.
+    vrste = [{"kljuc": "pobiranje", "ceka": 0, "radi": 27,
+              "tempo_sat": 60, "procjena_sati": 0.5}]
+    for lang in ("hr", "en"):
+        html = pp.panel(lang, vrste, [])
+        assert '<details class="vrsta-poslovi"' not in html
+        assert ('<a class="vrsta-poslovi-red" '
+                'href="/?poslovi_vrsta=pobiranje#poslovi-pobiranje" '
+                'aria-expanded="false">') in html
+        otvoreno = pp.panel(
+            lang, vrste, [], par={"poslovi_vrsta": "pobiranje"},
+            popis=pp._popis_poslova_html(lang, "pobiranje", 1, [{
+                "id": 1, "pobiranje": "Top 100", "domena": "domena.hr",
+                "status": "running", "pocetak": "2027-01-01 08:00:00+01",
+                "trajanje_s": 60, "greska": "", "pokusaji": 1,
+                "dodatno": ""}], 1))
+        assert 'aria-expanded="true"' in otvoreno
+        assert '<details class="posao"><summary>' in otvoreno
+        assert "domena.hr" in otvoreno
+    korijen = os.path.join(os.path.dirname(__file__), "..")
+    css = open(os.path.join(
+        korijen, "tvrdnje/static/praprod.css")).read()
+    assert ".vrsta-poslovi-red{display:block;cursor:pointer" in css
+    assert "details.posao>summary{cursor:pointer" in css
