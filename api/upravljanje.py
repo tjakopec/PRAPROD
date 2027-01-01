@@ -416,12 +416,32 @@ def update_wave(conn, wave_id, name=None, levels=None, description=None,
     return {"id": wave_id, "izmijenjeno": izmijenjeno}
 
 
+NAPOMENA_PREKINUTA = "Obrada domene prekinuta od strane čovjeka."
+
+
 def set_wave_status(conn, wave_id, status, actor="sustav"):
-    """Pokretanje/pauza/završetak vala. Pauza vala zaustavlja i poslove u tijeku
-    (worker provjerava status prije svake stranice) i vraća ih u paused."""
+    """Pokretanje/pauza/završetak pobiranja (ADR 0114).
+
+    Pauza zaustavlja sve vrste poslova (workeri provjeravaju status
+    pobiranja). Završi je moguće samo na pauziranom pobiranju: čovjek
+    prvo pauzira, pa odluči završiti. Završetak svim neodrađenim
+    domenama (queued/running/paused) stavlja datum završetka, status
+    cancelled i napomenu da je obrada domene prekinuta od strane
+    čovjeka; nije greška i ne ponavlja se (ADR 0105)."""
     if status not in STATUSI_VALA:
         raise ValueError(f"nepoznat status vala: {status}")
+    prekinuto = 0
     with conn.cursor() as cur:
+        if status == "done":
+            cur.execute("SELECT status FROM crawling WHERE id = %s",
+                        (wave_id,))
+            red = cur.fetchone()
+            if not red:
+                raise ValueError(f"pobiranje {wave_id} ne postoji")
+            if red[0] != "paused":
+                raise ValueError(
+                    "Završi je moguće samo na pauziranom pobiranju "
+                    f"(trenutačni status: {red[0]}); prvo pauzirajte.")
         cur.execute(
             "UPDATE crawling SET status = %s, is_active = %s, "
             "enddate = CASE WHEN %s = 'done' THEN CURRENT_TIMESTAMP "
@@ -436,9 +456,23 @@ def set_wave_status(conn, wave_id, status, actor="sustav"):
                 "UPDATE crawling_domain SET status = 'queued', locked_by = NULL, "
                 "locked_at = NULL WHERE crawling_id = %s AND status = 'paused'",
                 (wave_id,))
-        _log(cur, actor, f"status:{status}", "crawling", wave_id)
+        if status == "done":
+            cur.execute(
+                "UPDATE crawling_domain SET status = 'cancelled', "
+                "enddate = CURRENT_TIMESTAMP, locked_by = NULL, "
+                "locked_at = NULL, remarks = CASE "
+                "WHEN remarks IS NULL OR remarks = '' THEN %s "
+                "WHEN remarks LIKE '%%' || %s || '%%' THEN remarks "
+                "ELSE remarks || ' | ' || %s END "
+                "WHERE crawling_id = %s "
+                "AND status IN ('queued', 'running', 'paused')",
+                (NAPOMENA_PREKINUTA, NAPOMENA_PREKINUTA,
+                 NAPOMENA_PREKINUTA, wave_id))
+            prekinuto = cur.rowcount
+        _log(cur, actor, f"status:{status}", "crawling", wave_id,
+             {"prekinuto_domena": prekinuto} if status == "done" else None)
     conn.commit()
-    return {"id": wave_id, "status": status}
+    return {"id": wave_id, "status": status, "prekinuto_domena": prekinuto}
 
 
 # Preostali poslovi i datum zadnjeg posla po vrsti (ADR 0044, 0105).

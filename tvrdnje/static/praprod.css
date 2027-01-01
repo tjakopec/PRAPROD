@@ -260,6 +260,11 @@ gap:1rem;border-bottom:2px solid #cc2229;padding-bottom:.6rem;margin-bottom:.6re
 .karta-modal-zaglavlje h2{margin:0;font-size:1.4rem}
 .karta-modal-popis{list-style:none;margin:0;padding:0}
 .karta-modal-popis li{padding:.35rem 0;border-top:1px solid #e8e9ea}
+.gumb-onemogucen{cursor:not-allowed}
+.zavrsi-modal{border:0;border-radius:14px;max-width:560px;width:calc(100% - 2rem);
+padding:1.2rem 1.4rem;box-shadow:0 12px 40px rgba(0,0,0,.3)}
+.zavrsi-modal::backdrop{background:rgba(38,40,42,.55)}
+.zavrsi-modal h2{margin:0 0 .6rem;font-size:1.4rem}
 
 /* Javni dio (ADR 0068): hero, KPI s kontekstom, sekcije, metodologija */
 .javni-sadrzaj{max-width:1280px}

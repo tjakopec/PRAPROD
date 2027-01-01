@@ -229,6 +229,24 @@ PRIJEVODI = {
     "pokreni": {"hr": "Pokreni", "en": "Start"},
     "pauziraj": {"hr": "Pauziraj", "en": "Pause"},
     "zavrsi": {"hr": "Završi", "en": "Finish"},
+    "zavrsi_samo_pauzirano": {
+        "hr": "Završi je moguće samo na pauziranom pobiranju; prvo pauzirajte.",
+        "en": "Finish is possible only on a paused crawling; pause it first."},
+    "zavrsi_potvrda_naslov": {"hr": "Završiti pobiranje?",
+                              "en": "Finish the crawling?"},
+    "zavrsi_potvrda_tekst": {
+        "hr": "Pobiranje je pauzirano i svi poslovi stoje. Završetkom "
+              "neodrađene domene ({broj}) dobivaju datum završetka i "
+              "napomenu da je obrada domene prekinuta od strane čovjeka. "
+              "To se ne može poništiti; nova provjera ide s novim pobiranjem.",
+        "en": "The crawling is paused and all jobs are stopped. On "
+              "finishing, unfinished domains ({broj}) get an end date "
+              "and a note that domain processing was interrupted by a "
+              "human. This cannot be undone; a new check comes with a "
+              "new crawling."},
+    "domena_prekinuta_covjek": {
+        "hr": "Obrada domene prekinuta od strane čovjeka.",
+        "en": "Domain processing interrupted by a human."},
     "novi_nacrt": {"hr": "Novi nacrt", "en": "New draft"},
     "obrisi_domenu": {"hr": "Obriši domenu", "en": "Delete domain"},
     "poslovi": {"hr": "Poslovi", "en": "Jobs"},

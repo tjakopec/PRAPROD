@@ -184,6 +184,39 @@ def _gumb_status(pobiranje, status, oznaka, povratak, lang):
             f'<button type="submit">{e(oznaka)}</button></form>')
 
 
+def _gumb_zavrsi(pobiranje, lang, povratak):
+    """Završi (ADR 0114): omogućeno samo na pauziranom pobiranju,
+    inače vidljiv ali onemogućen gumb. Klik na pauziranom otvara
+    modalni panel potvrde s brojem neodrađenih domena."""
+    if pobiranje["status"] != "paused":
+        return (f'<button type="submit" disabled class="gumb-onemogucen" '
+                f'title="{e(i18n.t("zavrsi_samo_pauzirano", lang))}">'
+                f'{e(i18n.t("zavrsi", lang))}</button>')
+    modal_id = f'zavrsi-modal-{pobiranje["id"]}'
+    neodradene = pobiranje.get("neodradene")
+    if neodradene is None:
+        neodradene = (pobiranje.get("u_redu") or 0) + \
+            (pobiranje.get("u_tijeku") or 0)
+    tekst = i18n.t("zavrsi_potvrda_tekst", lang).format(
+        broj=broj(neodradene, lang))
+    return (
+        f'<button type="button" '
+        f'onclick="document.getElementById(\'{modal_id}\').showModal()">'
+        f'{e(i18n.t("zavrsi", lang))}</button>'
+        f'<dialog id="{modal_id}" class="zavrsi-modal">'
+        f'<h2>{e(i18n.t("zavrsi_potvrda_naslov", lang))}</h2>'
+        f'<p>{e(tekst)}</p>'
+        f'<form method="post" action="/upravljanje/val-status" '
+        f'style="display:inline">'
+        f'<input type="hidden" name="id" value="{pobiranje["id"]}">'
+        f'<input type="hidden" name="status" value="done">'
+        f'<input type="hidden" name="povratak" value="{e(povratak)}">'
+        f'<button type="submit">{e(i18n.t("zavrsi", lang))}</button></form> '
+        f'<form method="dialog" style="display:inline">'
+        f'<button type="submit">{e(i18n.t("odustani", lang))}</button>'
+        f'</form></dialog>')
+
+
 def akcije_pobiranja(pobiranje, lang, povratak):
     """Upravljanje pobiranjem (prije program Valovi, ADR 0017)."""
     dijelovi = []
@@ -197,8 +230,7 @@ def akcije_pobiranja(pobiranje, lang, povratak):
         dijelovi.append(_gumb_status(pobiranje, "paused",
                                      i18n.t("pauziraj", lang), povratak, lang))
     if pobiranje["status"] != "done":
-        dijelovi.append(_gumb_status(pobiranje, "done",
-                                     i18n.t("zavrsi", lang), povratak, lang))
+        dijelovi.append(_gumb_zavrsi(pobiranje, lang, povratak))
     # Novi nacrt desno od Završi (ADR 0106): kopija u nacrtu.
     dijelovi.append(
         f'<form method="post" action="/upravljanje/val-novi-nacrt" '
@@ -1122,7 +1154,9 @@ def _panel_statistike_domene(domena, lang):
             ("podaci_pocetak", domena.get("startdate")),
             ("podaci_kraj", domena.get("enddate")),
             ("stat_zadnja_greska", domena.get("last_error")),
-            ("stat_napomene", domena.get("remarks")),
+            ("stat_napomene", (domena.get("remarks") or "").replace(
+                upravljanje_api.NAPOMENA_PREKINUTA,
+                i18n.t("domena_prekinuta_covjek", lang)) or None),
             ("stat_tip_domene", domena.get("domain_type")),
             ("stat_tld", domena.get("tld")),
             ("stat_poddomena", domena.get("is_subdomain")),

@@ -49,6 +49,10 @@ stručnjaka ostaju u sustavu.
   početne domene postojećeg pobiranja u novo pobiranje u statusu nacrt
   (naslov „Kopija …“); podaci samog pobiranja ne kopiraju se, a u nacrtu
   se svaka početna domena može obrisati.
+- **Završi** je moguće samo na pauziranom pobiranju (gumb je inače
+  onemogućen, potvrda modalnim panelom); neodrađene domene tada
+  dobivaju datum završetka i napomenu da je obrada domene
+  prekinuta od strane čovjeka.
 - Pauza vrijedi za sve vrste poslova. Red poslova je FIFO: novo pobiranje
   ide na kraj reda, a pauzirano starije pobiranje ne blokira novije.
 - **Bez ponovnih pokušaja**: ako nešto ne uspije, ishod i razlog zapišu se

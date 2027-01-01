@@ -206,3 +206,9 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   grupirane .hr domena / ostale po vršnoj domeni s brojem po
   grupi, klikabilne; duplikati jednom uz broj pojavljivanja
   (`page_link.occurrences`, crawler bilježi svaku poveznicu).
+- **Završi samo pauzirano** (ADR 0114): akcija Završi omogućena je
+  samo na pauziranom pobiranju (gumb inače vidljiv ali onemogućen,
+  backend odbija); klik otvara modalnu potvrdu s brojem neodrađenih
+  domena. Završetak neodrađenim domenama stavlja datum završetka,
+  status `cancelled` i napomenu da je obrada domene prekinuta od
+  strane čovjeka (hr/en prikaz), bez ponovnog pokušaja.

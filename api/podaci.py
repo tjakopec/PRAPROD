@@ -111,7 +111,9 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         "count(DISTINCT cd.id) FILTER (WHERE cd.status='done') AS gotove, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.status='queued') AS u_redu, "
         "count(DISTINCT cd.id) FILTER (WHERE cd.status='running') AS u_tijeku, "
-        "count(DISTINCT cd.id) FILTER (WHERE cd.status='failed') AS pale "
+        "count(DISTINCT cd.id) FILTER (WHERE cd.status='failed') AS pale, "
+        "count(DISTINCT cd.id) FILTER (WHERE cd.status IN "
+        "('queued','running','paused')) AS neodradene "
         "FROM crawling c LEFT JOIN crawling_domain cd ON cd.crawling_id = c.id "
         f"WHERE {' AND '.join(uvjeti)} GROUP BY c.id ORDER BY c.startdate DESC, c.id DESC")
     rez = _popis(conn, sql, parametri, page, per_page,
@@ -296,7 +298,10 @@ def get_crawling(conn, crawling_id):
                   "job_semantics, job_security_privacy, job_link_graph, "
                   "job_port_scan, job_browser_security, screenshot_scope, "
                   "lighthouse_scope, w3c_scope, browser_security_scope, "
-                  "startdate, enddate FROM crawling WHERE id = %s",
+                  "startdate, enddate, (SELECT count(*) FROM crawling_domain cd "
+                  "WHERE cd.crawling_id = crawling.id AND cd.status IN "
+                  "('queued','running','paused')) AS neodradene "
+                  "FROM crawling WHERE id = %s",
                   (crawling_id,))
 
 
