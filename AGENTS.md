@@ -212,3 +212,13 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   domena. Završetak neodrađenim domenama stavlja datum završetka,
   status `cancelled` i napomenu da je obrada domene prekinuta od
   strane čovjeka (hr/en prikaz), bez ponovnog pokušaja.
+
+- **URLhaus lokalni popis** (ADR 0115): Sigurnost preglednika
+  stranicu provjerava i lokalno nad URLhaus popisom
+  zlonamjernih URL-ova (abuse.ch) — otvorena alternativa
+  Google usluzi bez kvote po upitu. Popis se dohvaća u okviru
+  pobiranja s uključenom vrstom, najviše svakih 5 minuta, i
+  čuva lokalno; Auth-Key samo u okruženju na poslužitelju
+  (`URLHAUS_AUTH_KEY`), bez ključa provjera se ne radi i to
+  se bilježi uz zapis. Točan URL/host, samo online zapisi,
+  nalaz + flag na domeni, potvrda voditelja, javno agregati.

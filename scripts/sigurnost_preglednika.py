@@ -6,9 +6,14 @@ biti na početnoj stranici. Stranica se otvara pravim
 preglednikom (Google Chrome kad je instaliran, inače Chromium
 iz Playwright instalacije) i prepoznaje se crvena Safe
 Browsing obavijest o opasnoj stranici — isti mehanizam kojim
-je vlasnik ručno nalazio domene s virusom. Uz to, kad je u
-okruženju SAFE_BROWSING_API_KEY, provjerava se Safe Browsing
-Lookup API. Nalaz se označava na stranici, domena dobiva flag
+je vlasnik ručno nalazio domene s virusom. Uz to se stranica
+provjerava lokalno nad URLhaus popisom zlonamjernih URL-ova
+(abuse.ch, ADR 0115): popis se dohvaća u okviru pobiranja s
+uključenom vrstom, najviše svakih 5 minuta, i čuva lokalno;
+za dohvat treba besplatan Auth-Key u okruženju
+(URLHAUS_AUTH_KEY). Kad je u okruženju SAFE_BROWSING_API_KEY,
+provjerava se i Safe Browsing Lookup API. Nalaz se označava
+na stranici, domena dobiva flag
 browser_security_flag, snimka dokaza čuva se samo za stranice
 s nalazom. Nalaz potvrđuje voditelj prije javnog
 objavljivanja; javno samo naziv virusa i agregati.
@@ -20,16 +25,22 @@ FIFO po pobiranju. Sadržaj se ne preuzima izvan preglednika;
 preuzimanja u pregledniku odbijaju se.
 
 Pokretanje: python scripts/sigurnost_preglednika.py --trajni
-Okruženje: DATABASE_URL, SAFE_BROWSING_API_KEY (opcionalno),
-PRAPROD_CHROME (putanja do Chromea), SNIMKE_DIR.
+Okruženje: DATABASE_URL, URLHAUS_AUTH_KEY (besplatan ključ s
+auth.abuse.ch; bez njega URLhaus provjera se ne radi i to se
+bilježi uz zapis), SAFE_BROWSING_API_KEY (opcionalno),
+PRAPROD_CHROME (putanja do Chromea), SNIMKE_DIR,
+URLHAUS_DIR (lokalni popis, zadano /opt/praprod/urlhaus).
 """
 import argparse
+import csv
 import hashlib
+import io
 import json
 import os
 import shutil
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..",
@@ -149,6 +160,134 @@ def safe_browsing_api(url, kljuc=None, otvori=None):
     return None
 
 
+# URLhaus (abuse.ch) lokalni popis zlonamjernih URL-ova
+# (ADR 0115): otvorena alternativa Google usluzi, bez kvote po
+# upitu jer se provjera radi lokalno. Popis se obnavlja
+# najviše svakih 5 minuta i samo u okviru pobiranja s
+# uključenom vrstom (bez samostalnih poslova, ADR 0105).
+URLHAUS_URL = os.environ.get(
+    "URLHAUS_CSV_URL",
+    "https://urlhaus.abuse.ch/downloads/csv_recent/")
+URLHAUS_DIR = os.environ.get("URLHAUS_DIR", "/opt/praprod/urlhaus")
+URLHAUS_OSVJEZI_S = 300
+
+# URLhaus vrste prijetnji -> šifrarnik; nepoznata vrsta
+# upisuje se sama kao „čeka opis“.
+URLHAUS_VRSTE = {
+    "malware_download": "malware",
+    "malware": "malware",
+}
+
+
+def _normaliziraj_url(url):
+    """URL bez sheme/www/završne kose crte, host malim slovima."""
+    dijelovi = urllib.parse.urlsplit(
+        url if "//" in (url or "") else "//" + (url or ""))
+    host = (dijelovi.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    put = dijelovi.path.rstrip("/")
+    upit = f"?{dijelovi.query}" if dijelovi.query else ""
+    return host, f"{host}{put}{upit}"
+
+
+def parsiraj_urlhaus_csv(tekst):
+    """CSV popis -> (po_urlu, po_hostu) rječnici nalaza.
+
+    Stupci: id,dateadded,url,url_status,last_online,threat,
+    tags,urlhaus_link,reporter. Samo aktivni (online) zapisi;
+    tags zna nositi naziv obitelji zlonamjernog softvera."""
+    po_urlu, po_hostu = {}, {}
+    redovi = [r for r in (tekst or "").splitlines()
+              if r.strip() and not r.startswith("#")]
+    for red in csv.reader(io.StringIO("\n".join(redovi))):
+        if len(red) < 7:
+            continue
+        url, status, threat, tags = \
+            red[2].strip(), red[3].strip(), red[5].strip(), \
+            red[6].strip()
+        if status and status != "online":
+            continue
+        host, norm = _normaliziraj_url(url)
+        if not host:
+            continue
+        nalaz = {"vrsta": URLHAUS_VRSTE.get(threat, threat
+                                            or "malware"),
+                 "naziv": tags.split(",")[0].strip() or None,
+                 "url": url}
+        po_urlu.setdefault(norm, nalaz)
+        po_hostu.setdefault(host, nalaz)
+    return po_urlu, po_hostu
+
+
+def dohvati_urlhaus(kljuc=None, otvori=None):
+    """Dohvati CSV popis; bez ključa vraća None (popis se od
+    listopada 2026. ne daje bez besplatnog Auth-Keya)."""
+    kljuc = kljuc or os.environ.get("URLHAUS_AUTH_KEY")
+    if not kljuc:
+        return None
+    zahtjev = urllib.request.Request(
+        URLHAUS_URL, headers={"Auth-Key": kljuc,
+                              "User-Agent": USER_AGENT})
+    otvori = otvori or urllib.request.urlopen
+    with otvori(zahtjev, timeout=60) as odgovor:
+        return odgovor.read().decode("utf-8", "replace")
+
+
+def urlhaus_popis(sada=None, dohvati=None, direktorij=None):
+    """Lokalni popis, osvježen najviše svakih 5 minuta.
+
+    Vraća (po_urlu, po_hostu, napomena). Bez ključa i bez
+    lokalnog popisa napomena kaže da provjera nije rađena;
+    greška dohvata uz postojeći lokalni popis koristi stari
+    popis, bez popisa diže iznimku (završna greška posla,
+    ADR 0105)."""
+    sada = time.time() if sada is None else sada
+    direktorij = direktorij or URLHAUS_DIR
+    putanja = os.path.join(direktorij, "recent.csv")
+    starost = None
+    if os.path.exists(putanja):
+        starost = sada - os.path.getmtime(putanja)
+    if starost is None or starost >= URLHAUS_OSVJEZI_S:
+        try:
+            tekst = (dohvati or dohvati_urlhaus)()
+        except Exception:
+            if starost is None:
+                raise
+            tekst = None  # stari lokalni popis i dalje vrijedi
+        if tekst:
+            os.makedirs(direktorij, exist_ok=True)
+            privremena = putanja + ".tmp"
+            with open(privremena, "w", encoding="utf-8") as f:
+                f.write(tekst)
+            os.replace(privremena, putanja)
+            starost = 0
+        elif starost is None:
+            return {}, {}, "URLhaus: ključ nije postavljen, " \
+                           "provjera nije rađena"
+    with open(putanja, encoding="utf-8", errors="replace") as f:
+        po_urlu, po_hostu = parsiraj_urlhaus_csv(f.read())
+    return po_urlu, po_hostu, None
+
+
+def urlhaus_provjera(url, popis):
+    """Stranica u popisu -> (vrsta, dokaz, naziv) ili None.
+
+    Točan URL jači je dokaz od samog hosta; host na popisu
+    označava domenu za voditeljevu potvrdu."""
+    po_urlu, po_hostu, _ = popis
+    host, norm = _normaliziraj_url(url)
+    if norm in po_urlu:
+        n = po_urlu[norm]
+        return n["vrsta"], f"URLhaus: točan URL {n['url']}", \
+            n["naziv"]
+    if host in po_hostu:
+        n = po_hostu[host]
+        return n["vrsta"], \
+            f"URLhaus: host na popisu ({n['url']})", n["naziv"]
+    return None
+
+
 def mete(conn, limit=0):
     """Stranice pobiranja s uključenom Sigurnošću preglednika
     koje još nisu provjerene; FIFO po pobiranju (ADR 0072).
@@ -189,7 +328,7 @@ def _tip_id(conn, code):
 
 def zapisi(conn, meta, status, vrsta=None, metoda=None,
            dokaz=None, snimka=None, snimka_hash=None,
-           greska=None):
+           greska=None, naziv=None):
     tip_id = _tip_id(conn, vrsta) if vrsta else None
     conn.execute(
         """INSERT INTO page_browser_security
@@ -208,8 +347,8 @@ def zapisi(conn, meta, status, vrsta=None, metoda=None,
             error = EXCLUDED.error,
             checked_at = CURRENT_TIMESTAMP""",
         (meta["page_id"], meta["crawling_domain_id"], status,
-         tip_id, vrsta, metoda, dokaz, snimka, snimka_hash,
-         greska))
+         tip_id, naziv or vrsta, metoda, dokaz, snimka,
+         snimka_hash, greska))
     if status == "nalaz":
         # Flag na domeni za brzu statistiku (odluka vlasnika).
         conn.execute(
@@ -218,10 +357,11 @@ def zapisi(conn, meta, status, vrsta=None, metoda=None,
             (meta["crawling_domain_id"],))
 
 
-def provjeri_stranicu(stranica, url):
+def provjeri_stranicu(stranica, url, snimka_uvijek=False):
     """Otvori stranicu preglednikom -> (vrsta, dokaz, snimka).
 
-    Snimka (bytes) radi se samo kad je nalaz prepoznat."""
+    Snimka (bytes) radi se samo kad je nalaz prepoznat ili
+    kad je stranica već na URLhaus popisu (dokaz nalaza)."""
     try:
         stranica.goto(url, timeout=TIMEOUT_MS,
                       wait_until="domcontentloaded")
@@ -236,7 +376,7 @@ def provjeri_stranicu(stranica, url):
         tekst = ""
     vrsta, dokaz = prepoznaj_obavijest(tekst, stranica.url)
     snimka = None
-    if vrsta:
+    if vrsta or snimka_uvijek:
         try:
             snimka = stranica.screenshot(type="jpeg", quality=80)
         except Exception:
@@ -244,7 +384,8 @@ def provjeri_stranicu(stranica, url):
     return vrsta, dokaz, snimka
 
 
-def obradi_batch(limit=20, provjeri=None, api_provjera=None):
+def obradi_batch(limit=20, provjeri=None, api_provjera=None,
+                 popis=None):
     import psycopg
     from psycopg.rows import dict_row
     obradjeno = 0
@@ -252,6 +393,20 @@ def obradi_batch(limit=20, provjeri=None, api_provjera=None):
         redovi = mete(conn, limit)
         if not redovi:
             return 0
+        # URLhaus popis dohvaća se jednom po batchu, u okviru
+        # pobiranja (ADR 0115); greška dohvata bez lokalnog
+        # popisa završna je greška ovih stranica (ADR 0105).
+        if popis is None:
+            try:
+                popis = urlhaus_popis()
+            except Exception as e:
+                for meta in redovi:
+                    zapisi(conn, meta, "greska",
+                           greska=f"URLhaus popis nedostupan: "
+                                  f"{e}"[:500])
+                    obradjeno += 1
+                conn.commit()
+                return obradjeno
         preglednik = kontekst = pw = None
         if provjeri is None:
             if os.path.isdir("/opt/praprod/ms-playwright"):
@@ -292,6 +447,8 @@ def obradi_batch(limit=20, provjeri=None, api_provjera=None):
                     time.sleep(cekanje)
                 zadnji_host[host] = time.time()
                 try:
+                    pogodak = urlhaus_provjera(meta["url"],
+                                               popis)
                     if provjeri is not None:
                         vrsta, dokaz, snimka = provjeri(meta)
                         metoda = "test"
@@ -300,10 +457,15 @@ def obradi_batch(limit=20, provjeri=None, api_provjera=None):
                         try:
                             vrsta, dokaz, snimka = \
                                 provjeri_stranicu(
-                                    stranica, meta["url"])
+                                    stranica, meta["url"],
+                                    snimka_uvijek=bool(pogodak))
                         finally:
                             stranica.close()
                         metoda = metoda_preglednika
+                    naziv = None
+                    if not vrsta and pogodak:
+                        vrsta, dokaz, naziv = pogodak
+                        metoda = "urlhaus"
                     if not vrsta:
                         api_vrsta = (api_provjera
                                      or safe_browsing_api)(
@@ -325,11 +487,13 @@ def obradi_batch(limit=20, provjeri=None, api_provjera=None):
                             hash_ = hashlib.sha256(
                                 snimka).hexdigest()
                         zapisi(conn, meta, "nalaz", vrsta,
-                               metoda, dokaz, rel, hash_)
+                               metoda, dokaz, rel, hash_,
+                               naziv=naziv)
                         print(f"NALAZ {vrsta} {meta['url']}",
                               flush=True)
                     else:
-                        zapisi(conn, meta, "ok", metoda=metoda)
+                        zapisi(conn, meta, "ok", metoda=metoda,
+                               dokaz=popis[2])
                     obradjeno += 1
                 except Exception as e:
                     # Završna greška ovog pobiranja (ADR 0105).

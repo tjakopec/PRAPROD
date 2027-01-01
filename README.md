@@ -95,7 +95,7 @@ prema potrebi i trošku.
 | Sigurnost i privatnost | Pasivna analiza zaglavlja, kolačića i trećih usluga |
 | Graf poveznica | Bridovi domena → host, top izvori i ciljevi poveznica |
 | Skeniranje portova | Otvoreni TCP/UDP portovi poslužitelja, šifrarnik portova |
-| Sigurnost preglednika | Crvena Safe Browsing obavijest (virus) u pravom pregledniku, opseg naslovnice/sve |
+| Sigurnost preglednika | Crvena Safe Browsing obavijest (virus) u pravom pregledniku + URLhaus lokalni popis, opseg naslovnice/sve |
 
 ### Pobiranje
 
@@ -161,8 +161,10 @@ prema potrebi i trošku.
   domene, javno samo agregati bez naziva domena i IP adresa.
 - **Sigurnost preglednika** (zadano isključeno): stranice se otvaraju
   pravim preglednikom (Chrome/Chromium) i prepoznaje se crvena Safe
-  Browsing obavijest o opasnoj stranici (virus), opseg naslovnice ili
-  sve stranice; nalaz se označava na stranici, domena dobiva flag,
+  Browsing obavijest o opasnoj stranici (virus) i provjerava se
+  lokalno nad URLhaus popisom zlonamjernih URL-ova (abuse.ch, bez
+  kvote po upitu), opseg naslovnice ili sve stranice; nalaz se
+  označava na stranici, domena dobiva flag,
   snimka dokaza čuva se samo za nalaz, voditelj potvrđuje nalaz prije
   javnog objavljivanja, javno samo naziv virusa i agregati.
 - **Statistika domene**: HTTP telemetrija, DNS/WHOIS, IP adrese,
