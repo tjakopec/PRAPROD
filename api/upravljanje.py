@@ -334,6 +334,26 @@ def _status_pobiranja(cur, wave_id):
     return red[0]
 
 
+
+def _nadopuni_red_stranica(cur, wave_id):
+    """Proširenje opsega/vrste u uređivanju nadopunjava page_job red
+    za već pobrane stranice u opsegu (ADR 0118); trigger stvara
+    poslove samo za nove stranice u opsegu."""
+    cur.execute(
+        "INSERT INTO page_job(kind, page_id, crawling_id) "
+        "SELECT k, p.id, cd.crawling_id FROM page p "
+        "JOIN crawling_domain cd ON cd.id = p.crawling_domain_id "
+        "JOIN crawling c ON c.id = cd.crawling_id "
+        "CROSS JOIN unnest(ARRAY['snimke','lighthouse']) k "
+        "WHERE cd.crawling_id = %s AND p.status_code = 200 "
+        "AND p.robots_allowed AND CASE k "
+        "WHEN 'snimke' THEN c.job_screenshots "
+        "AND (c.screenshot_scope = 'sve' OR p.level = 1) "
+        "ELSE c.job_lighthouse "
+        "AND (c.lighthouse_scope = 'sve' OR p.level = 1) END "
+        "ON CONFLICT (kind, page_id) DO NOTHING", (wave_id,))
+
+
 def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
                   lighthouse_opseg="naslovnice", w3c_opseg="naslovnice",
                   preglednik_opseg="naslovnice", actor="sustav"):
@@ -352,6 +372,7 @@ def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
              normaliziraj_opseg(lighthouse_opseg),
              normaliziraj_opseg(w3c_opseg),
              normaliziraj_opseg(preglednik_opseg), wave_id))
+        _nadopuni_red_stranica(cur, wave_id)
         _log(cur, actor, "vrste_poslova", "crawling", wave_id,
              {"vrste": vrste})
         izmijenjeno = cur.rowcount
@@ -386,6 +407,7 @@ def uredi_wave(conn, wave_id, name, levels, description, vrste,
              normaliziraj_opseg(lighthouse_opseg),
              normaliziraj_opseg(w3c_opseg),
              normaliziraj_opseg(preglednik_opseg), wave_id))
+        _nadopuni_red_stranica(cur, wave_id)
         _log(cur, actor, "uredi", "crawling", wave_id,
              {"name": name, "razine": levels, "vrste": vrste, "niti": niti})
         izmijenjeno = cur.rowcount

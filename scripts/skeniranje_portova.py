@@ -23,6 +23,7 @@ Pokretanje: python scripts/skeniranje_portova.py --trajni
 Okruženje: DATABASE_URL, PRAPROD_NMAP (putanja do nmapa).
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import os
 import shutil
@@ -40,10 +41,21 @@ NMAP = os.environ.get("PRAPROD_NMAP") or shutil.which("nmap") or "nmap"
 TIMEOUT_S = int(os.environ.get("PRAPROD_PORT_SCAN_TIMEOUT_S", "21600"))
 
 
-def nmap_naredba(ip):
-    """Polite nmap naredba za svih 65535 TCP i UDP portova."""
+def nmap_naredba(ip, protokol=None):
+    """Polite nmap naredba za svih 65535 portova protokola.
+
+    TCP i UDP skeniraju se odvojeno (ADR 0118): TCP završi brzo i
+    rezultat se zapiše odmah, UDP na filtriranom hostu traje dugo
+    pa ne smije držati TCP rezultat nevidljivim satima.
+    """
+    if protokol == "udp":
+        zastavice, portovi = ["-sU"], "U:1-65535"
+    elif protokol == "tcp":
+        zastavice, portovi = ["-sS"], "T:1-65535"
+    else:
+        zastavice, portovi = ["-sS", "-sU"], "T:1-65535,U:1-65535"
     naredba = [NMAP, "-T2", "-Pn", "-n", "--reason",
-               "-sS", "-sU", "-p", "T:1-65535,U:1-65535",
+               *zastavice, "-p", portovi,
                "--max-retries", "1", "-oX", "-"]
     if ":" in str(ip):
         naredba.insert(1, "-6")
@@ -285,19 +297,57 @@ def _kopiraj_s_istog_ip(conn, meta, ip):
     return True
 
 
-def skeniraj_ip(ip, pokreni=None):
-    """Pokreni nmap i parsiraj XML; vraća rezultat parsiranja."""
-    pokreni = pokreni or subprocess.run
-    pocetak = time.time()
-    proces = pokreni(nmap_naredba(ip), capture_output=True, text=True,
+def _skeniraj_protokol(ip, protokol, pokreni):
+    proces = pokreni(nmap_naredba(ip, protokol),
+                     capture_output=True, text=True,
                      timeout=TIMEOUT_S)
     if proces.returncode not in (0, 1) or not proces.stdout.strip():
         raise RuntimeError(
-            f"nmap izlaz {proces.returncode}: "
+            f"nmap {protokol} izlaz {proces.returncode}: "
             f"{(proces.stderr or '').strip()[:400]}")
-    rezultat = parsiraj_nmap_xml(proces.stdout)
-    rezultat["duration_s"] = round(time.time() - pocetak, 2)
-    return rezultat
+    return parsiraj_nmap_xml(proces.stdout)
+
+
+def skeniraj_ip(ip, pokreni=None, nakon_tcp=None):
+    """TCP pa UDP, svaki svih 65535 portova polite tempom.
+
+    nakon_tcp(rezultat) poziva se čim TCP završi, da se otvoreni
+    TCP portovi zapišu prije dugog UDP dijela (ADR 0118).
+    """
+    pokreni = pokreni or subprocess.run
+    pocetak = time.time()
+    tcp = _skeniraj_protokol(ip, "tcp", pokreni)
+    if nakon_tcp:
+        nakon_tcp(tcp)
+    udp = _skeniraj_protokol(ip, "udp", pokreni)
+    sazetak = {k: tcp["sazetak"].get(k, 0) + udp["sazetak"].get(k, 0)
+               for k in set(tcp["sazetak"]) | set(udp["sazetak"])}
+    biljeske = [b for b in (tcp.get("note"), udp.get("note")) if b]
+    return {"otvoreni": tcp["otvoreni"] + udp["otvoreni"],
+            "sazetak": sazetak,
+            "host_status": tcp["host_status"] or udp["host_status"],
+            "note": "; ".join(biljeske) or None,
+            "duration_s": round(time.time() - pocetak, 2)}
+
+
+def _zapisi_otvorene(conn, cd_id, otvoreni):
+    conn.execute("DELETE FROM domain_open_port "
+                 "WHERE crawling_domain_id = %s", (cd_id,))
+    for o in otvoreni:
+        tip_id = _port_type_id(conn, o["protocol"], o["port"],
+                               o["service"])
+        conn.execute(
+            """INSERT INTO domain_open_port
+               (crawling_domain_id, port_type_id, protocol,
+                port_number, state, service, evidence)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (crawling_domain_id, protocol, port_number)
+               DO UPDATE SET state = EXCLUDED.state,
+                   service = EXCLUDED.service,
+                   evidence = EXCLUDED.evidence,
+                   detected_at = CURRENT_TIMESTAMP""",
+            (cd_id, tip_id, o["protocol"], o["port"], o["state"],
+             o["service"], o["evidence"]))
 
 
 def obradi_domenu(conn, meta, skeniraj=None):
@@ -321,24 +371,21 @@ def obradi_domenu(conn, meta, skeniraj=None):
             started_at = CURRENT_TIMESTAMP, finished_at = NULL""",
         (cd_id, ip, "nmap -T2 -sS -sU -p T:1-65535,U:1-65535"))
     conn.commit()
-    rezultat = (skeniraj or skeniraj_ip)(ip)
-    conn.execute("DELETE FROM domain_open_port "
-                 "WHERE crawling_domain_id = %s", (cd_id,))
-    for o in rezultat["otvoreni"]:
-        tip_id = _port_type_id(conn, o["protocol"], o["port"],
-                               o["service"])
+
+    def nakon_tcp(tcp):
+        # TCP rezultat vidljiv odmah, dok UDP još traje (ADR 0118).
+        _zapisi_otvorene(conn, cd_id, tcp["otvoreni"])
         conn.execute(
-            """INSERT INTO domain_open_port
-               (crawling_domain_id, port_type_id, protocol,
-                port_number, state, service, evidence)
-               VALUES (%s,%s,%s,%s,%s,%s,%s)
-               ON CONFLICT (crawling_domain_id, protocol, port_number)
-               DO UPDATE SET state = EXCLUDED.state,
-                   service = EXCLUDED.service,
-                   evidence = EXCLUDED.evidence,
-                   detected_at = CURRENT_TIMESTAMP""",
-            (cd_id, tip_id, o["protocol"], o["port"], o["state"],
-             o["service"], o["evidence"]))
+            "UPDATE domain_port_scan SET note = %s "
+            "WHERE crawling_domain_id = %s",
+            ("TCP završen, UDP u tijeku", cd_id))
+        conn.commit()
+
+    if skeniraj:
+        rezultat = skeniraj(ip)
+    else:
+        rezultat = skeniraj_ip(ip, nakon_tcp=nakon_tcp)
+    _zapisi_otvorene(conn, cd_id, rezultat["otvoreni"])
     status = status_ishoda(rezultat)
     note = rezultat.get("note")
     if status == "filtered":
@@ -350,24 +397,21 @@ def obradi_domenu(conn, meta, skeniraj=None):
     return status
 
 
-def obradi_batch(limit=5, skeniraj=None):
+def _obradi_grupu(grupa, skeniraj=None):
+    """Domene istog IP-a: prva se skenira, ostale kopiraju rezultat.
+
+    Vlastita veza po niti; greška je završna za tu domenu (ADR 0105).
+    """
     import psycopg
     from psycopg.rows import dict_row
-    if not shutil.which(NMAP) and not os.path.exists(NMAP):
-        # Bez alata se domene ne troše: ishod bi bio lažna greška
-        # bez ponovnog pokušaja. Instalacija: ops/instaliraj-nmap.sh.
-        print("nmap nije instaliran; skeniranje čeka instalaciju "
-              "(ops/instaliraj-nmap.sh)", flush=True)
-        return 0
     obradjeno = 0
     with psycopg.connect(DB, row_factory=dict_row) as conn:
-        for meta in mete(conn, limit):
+        for meta in grupa:
             try:
                 obradi_domenu(conn, meta, skeniraj=skeniraj)
                 conn.commit()
                 obradjeno += 1
             except Exception as e:
-                # Završna greška ovog pobiranja (ADR 0105).
                 conn.rollback()
                 try:
                     _zapisi_ishod(
@@ -382,9 +426,39 @@ def obradi_batch(limit=5, skeniraj=None):
     return obradjeno
 
 
-def run_trajan(limit=5, poll_s=30, max_ciklusa=None, spavaj=time.sleep,
-               obradi=None):
-    obradi = obradi or (lambda: obradi_batch(limit))
+def obradi_batch(limit=64, skeniraj=None, paralelno=16):
+    """Batch domena grupiranih po IP-u, skeniranje paralelno.
+
+    Polite tempo vrijedi po hostu (-T2); paralelnost je preko
+    različitih IP adresa (ADR 0118). Prije je jedan worker
+    skenirao jedan IP satima i nijedna domena nije završila.
+    """
+    import psycopg
+    from psycopg.rows import dict_row
+    if not shutil.which(NMAP) and not os.path.exists(NMAP):
+        print("nmap nije instaliran; skeniranje čeka instalaciju "
+              "(ops/instaliraj-nmap.sh)", flush=True)
+        return 0
+    with psycopg.connect(DB, row_factory=dict_row) as conn:
+        sve = mete(conn, limit)
+    grupe, redoslijed = {}, []
+    for meta in sve:
+        ip, _, _ = odaberi_ip(meta)
+        kljuc = (meta["crawling_id"], ip or f"bez-ip-{meta['crawling_domain_id']}")
+        if kljuc not in grupe:
+            grupe[kljuc] = []
+            redoslijed.append(kljuc)
+        grupe[kljuc].append(meta)
+    popis = [grupe[k] for k in redoslijed]
+    if paralelno <= 1 or len(popis) <= 1:
+        return sum(_obradi_grupu(g, skeniraj) for g in popis)
+    with ThreadPoolExecutor(max_workers=paralelno) as pool:
+        return sum(pool.map(lambda g: _obradi_grupu(g, skeniraj), popis))
+
+
+def run_trajan(limit=64, poll_s=30, max_ciklusa=None, spavaj=time.sleep,
+               obradi=None, paralelno=16):
+    obradi = obradi or (lambda: obradi_batch(limit, paralelno=paralelno))
     ukupno = ciklusi = 0
     while max_ciklusa is None or ciklusi < max_ciklusa:
         ciklusi += 1
@@ -399,14 +473,17 @@ def run_trajan(limit=5, poll_s=30, max_ciklusa=None, spavaj=time.sleep,
 
 def main():
     ap = argparse.ArgumentParser(description="Skeniranje portova")
-    ap.add_argument("--limit", type=int, default=5)
+    ap.add_argument("--limit", type=int, default=64)
+    ap.add_argument("--paralelno", type=int, default=16)
     ap.add_argument("--trajni", action="store_true")
     ap.add_argument("--poll-seconds", type=int, default=30)
     args = ap.parse_args()
     if args.trajni:
-        run_trajan(limit=args.limit, poll_s=args.poll_seconds)
+        run_trajan(limit=args.limit, poll_s=args.poll_seconds,
+                   paralelno=args.paralelno)
     else:
-        print(f"obrađeno domena: {obradi_batch(args.limit)}")
+        print(f"obrađeno domena: "
+              f"{obradi_batch(args.limit, paralelno=args.paralelno)}")
 
 
 if __name__ == "__main__":

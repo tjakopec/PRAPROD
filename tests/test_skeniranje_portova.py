@@ -150,3 +150,32 @@ def test_javno_samo_agregati():
     assert "domain_open_port" in app
     ploca = _sadrzaj("tvrdnje", "poslovi_ploca.py")
     assert '"kljuc": "portovi"' in ploca
+
+
+def test_nmap_tcp_udp_odvojeno_i_paralelno():
+    # ADR 0118: TCP i UDP odvojena pokretanja, batch paralelan po IP-u.
+    tcp = sp.nmap_naredba("203.0.113.10", "tcp")
+    udp = sp.nmap_naredba("203.0.113.10", "udp")
+    assert "T:1-65535" in tcp and "-sU" not in tcp
+    assert "U:1-65535" in udp and "-sS" not in udp
+    pozivi = []
+
+    class Proces:
+        returncode = 0
+        stderr = ""
+
+        def __init__(self, stdout):
+            self.stdout = stdout
+
+    def pokreni(naredba, **kw):
+        pozivi.append(naredba)
+        return Proces(XML_OK)
+
+    nakon = []
+    rezultat = sp.skeniraj_ip("203.0.113.10", pokreni=pokreni,
+                              nakon_tcp=nakon.append)
+    assert len(pozivi) == 2 and len(nakon) == 1
+    assert rezultat["sazetak"]["tcp_open"] == 4  # TCP+UDP XML zbrojeni
+    import inspect
+    assert inspect.signature(sp.obradi_batch).parameters[
+        "paralelno"].default == 16

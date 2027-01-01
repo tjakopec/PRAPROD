@@ -53,3 +53,16 @@ def test_ploca_i_zavrsetak_citaju_red():
     api = _kod("api/upravljanje.py")
     assert api.count("FROM page_job j") == 2  # snimke + lighthouse
     assert "j.status IN ('queued','running')" in api
+
+
+def test_red_samo_u_opsegu_migracija_036():
+    # ADR 0118: trigger stvara poslove samo u opsegu, red izvan
+    # opsega se čisti, uređivanje nadopunjava red.
+    from pathlib import Path
+    korijen = Path(__file__).resolve().parents[1]
+    migracija = (korijen / "migracije" /
+                 "036_red_stranica_opseg.sql").read_text()
+    assert "c.screenshot_scope = 'sve' OR NEW.level = 1" in migracija
+    assert "DELETE FROM page_job" in migracija
+    api = (korijen / "api" / "upravljanje.py").read_text()
+    assert "_nadopuni_red_stranica" in api

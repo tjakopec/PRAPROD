@@ -232,3 +232,11 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   `{kljuc}/recent.csv` (stari je ukinut, HTTP 410). Ključ ide
   u putanju URL-a, pa se URL s ključem nikad ne zapisuje u
   log, grešku posla ni bazu — greška dohvata sanitizira se.
+- **Optimizacija vrsta poslova** (ADR 0118): skeniranje portova
+  paralelno je po različitim IP adresama (16 istodobno, polite
+  -T2 po hostu, TCP rezultat zapisuje se prije UDP-a, isti IP
+  jednom pa kopija). Fakultetski DNS pod opterećenjem odbija
+  upite — systemd-resolved koristi javne DNS poslužitelje uz
+  cache (`ops/dns-javni-fallback.sh`). page_job red stvara se
+  samo za uključenu vrstu i stranicu u opsegu; proširenje
+  opsega u uređivanju nadopunjava red.
