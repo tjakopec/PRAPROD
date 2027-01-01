@@ -200,3 +200,9 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   snimka dokaza samo za nalaz, voditelj potvrđuje prije javnog
   objavljivanja, javno samo naziv virusa i agregati bez naziva
   domene. Bez ponovnih provjera/pokušaja (ADR 0105).
+- **Poveznice na stranici** (ADR 0113): svaka stranica u Podacima u
+  bazi ima hide/show panel „Poveznice“ — razina, s koje se
+  poveznice došlo (razina > 1, `parent_id`), poveznice na stranici
+  grupirane .hr domena / ostale po vršnoj domeni s brojem po
+  grupi, klikabilne; duplikati jednom uz broj pojavljivanja
+  (`page_link.occurrences`, crawler bilježi svaku poveznicu).

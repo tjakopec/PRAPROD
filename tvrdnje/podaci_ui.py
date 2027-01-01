@@ -1353,6 +1353,91 @@ def _redak(oznaka, vrijednost):
     return f'<tr><th>{e(oznaka)}</th><td>{vrijednost}</td></tr>'
 
 
+def _host_poveznice(poveznica):
+    host = (poveznica.get("host") or "").strip().lower()
+    if not host:
+        host = (urllib.parse.urlparse(poveznica.get("url") or "")
+                .hostname or "").lower()
+    return host.split(":")[0].removeprefix("www.")
+
+
+def grupiraj_poveznice(poveznice):
+    """Poveznice stranice grupirane (ADR 0113): prva grupa .hr domena,
+    ostale grupirane prema vršnoj domeni (.com, .org, ...). Duplikati
+    su jedan redak s brojem pojavljivanja; vraća (hr, {tld: [redci]}).
+    """
+    hr, ostale = [], {}
+    for p in poveznice or []:
+        host = _host_poveznice(p)
+        if host == "hr" or host.endswith(".hr"):
+            hr.append(p)
+        else:
+            dijelovi = host.rsplit(".", 1)
+            tld = dijelovi[-1] if len(dijelovi) > 1 and dijelovi[-1] \
+                else host or "?"
+            if tld.isdigit():
+                tld = "IP"
+            ostale.setdefault(tld, []).append(p)
+    for redci in [hr, *ostale.values()]:
+        redci.sort(key=lambda p: (_host_poveznice(p), p.get("url") or ""))
+    return hr, dict(sorted(ostale.items(),
+                           key=lambda kv: (-len(kv[1]), kv[0])))
+
+
+def _redak_poveznice(p, lang):
+    broj = p.get("occurrences") or 1
+    duplikati = (f' <span class="meta">({broj}× '
+                 f'{e(i18n.t("poveznice_pojavljivanja", lang))})</span>'
+                 if broj > 1 else "")
+    tekst = (f'<br><span class="meta">{e(p["link_text"])}</span>'
+             if p.get("link_text") else "")
+    return (f'<tr><td><a href="{e(p["url"])}" target="_blank" '
+            f'rel="noopener noreferrer">{e(p["url"])}</a>'
+            f'{duplikati}{tekst}</td></tr>')
+
+
+def _panel_poveznica(stranica, lang):
+    """Hide/show panel Poveznice (ADR 0113): prvo razina na pobiranju
+    i s koje se poveznice došlo (razina > 1), zatim poveznice na
+    stranici grupirane .hr / ostale po vršnoj domeni, s brojem po
+    grupi; duplikati jednom uz broj pojavljivanja."""
+    poveznice = stranica.get("poveznice") or []
+    dijelovi = [f'<p><strong>{e(i18n.t("razina", lang))}:</strong> '
+                f'{e(str(stranica.get("level") or "—"))}</p>']
+    roditelj = stranica.get("roditelj")
+    if (stranica.get("level") or 0) > 1 and roditelj:
+        dijelovi.append(
+            f'<p><strong>{e(i18n.t("poveznice_doslo_s", lang))}:</strong> '
+            f'<a href="{e(roditelj["url"])}" target="_blank" '
+            f'rel="noopener noreferrer">{e(roditelj["url"])}</a></p>')
+    if not poveznice:
+        dijelovi.append(f'<p>{e(i18n.t("poveznice_nema", lang))}</p>')
+    else:
+        hr, ostale = grupiraj_poveznice(poveznice)
+        if hr:
+            dijelovi.append(
+                f'<h3>{e(i18n.t("poveznice_hr", lang))} '
+                f'({broj(len(hr), lang)})</h3>'
+                f'<table class="detalji"><tbody>'
+                + "".join(_redak_poveznice(p, lang) for p in hr)
+                + "</tbody></table>")
+        if ostale:
+            dijelovi.append(
+                f'<h3>{e(i18n.t("poveznice_ostale", lang))} '
+                f'({broj(sum(len(v) for v in ostale.values()), lang)})</h3>')
+            for tld, redci in ostale.items():
+                oznaka = tld if tld == "IP" else f".{tld}"
+                dijelovi.append(
+                    f'<h4>{e(oznaka)} ({broj(len(redci), lang)})</h4>'
+                    f'<table class="detalji"><tbody>'
+                    + "".join(_redak_poveznice(p, lang) for p in redci)
+                    + "</tbody></table>")
+    return f"""<details class="panel">
+<summary><h2 style="display:inline">{i18n.t("poveznice", lang)} ({broj(len(poveznice), lang)})</h2></summary>
+{"".join(dijelovi)}
+</details>"""
+
+
 def prikazi_stranicu(par, lang, stranica, dokumenti, resursi=None):
     putanja = f'/podaci/stranica/{stranica["id"]}'
     snimka = stranica.get("snimka")
@@ -1502,6 +1587,7 @@ def prikazi_stranicu(par, lang, stranica, dokumenti, resursi=None):
          (None, stranica["title"] or stranica["url"]))}
 <div class="detalji"><div class="panel">{lijevo}</div>
 <div class="panel">{desno}</div></div>
+<div style="margin-top:1.4rem">{_panel_poveznica(stranica, lang)}</div>
 <div style="margin-top:1.4rem">{panel_dokumenti}</div>
 <div style="margin-top:1.4rem">{panel_resursi}</div>
 <div style="margin-top:1.4rem">{panel_w3c}</div>"""

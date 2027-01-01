@@ -357,7 +357,11 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
             ctx["settings"], ctx["user_agent"], statistika)
         conn.commit()
 
-    # Poveznice
+    # Poveznice: svaka poveznica na stranici bilježi se u page_link
+    # (ADR 0113) s brojem pojavljivanja, pa panel Poveznice pokazuje
+    # duplikate jednom uz broj. Ponovna obrada iste stranice kreće
+    # od nule da se pojavljivanja ne udvostruče.
+    cur.execute("DELETE FROM page_link WHERE page_id = %s", (page_id,))
     for href, tekst_poveznice in parsirano.links:
         if not href or href.strip().lower().startswith(
                 ("javascript:", "mailto:", "tel:", "#")):
@@ -366,6 +370,15 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
         parsed = urlparse(puni)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             continue
+        cur.execute(
+            "INSERT INTO page_link (page_id, target_url, target_host, "
+            "link_text, occurrences) VALUES (%s,%s,%s,%s,1) "
+            "ON CONFLICT (page_id, target_url) DO UPDATE SET "
+            "occurrences = page_link.occurrences + 1, "
+            "link_text = COALESCE(page_link.link_text, "
+            "EXCLUDED.link_text)",
+            (page_id, puni, parsed.netloc.lower(),
+             anonimiziraj(tekst_poveznice) or None))
 
         if je_datoteka(puni):
             # Dokument/datoteka: uvijek preuzmi, bez obzira na razinu i domenu

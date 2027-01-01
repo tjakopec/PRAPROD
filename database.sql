@@ -158,6 +158,21 @@ CREATE TABLE external_link (
     CONSTRAINT fk_external_link_page FOREIGN KEY (page_id) REFERENCES page(id) ON DELETE CASCADE
 );
 
+-- Sve poveznice na stranici (ADR 0113): jedan redak po ciljnom URL-u
+-- s brojem pojavljivanja (duplikati jednom, uz broj); panel
+-- Poveznice grupira .hr domenu i ostale prema vršnoj domeni.
+CREATE TABLE page_link (
+    id BIGSERIAL PRIMARY KEY,
+    page_id BIGINT NOT NULL, -- Stranica na kojoj je poveznica pronađena
+    target_url TEXT NOT NULL, -- Puni ciljni URL poveznice
+    target_host VARCHAR(255) NOT NULL, -- Host cilja, za grupiranje
+    link_text TEXT, -- Tekst poveznice (anonimiziran)
+    occurrences INT NOT NULL DEFAULT 1, -- Broj pojavljivanja na stranici
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_page_link_page FOREIGN KEY (page_id) REFERENCES page(id) ON DELETE CASCADE,
+    UNIQUE (page_id, target_url)
+);
+
 
 
 

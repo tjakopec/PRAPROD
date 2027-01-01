@@ -594,6 +594,7 @@ def get_page(conn, page_id):
     red = _jedan(
         conn,
         "SELECT p.id, p.crawling_domain_id, p.url, p.final_url, p.title, "
+        "p.parent_id, "
         "p.meta_description, p.level, p.status_code, p.content_type, p.lang, "
         "p.html_bytes, p.html_dom_element_count, p.timestamp, p.remarks, "
         "p.file_deleted_at, "
@@ -650,6 +651,31 @@ def get_page(conn, page_id):
                 "accessibility": _postotak(ocjene.get("accessibility")),
                 "best_practices": _postotak(ocjene.get("best_practices")),
                 "seo": _postotak(ocjene.get("seo"))}
+    # Poveznice (ADR 0113): razina je u retku, roditelj je stranica s
+    # koje se došlo (parent_id), a poveznice na stranici iz page_link
+    # s brojem pojavljivanja (duplikati jednom, uz broj).
+    red["roditelj"] = _jedan(
+        conn,
+        "SELECT id, url, title, level FROM page WHERE id = %s",
+        (red.get("parent_id"),)) if red.get("parent_id") else None
+    red["poveznice"] = _svi(
+        conn,
+        "SELECT target_url AS url, target_host AS host, link_text, "
+        "occurrences FROM page_link WHERE page_id = %s "
+        "ORDER BY target_host, target_url", (page_id,))
+    if not red["poveznice"]:
+        # Pričuva za stranice pobrane prije page_link (ADR 0113):
+        # unutarnje poveznice su podstranice (parent_id), vanjske su
+        # u external_link; broj pojavljivanja tada nije zabilježen (1).
+        red["poveznice"] = _svi(
+            conn,
+            "SELECT url, NULL AS host, title AS link_text, "
+            "1 AS occurrences FROM page WHERE parent_id = %s "
+            "UNION ALL "
+            "SELECT external_url AS url, external_domain AS host, "
+            "link_text, 1 AS occurrences FROM external_link "
+            "WHERE page_id = %s ORDER BY url",
+            (page_id, page_id))
     red["snimka"] = snimka_za_stranicu(red, _jedan(
         conn,
         "SELECT id, ts, status, datoteka, sirina, visina, velicina, opis "

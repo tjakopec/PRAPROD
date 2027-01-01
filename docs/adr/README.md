@@ -65,3 +65,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0110 Ploča: hide/show poslova otvara cijeli redak vrste (klik bilo gdje na redak, bez praznog details panela; klik na posao otvara detalje)
 - 0111 Karta poslužitelja: tražilica po dijelu naziva domene (gumb Filtriraj ostavlja samo lokacije s odgovarajućom domenom, prazan upis vraća sve)
 - 0112 Sigurnost preglednika: vrsta posla, opseg kao W3C, crvena Safe Browsing obavijest u pravom pregledniku + Lookup API s ključem, nalaz na stranici, flag na domeni, šifrarnik virusa hr/en, snimka dokaza samo za nalaz, potvrda voditelja, javno samo naziv virusa i agregati
+- 0113 Poveznice na stranici: hide/show panel na stranici u Podacima u bazi — razina, s koje se poveznice došlo (razina > 1), poveznice grupirane .hr domena / ostale po vršnoj domeni s brojem po grupi, klikabilne, duplikati jednom uz broj pojavljivanja (page_link, migracija 035)

@@ -130,6 +130,57 @@ def test_stranica_bez_snimke_poruka():
     assert "There is no screenshot of this page." in en
 
 
+def test_stranica_panel_poveznice_razina_roditelj_grupe_duplikati():
+    stranica = {"id": 5, "crawling_id": 4, "pobiranje": "Uzorak 2026",
+                "crawling_domain_id": 9, "host": "ffos.hr",
+                "url": "https://www.ffos.hr/o-nama", "title": "O nama",
+                "level": 2, "status_code": 200, "html_bytes": 123,
+                "lang": "hr", "dokumenti": 0, "resursi": 0,
+                "timestamp": None, "tehnologije": [], "w3c": None,
+                "lighthouse": None, "snimka": None,
+                "roditelj": {"id": 1, "url": "https://www.ffos.hr/",
+                             "title": "FFOS", "level": 1},
+                "poveznice": [
+                    {"url": "https://www.ffos.hr/kontakt",
+                     "host": "www.ffos.hr", "link_text": "Kontakt",
+                     "occurrences": 3},
+                    {"url": "https://unios.hr/",
+                     "host": "unios.hr", "link_text": None,
+                     "occurrences": 1},
+                    {"url": "https://example.com/a",
+                     "host": "example.com", "link_text": None,
+                     "occurrences": 1},
+                    {"url": "https://www.wikipedia.org/",
+                     "host": "www.wikipedia.org", "link_text": None,
+                     "occurrences": 2},
+                    {"url": "https://example.com/b",
+                     "host": "example.com", "link_text": None,
+                     "occurrences": 1}]}
+    hr, ostale = ui.grupiraj_poveznice(stranica["poveznice"])
+    assert len(hr) == 2
+    assert {k: len(v) for k, v in ostale.items()} == {"com": 2, "org": 1}
+    html = ui.prikazi_stranicu({}, "hr", stranica, _rez([]))
+    assert "Poveznice (5)" in html
+    assert "<strong>Razina:</strong> 2" in html
+    assert "Došlo se s poveznice" in html
+    assert 'href="https://www.ffos.hr/"' in html
+    assert ".hr domena (2)" in html
+    assert "Ostale poveznice (3)" in html
+    assert ".com (2)" in html and ".org (1)" in html
+    # duplikati jednom, uz broj pojavljivanja; klikabilni URL-ovi
+    assert html.count("https://www.ffos.hr/kontakt") == 2  # href + tekst
+    assert "3× pojavljivanja" in html and "2× pojavljivanja" in html
+    assert 'href="https://example.com/a" target="_blank"' in html
+    en = ui.prikazi_stranicu({}, "en", stranica, _rez([]))
+    assert "Links (5)" in en and "Reached from link" in en
+    assert ".hr domain (2)" in en and "Other links (3)" in en
+    # razina 1: nema roditelja ni poruke odakle se došlo
+    stranica["level"] = 1
+    stranica["roditelj"] = None
+    html1 = ui.prikazi_stranicu({}, "hr", stranica, _rez([]))
+    assert "Došlo se s poveznice" not in html1
+
+
 def test_stranica_snimka_iz_screenshot_path_ispod_slike():
     stranica = {"id": 763, "timestamp": "2026-12-31 07:50",
                 "screenshot_path": "2026-12-31/stranica-763.jpg"}
