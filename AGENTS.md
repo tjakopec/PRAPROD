@@ -301,3 +301,11 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   Foundation skupa po ASN-u (bez API poziva po domeni, bez skupa
   „nepoznato“, nikad lažno fosilni). Šifrarnik nalaza hr/en,
   panel u Statistici domene, javno samo agregati bez naziva domena.
+
+- **Otpornost workera** (ADR 0127): jedna domena/posao ne ruši
+  batch ni trajni worker; greška se zapiše kao završan ishod
+  (ADR 0105) i ide se dalje, ni neuspješan zapis greške ne ruši
+  worker. Vrijednosti iz baze nisu nužno stringovi (`inet[]` su
+  `ipaddress` objekti) — normalizirati prije obrade; zapis
+  greške popunjava NOT NULL stupce. Prazan batch zatvara
+  transakciju (idle-in-transaction blokira migracije).

@@ -101,3 +101,33 @@ def test_vrsta_zadano_iskljucena():
     assert upravljanje.VRSTE_POSLOVA["mrezna"] == "job_network_dns"
     assert upravljanje.ZADANE_VRSTE["mrezna"] is False
     assert "mrezna" in upravljanje._UPITI_ZAVRSETKA
+
+
+def test_izmjeri_inet_objekti_iz_baze():
+    # Regresija 2027-01-01: inet[] iz psycopga su ipaddress objekti.
+    import ipaddress
+    meta = {"domainname": "primjer.hr", "realurl": None,
+            "is_subdomain": False,
+            "mail_security_checked_at": "2027-01-01",
+            "resolved_ips": [ipaddress.IPv4Address("192.0.2.1"),
+                             ipaddress.IPv6Address("2001:db8::1")]}
+    rez = md.izmjeri(meta, asn_fn=lambda ip: None,
+                     ipv6_fn=lambda ip, host: (None, None),
+                     http_fn=lambda host, ip: (None, None, None),
+                     http3_fn=lambda host, alt: (False, None))
+    assert rez["ipv4_addresses"] == ["192.0.2.1"]
+    assert rez["ipv6_addresses"] == ["2001:db8::1"]
+
+
+def test_zapis_greske_popunjava_not_null_popise():
+    class Conn:
+        def __init__(self):
+            self.pozivi = []
+        def execute(self, sql, parametri):
+            self.pozivi.append(parametri)
+    conn = Conn()
+    md.zapisi(conn, {"crawling_domain_id": 1},
+              {"status": "greska", "error": "x"})
+    vrijednosti = conn.pozivi[0]
+    # ipv4/ipv6 su 3./4. stupac nakon id i cloud_system_id
+    assert vrijednosti[4] == [] and vrijednosti[5] == []

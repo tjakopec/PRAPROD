@@ -195,7 +195,9 @@ def izmjeri(meta, dns=None, asn_fn=None, ipv6_fn=None,
     else:
         dns = dns if dns is not None else sd.dns_podaci(host)
         izvor_dns = "mjerenje vrste posla"
-    ips = dns.get("resolved_ips") or []
+    # resolved_ips je inet[]: psycopg vraća IPv4Address/IPv6Address
+    # objekte, ne stringove (uzrok restart-petlje 2027-01-01).
+    ips = [str(ip) for ip in (dns.get("resolved_ips") or [])]
     if not ips:  # host može biti www; A/AAAA s njega
         ips = _sigurno(host, "A") + _sigurno(host, "AAAA")
     ipv4 = sorted({ip for ip in ips if ":" not in ip})
@@ -282,8 +284,16 @@ STUPCI = ("status", "host", "ipv4_addresses", "ipv6_addresses",
           "note", "error")
 
 
+POLJA_POPISA = ("ipv4_addresses", "ipv6_addresses", "dkim_selectors",
+                "caa_records", "ns_records", "mx_records")
+
+
 def zapisi(conn, meta, rezultat):
-    vrijednosti = [rezultat.get(s) for s in STUPCI]
+    # Zapis greške smije imati samo status/error; NOT NULL stupci
+    # popisa dobivaju prazan popis, inače zapis greške ruši worker.
+    vrijednosti = [rezultat.get(s) if rezultat.get(s) is not None
+                   else ([] if s in POLJA_POPISA else None)
+                   for s in STUPCI]
     conn.execute(
         "INSERT INTO domain_network_dns (crawling_domain_id, "
         "cloud_system_id, " + ", ".join(STUPCI) + ") VALUES (%s, %s, "
@@ -307,9 +317,25 @@ def obradi_domenu(meta, mjeri=None):
         rezultat = (mjeri or izmjeri)(meta)
     except Exception as e:  # završna greška, bez ponavljanja
         rezultat = {"status": "greska", "error": str(e)[:500]}
-    with psycopg.connect(DB, row_factory=dict_row) as conn:
-        zapisi(conn, meta, rezultat)
-        conn.commit()
+    try:
+        with psycopg.connect(DB, row_factory=dict_row) as conn:
+            zapisi(conn, meta, rezultat)
+            conn.commit()
+    except Exception as e:
+        # Ni zapis ne smije srušiti batch/worker: domena se označi
+        # završnom greškom (ADR 0105) i obrada ide dalje.
+        print(f"mrezna-dns domena {meta['crawling_domain_id']}: "
+              f"zapis nije uspio: {e}", flush=True)
+        try:
+            with psycopg.connect(DB) as conn:
+                conn.execute(
+                    "UPDATE crawling_domain SET "
+                    "network_dns_checked_at = CURRENT_TIMESTAMP, "
+                    "network_dns_error = %s WHERE id = %s",
+                    (str(e)[:500], meta["crawling_domain_id"]))
+                conn.commit()
+        except Exception:
+            pass
     return 1
 
 
@@ -320,8 +346,15 @@ def obradi_batch(limit=64, paralelno=16, mjeri=None):
         popis = mete(conn, limit)
     if paralelno <= 1 or len(popis) <= 1:
         return sum(obradi_domenu(m, mjeri) for m in popis)
+    def sigurno(m):
+        try:
+            return obradi_domenu(m, mjeri)
+        except Exception as e:  # jedna domena ne ruši batch
+            print(f"mrezna-dns domena {m['crawling_domain_id']}: {e}",
+                  flush=True)
+            return 0
     with ThreadPoolExecutor(max_workers=paralelno) as pool:
-        return sum(pool.map(lambda m: obradi_domenu(m, mjeri), popis))
+        return sum(pool.map(sigurno, popis))
 
 
 def run_trajan(limit=64, poll_s=30, max_ciklusa=None,
@@ -331,7 +364,11 @@ def run_trajan(limit=64, poll_s=30, max_ciklusa=None,
     ukupno = ciklusi = 0
     while max_ciklusa is None or ciklusi < max_ciklusa:
         ciklusi += 1
-        obradjeno = obradi() or 0
+        try:
+            obradjeno = obradi() or 0
+        except Exception as e:  # ciklus ne ruši trajni worker
+            print(f"mrezna-dns ciklus: {e}", flush=True)
+            obradjeno = 0
         ukupno += obradjeno
         if limit and obradjeno >= limit:
             continue

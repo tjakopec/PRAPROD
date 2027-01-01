@@ -214,7 +214,11 @@ def kandidati(conn, limit=50):
             "WHERE NOT EXISTS (SELECT 1 FROM domain_pq_tls q "
             "WHERE q.crawling_domain_id = cd.id) "
             "ORDER BY cd.crawling_id, cd.id LIMIT %s", (limit,))
-        return cur.fetchall()
+        redovi = cur.fetchall()
+    # Prazan batch ne smije ostaviti otvorenu transakciju: idle-in-
+    # transaction držala je lock i blokirala migracije (ADR 0127).
+    conn.rollback()
+    return redovi
 
 
 def obradi_jednom(conn, limit=50):
