@@ -101,6 +101,7 @@ prema potrebi i trošku.
 | Skeniranje portova | Otvoreni TCP/UDP portovi poslužitelja, šifrarnik portova |
 | Sigurnost preglednika | Crvena Safe Browsing obavijest (virus) u pravom pregledniku + URLhaus lokalni popis, opseg naslovnice/sve |
 | Spremnost za AI i strojno čitanje | Upravljanje AI botovima (robots.txt, ai.txt, llms.txt), omjer sadržaja i šuma, strukturirani podaci, jezik i hreflang |
+| Mrežna i DNS infrastruktura | DNSSEC/SPF/DKIM/DMARC, IPv6, ASN/pružatelj i cloud koncentracija, HTTP/2 i HTTP/3 najava |
 
 ### Pobiranje
 
@@ -183,6 +184,13 @@ prema potrebi i trošku.
   otkriveni jezik, udio hrvatskog, lang atribut i hreflang.
   Šifrarnik nalaza hr/en, panel u statistici domene, javno samo
   agregati bez naziva domena.
+- **Mrežna i DNS infrastruktura** (zadano isključeno): objedinjuje
+  DNS sigurnost pošte (DNSSEC, SPF, DKIM, DMARC, MTA-STS, TLS-RPT,
+  BIMI, CAA) s IPv6 spremnošću (AAAA + stvarna dostupnost), ASN-om
+  i pružateljem (Team Cymru DNS, koncentracija i single point of
+  failure), cloud sustavom te HTTP/2 (ALPN) i HTTP/3 najavom
+  (Alt-Svc / HTTPS zapis). Panel u statistici domene, javno samo
+  agregati i koncentracija bez naziva domena.
 - **Statistika domene**: HTTP telemetrija, DNS/WHOIS, IP adrese,
   geolokacija (IP2Location), cloud sustavi (šifrarnik; origin iza
   Cloudflarea ne nagađa se) i svi nalazi vrsta poslova na jednom mjestu.

@@ -33,6 +33,7 @@ VRSTE_POSLOVA = {
     "portovi": "job_port_scan",
     "preglednik": "job_browser_security",
     "ai": "job_ai_readiness",
+    "mrezna": "job_network_dns",
 }
 # Zadano pobiranje i tehnologije (jeftina lokalna analiza, ADR 0033);
 # skupe vrste vlasnik uključuje sam.
@@ -40,7 +41,8 @@ ZADANE_VRSTE = {"pobiranje": True, "embedding": False, "ocr": False,
                 "snimke": False, "lighthouse": False,
                 "tehnologije": True, "w3c": False, "postkvantna": False,
                 "semantika": False, "sigurnost": False, "graf": False,
-                "portovi": False, "preglednik": False, "ai": False}
+                "portovi": False, "preglednik": False, "ai": False,
+                "mrezna": False}
 OPSEZI = ("naslovnice", "sve")
 
 # Broj niti pobiranja (ADR 0097): koliko domena/poddomena pobiranje
@@ -649,6 +651,13 @@ _UPITI_ZAVRSETKA = {
         "SELECT max(s.checked_at) FROM page_browser_security s "
         "JOIN crawling_domain cd ON cd.id = s.crawling_domain_id "
         "WHERE cd.crawling_id = %s"),
+    # Mrežna i DNS infrastruktura (ADR 0125): neprovjerena domena.
+    "mrezna": (
+        "SELECT count(*) FROM crawling_domain cd "
+        "WHERE cd.crawling_id = %s AND cd.alias_of_id IS NULL "
+        "AND cd.network_dns_checked_at IS NULL",
+        "SELECT max(cd.network_dns_checked_at) "
+        "FROM crawling_domain cd WHERE cd.crawling_id = %s"),
 }
 
 

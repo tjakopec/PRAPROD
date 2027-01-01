@@ -281,3 +281,12 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   pristojan dohvat (razmak 2 s/host, bez ponovnog pokušaja);
   šifrarnik nalaza hr/en, panel u Statistici domene, javno samo
   agregati bez naziva domena.
+- **Mrežna i DNS infrastruktura** (ADR 0125): vrsta posla
+  pobiranja, zadano isključena; objedinjuje DNS sigurnost pošte
+  (ADR 0099, već izmjereno se ponovno koristi) s IPv6
+  spremnošću (bez IPv6 izlaza stroja dostupnost je nepoznata,
+  ne „ne radi“), ASN/pružateljem preko Team Cymru DNS-a
+  (memorija po IP-u/ASN-u, cilj 150.000 domena), cloud
+  koncentracijom te HTTP/2 (ALPN) i HTTP/3 najavom (Alt-Svc /
+  HTTPS zapis, metoda zapisana). Hide/show panel u Statistici
+  domene, javno samo agregati i koncentracija bez naziva domena.

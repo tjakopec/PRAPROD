@@ -99,6 +99,7 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         "c.job_lighthouse, c.job_technologies, c.job_w3c, c.job_post_quantum, "
         "c.job_semantics, c.job_security_privacy, c.job_link_graph, "
         "c.job_port_scan, c.job_browser_security, c.job_ai_readiness, "
+        "c.job_network_dns, "
         "c.screenshot_scope, "
         "c.lighthouse_scope, c.w3c_scope, c.browser_security_scope, "
         "c.startdate, c.enddate, "
@@ -298,6 +299,7 @@ def get_crawling(conn, crawling_id):
                   "job_lighthouse, job_technologies, job_w3c, job_post_quantum, "
                   "job_semantics, job_security_privacy, job_link_graph, "
                   "job_port_scan, job_browser_security, job_ai_readiness, "
+                  "job_network_dns, "
                   "screenshot_scope, "
                   "lighthouse_scope, w3c_scope, browser_security_scope, "
                   "startdate, enddate, (SELECT count(*) FROM crawling_domain cd "
@@ -510,6 +512,26 @@ def get_crawling_domain(conn, cd_id):
         except Exception:
             red["preglednik_nalazi"] = []
             red["preglednik_provjereno"] = 0
+        # Mrežna i DNS infrastruktura (ADR 0125); prije 039 prazno
+        try:
+            red["mrezna_dns"] = _jedan(
+                conn,
+                "SELECT n.status, n.host, n.ipv4_addresses, "
+                "n.ipv6_addresses, n.ipv6_reachable, n.ipv6_note, "
+                "n.asn, n.asn_name, n.asn_country, n.ip_prefix, "
+                "cs.name_hr AS cloud_name_hr, "
+                "cs.name_en AS cloud_name_en, n.dnssec_enabled, "
+                "n.spf_record, n.dkim_selectors, n.dmarc_record, "
+                "n.mta_sts_record, n.tls_rpt_record, n.bimi_record, "
+                "n.caa_records, n.ns_records, n.mx_records, "
+                "n.http2, n.http3, n.http3_method, n.alpn_protocol, "
+                "n.alt_svc, n.note, n.error, n.checked_at "
+                "FROM domain_network_dns n "
+                "LEFT JOIN cloud_system cs "
+                "ON cs.id = n.cloud_system_id "
+                "WHERE n.crawling_domain_id = %s", (cd_id,))
+        except Exception:
+            red["mrezna_dns"] = None
         if not red["tehnologije"]:
             red["tehnologije"] = _svi(
                 conn,

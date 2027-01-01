@@ -1033,6 +1033,14 @@ JAVNI_TEKST = {
   "preglednik": "Sigurnost preglednika",
   "preglednik_provjereno": "Provjereno stranica",
   "preglednik_nalazi": "Potvrđeni nalazi virusa (naziv virusa)",
+  "mrezna": "Mrežna i DNS infrastruktura",
+  "mrezna_mjereno": "Izmjereno domena",
+  "mrezna_ipv6": "Ima IPv6 (AAAA)", "mrezna_ipv6_dostupno": "Dostupno preko IPv6",
+  "mrezna_dnssec": "DNSSEC", "mrezna_spf": "SPF",
+  "mrezna_dmarc": "DMARC", "mrezna_http2": "HTTP/2",
+  "mrezna_http3": "HTTP/3 (QUIC) najava",
+  "mrezna_asn": "Koncentracija po pružatelju (ASN)",
+  "mrezna_cloud": "Koncentracija po cloud sustavu",
   "w3c": "W3C valjanost", "w3c_provjereno": "Provjereno stranica",
   "w3c_html": "HTML bez grešaka", "w3c_css": "CSS bez grešaka",
   "lh": "Lighthouse i WCAG",
@@ -1078,6 +1086,7 @@ JAVNI_TEKST = {
   "vrsta_graf": "graf poveznica", "vrsta_portovi": "skeniranje portova",
   "vrsta_preglednik": "sigurnost preglednika",
   "vrsta_ai": "spremnost za AI i strojno čitanje",
+  "vrsta_mrezna": "mrežna i DNS infrastruktura",
   "opseg_naslovnice": "samo naslovnice", "opseg_sve": "sve stranice",
   "azurirano": "Podaci do", "bez_podataka": "Još nema dovršenog pobiranja za javni pregled.",
   "preskoci": "Preskoči na sadržaj", "vrijednost": "Broj domena",
@@ -1128,6 +1137,14 @@ JAVNI_TEKST = {
   "preglednik": "Browser security",
   "preglednik_provjereno": "Pages checked",
   "preglednik_nalazi": "Confirmed virus findings (virus name)",
+  "mrezna": "Network and DNS infrastructure",
+  "mrezna_mjereno": "Domains measured",
+  "mrezna_ipv6": "Has IPv6 (AAAA)", "mrezna_ipv6_dostupno": "Reachable over IPv6",
+  "mrezna_dnssec": "DNSSEC", "mrezna_spf": "SPF",
+  "mrezna_dmarc": "DMARC", "mrezna_http2": "HTTP/2",
+  "mrezna_http3": "HTTP/3 (QUIC) advertised",
+  "mrezna_asn": "Concentration by provider (ASN)",
+  "mrezna_cloud": "Concentration by cloud system",
   "w3c": "W3C validity", "w3c_provjereno": "Pages checked",
   "w3c_html": "HTML without errors", "w3c_css": "CSS without errors",
   "lh": "Lighthouse and WCAG",
@@ -1173,6 +1190,7 @@ JAVNI_TEKST = {
   "vrsta_graf": "link graph", "vrsta_portovi": "port scanning",
   "vrsta_preglednik": "browser security",
   "vrsta_ai": "AI and machine-reading readiness",
+  "vrsta_mrezna": "network and DNS infrastructure",
   "opseg_naslovnice": "homepages only", "opseg_sve": "all pages",
   "azurirano": "Data up to", "bez_podataka": "No completed crawling for the public overview yet.",
   "preskoci": "Skip to content", "vrijednost": "Domains",
@@ -1271,7 +1289,7 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                 "job_w3c, job_post_quantum, job_semantics, "
                 "job_security_privacy, job_link_graph, "
                 "job_port_scan, job_browser_security, "
-                "job_ai_readiness, "
+                "job_ai_readiness, job_network_dns, "
                 "screenshot_scope, lighthouse_scope, w3c_scope, "
                 "browser_security_scope FROM crawling "
                 "WHERE id=%s", (pobiranje_id,)).fetchone()
@@ -1472,6 +1490,56 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                 "WHERE cd.crawling_id=%s AND cd.alias_of_id IS NULL "
                 "AND cd.ai_readiness_checked_at IS NOT NULL",
                 pobiranje_id)
+            # Mrežna i DNS infrastruktura (ADR 0125): javno samo
+            # agregati i koncentracija, bez naziva domena.
+            try:
+                mrezna_st = jedan(
+                    "SELECT count(*) AS mjereno, "
+                    "count(*) FILTER (WHERE cardinality("
+                    "n.ipv6_addresses) > 0) AS ipv6, "
+                    "count(*) FILTER (WHERE n.ipv6_reachable) "
+                    "AS ipv6_dostupno, "
+                    "count(*) FILTER (WHERE n.dnssec_enabled) "
+                    "AS dnssec, "
+                    "count(*) FILTER (WHERE n.spf_record "
+                    "IS NOT NULL) AS spf, "
+                    "count(*) FILTER (WHERE n.dmarc_record "
+                    "IS NOT NULL) AS dmarc, "
+                    "count(*) FILTER (WHERE n.http2) AS http2, "
+                    "count(*) FILTER (WHERE n.http3) AS http3 "
+                    "FROM domain_network_dns n "
+                    "JOIN crawling_domain cd "
+                    "ON cd.id=n.crawling_domain_id "
+                    "WHERE cd.crawling_id=%s "
+                    "AND cd.alias_of_id IS NULL "
+                    "AND n.status='ok'", pobiranje_id)
+                mrezna_asn = {
+                    (f"AS{r['asn']} {r['asn_name'] or ''}".strip()):
+                    r["n"] for r in svi(
+                        "SELECT n.asn, n.asn_name, count(*) AS n "
+                        "FROM domain_network_dns n "
+                        "JOIN crawling_domain cd "
+                        "ON cd.id=n.crawling_domain_id "
+                        "WHERE cd.crawling_id=%s "
+                        "AND cd.alias_of_id IS NULL "
+                        "AND n.asn IS NOT NULL "
+                        "GROUP BY n.asn, n.asn_name "
+                        "ORDER BY n DESC LIMIT 15", pobiranje_id)}
+                mrezna_cloud = {
+                    (r["name_hr"] or "—"): r["n"] for r in svi(
+                        "SELECT cs.name_hr, count(*) AS n "
+                        "FROM domain_network_dns n "
+                        "JOIN crawling_domain cd "
+                        "ON cd.id=n.crawling_domain_id "
+                        "JOIN cloud_system cs "
+                        "ON cs.id=n.cloud_system_id "
+                        "WHERE cd.crawling_id=%s "
+                        "AND cd.alias_of_id IS NULL "
+                        "GROUP BY cs.name_hr ORDER BY n DESC",
+                        pobiranje_id)}
+            except Exception:
+                mrezna_st = {"mjereno": 0}
+                mrezna_asn, mrezna_cloud = {}, {}
             w3c_st = jedan(
                 "SELECT count(*) AS provjereno,"
                 " count(*) FILTER (WHERE html_errors=0) AS html_valjano,"
@@ -1511,7 +1579,8 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
         ("graf", "job_link_graph"),
         ("portovi", "job_port_scan"),
         ("preglednik", "job_browser_security"),
-        ("ai", "job_ai_readiness")) if pob.get(stupac)]
+        ("ai", "job_ai_readiness"),
+        ("mrezna", "job_network_dns")) if pob.get(stupac)]
     return {
         "pobiranje_meta": {"naziv": pob["name"],
                            "pocetak": datum(pob["startdate"]),
@@ -1542,6 +1611,8 @@ def javni_podaci_iz_pobiranja(pobiranje_id):
                          if ai_st["omjer"] is not None else None),
                "hr_udio": (round(ai_st["hr_udio"], 1)
                            if ai_st["hr_udio"] is not None else None)},
+        "mrezna": {**dict(mrezna_st), "asn": mrezna_asn,
+                   "cloud": mrezna_cloud},
         "w3c": {"provjereno": w3c_st["provjereno"],
                 "html_valjano": w3c_st["html_valjano"],
                 "css_valjano": w3c_st["css_valjano"]},
@@ -1865,6 +1936,38 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
             f'<p>{e(t["ai_mjereno"])}: '
             f'<strong>{broj(ai["mjereno"])}</strong></p>'
             f'<ul>{ai_redovi}{ai_prosjeci}</ul></section>')
+    mrezna = podaci.get("mrezna") or {}
+    mrezna_html = ""
+    if mrezna.get("mjereno"):
+        mjereno = mrezna["mjereno"]
+        redovi = "<br>".join(
+            f'{e(t[kljuc])}: <strong>{broj(mrezna.get(polje) or 0)}'
+            f'</strong> ({pct(mrezna.get(polje) or 0, mjereno)} %)'
+            for kljuc, polje in (
+                ("mrezna_ipv6", "ipv6"),
+                ("mrezna_ipv6_dostupno", "ipv6_dostupno"),
+                ("mrezna_dnssec", "dnssec"),
+                ("mrezna_spf", "spf"), ("mrezna_dmarc", "dmarc"),
+                ("mrezna_http2", "http2"),
+                ("mrezna_http3", "http3")))
+        asn_lista = "".join(
+            f'<li>{e(k)}: <strong>{broj(v)}</strong> '
+            f'({pct(v, mjereno)} %)</li>'
+            for k, v in (mrezna.get("asn") or {}).items())
+        cloud_lista = "".join(
+            f'<li>{e(k)}: <strong>{broj(v)}</strong> '
+            f'({pct(v, mjereno)} %)</li>'
+            for k, v in (mrezna.get("cloud") or {}).items())
+        mrezna_html = (
+            f'<section class="panel javni-panel">'
+            f'<h3>{e(t["mrezna"])}</h3>'
+            f'<p>{e(t["mrezna_mjereno"])}: '
+            f'<strong>{broj(mjereno)}</strong><br>{redovi}</p>'
+            + (f'<p>{e(t["mrezna_asn"])}:</p><ul>{asn_lista}</ul>'
+               if asn_lista else "")
+            + (f'<p>{e(t["mrezna_cloud"])}:</p>'
+               f'<ul>{cloud_lista}</ul>' if cloud_lista else "")
+            + '</section>')
     w3c = podaci.get("w3c") or {}
     w3c_html = ""
     if w3c.get("provjereno"):
@@ -1945,7 +2048,7 @@ def javna_stranica(podaci, lang="hr", pobiranja=None, odabrano=None):
 {_javna_tablica(t['tls'], podaci['tls'], t, t['tls_opis'])}
 {pq_html}
 {posta_html}
-{portovi_html}{preglednik_html}{ai_html}</div>
+{portovi_html}{preglednik_html}{ai_html}{mrezna_html}</div>
 <h2 class="javni-sekcija" id="kvaliteta">{e(t['sek_kvaliteta'])}</h2>
 <section class="panel javni-panel"><h3>{e(t['lh'])}</h3>
 <p>{e(t['lh_opis'])}</p>

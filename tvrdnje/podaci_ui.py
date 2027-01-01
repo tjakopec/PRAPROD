@@ -281,7 +281,8 @@ VRSTE = (("pobiranje", "poslovi_pobiranje", "job_crawl"),
          ("portovi", "poslovi_portovi", "job_port_scan"),
          ("preglednik", "poslovi_preglednik",
           "job_browser_security"),
-         ("ai", "poslovi_ai", "job_ai_readiness"))
+         ("ai", "poslovi_ai", "job_ai_readiness"),
+         ("mrezna", "poslovi_mrezna", "job_network_dns"))
 
 
 def _opseg_select(ime, vrijednost, lang):
@@ -1057,6 +1058,69 @@ def _portovi_panel_html(domena, lang):
             f'{otvoreni}</details>')
 
 
+def _mrezna_panel_html(domena, lang):
+    """Mrežna i DNS infrastruktura (ADR 0125): hide/show panel u
+    Statistici domene — DNS sigurnost pošte objedinjena s IPv6,
+    ASN/pružateljem, cloud sustavom i HTTP/2 + HTTP/3 najavom."""
+    zapis = domena.get("mrezna_dns")
+    naslov = i18n.t("stat_mrezna", lang)
+    if not zapis:
+        tijelo = f"<p>{e(i18n.t('mrezna_nema', lang))}</p>"
+        return (f'<details class="panel"><summary><h3 '
+                f'style="display:inline">{e(naslov)}</h3></summary>'
+                f'{tijelo}</details>')
+
+    def popis(vrijednost):
+        if isinstance(vrijednost, (list, tuple)):
+            return ", ".join(str(v) for v in vrijednost) or None
+        return vrijednost
+
+    asn = None
+    if zapis.get("asn"):
+        asn = f"AS{zapis['asn']}"
+        if zapis.get("asn_name"):
+            asn += f" {zapis['asn_name']}"
+    cloud = (zapis.get("cloud_name_en") if lang == "en"
+             else zapis.get("cloud_name_hr"))
+    http3 = zapis.get("http3")
+    if http3 and zapis.get("http3_method"):
+        http3 = f"{http3} ({zapis['http3_method']})"
+    polja = [
+        ("mrezna_status", zapis.get("status")),
+        ("mrezna_ipv4", popis(zapis.get("ipv4_addresses"))),
+        ("mrezna_ipv6", popis(zapis.get("ipv6_addresses"))),
+        ("mrezna_ipv6_dostupno", zapis.get("ipv6_reachable")),
+        ("mrezna_asn", asn),
+        ("mrezna_drzava", zapis.get("asn_country")),
+        ("mrezna_prefiks", zapis.get("ip_prefix")),
+        ("mrezna_cloud", cloud),
+        ("mrezna_dnssec", zapis.get("dnssec_enabled")),
+        ("mrezna_spf", zapis.get("spf_record")),
+        ("mrezna_dkim", popis(zapis.get("dkim_selectors"))),
+        ("mrezna_dmarc", zapis.get("dmarc_record")),
+        ("mrezna_mta_sts", zapis.get("mta_sts_record")),
+        ("mrezna_tls_rpt", zapis.get("tls_rpt_record")),
+        ("mrezna_bimi", zapis.get("bimi_record")),
+        ("mrezna_caa", popis(zapis.get("caa_records"))),
+        ("mrezna_ns", popis(zapis.get("ns_records"))),
+        ("mrezna_mx", popis(zapis.get("mx_records"))),
+        ("mrezna_http2", zapis.get("http2")),
+        ("mrezna_http3", http3),
+        ("mrezna_provjereno", zapis.get("checked_at")),
+        ("mrezna_napomena", " · ".join(
+            x for x in (zapis.get("note"),
+                        zapis.get("ipv6_note")) if x) or None),
+        ("mrezna_greska", zapis.get("error")),
+    ]
+    redovi = "".join(
+        f"<tr><th>{e(i18n.t(kljuc, lang))}</th>"
+        f"<td>{_stat_vrijednost(vrijednost, lang)}</td></tr>"
+        for kljuc, vrijednost in polja)
+    return (f'<details class="panel"><summary><h3 '
+            f'style="display:inline">{e(naslov)}</h3></summary>'
+            f'<table class="detalji">{redovi}</table></details>')
+
+
 def _preglednik_panel_html(domena, lang):
     """Sigurnost preglednika (ADR 0112): hide/show panel u
     Statistici domene. Nalaz na stranici, flag na domeni,
@@ -1314,6 +1378,7 @@ def _panel_statistike_domene(domena, lang):
             f"<h3>{e(i18n.t(naslov_kljuc, lang))}</h3>"
             f'<table class="detalji">{"".join(redovi)}</table>')
     dijelovi.append(_portovi_panel_html(domena, lang))
+    dijelovi.append(_mrezna_panel_html(domena, lang))
     dijelovi.append(_preglednik_panel_html(domena, lang))
     return f"""<details class="panel">
 <summary><h2 style="display:inline">{i18n.t("podaci_statistika_domene", lang)}</h2></summary>

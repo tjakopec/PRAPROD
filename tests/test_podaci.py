@@ -83,7 +83,7 @@ def test_domena_paneli_i_klik_poddomene():
         {"host": "sub.example.com", "crawling_domain_id": None,
          "status": None, "nalaza": 1, "klikabilna": False}])
     html = ui.prikazi_domenu({}, "hr", domena, stranice, poddomene)
-    assert html.count("<details") == 5  # statistika (+ portovi + preglednik) + stranice + poddomene
+    assert html.count("<details") == 6  # statistika (+ portovi + preglednik + mrezna) + stranice + poddomene
     assert "/podaci/stranica/1" in html and "51 / 92 / 96 / 100" in html
     assert "nije valjano" in html
     assert "/podaci/domena/4" in html and "naklada.ffos.hr" in html

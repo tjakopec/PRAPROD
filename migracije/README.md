@@ -118,3 +118,10 @@ Ekstenzija `vector` se ne uklanja (koriste je i budući embeddingi).
   `crawling_domain.ai_readiness_checked_at`/`ai_readiness_error`,
   šifrarnik `ai_finding_type` hr/en i `domain_ai_finding`
   (s `value_num` za omjer sadržaja i udio hrvatskog).
+
+## 039_mrezna_dns_infrastruktura.sql
+
+- ADR 0125: `crawling.job_network_dns` (zadano isključeno),
+  `crawling_domain.network_dns_checked_at`/`network_dns_error` i
+  `domain_network_dns` (DNS sigurnost pošte objedinjena s IPv6,
+  ASN/pružateljem, cloud sustavom i HTTP/2 + HTTP/3 najavom).

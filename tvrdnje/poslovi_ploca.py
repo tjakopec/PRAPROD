@@ -423,6 +423,29 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
                  "AND c.job_browser_security AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
                  "WHERE s.checked_at > "
                  "now() - interval '1 hour'", (u))})
+    # Mrežna i DNS infrastruktura (ADR 0125): čeka = neprovjerena
+    # domena, greške = završne greške mjerenja.
+    vrste.append({
+        "kljuc": "mrezna",
+        "greske": _broj(
+            cur, "SELECT count(*) FROM crawling_domain cd "
+                 "JOIN crawling c ON c.id=cd.crawling_id "
+                 "AND c.job_network_dns AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                 "WHERE cd.network_dns_error IS NOT NULL", (u)),
+        "ceka": _broj(
+            cur, "SELECT count(*) FROM crawling_domain cd "
+                 "JOIN crawling c ON c.id=cd.crawling_id "
+                 "AND c.job_network_dns AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                 "WHERE cd.alias_of_id IS NULL "
+                 "AND cd.status IN ('done','failed','skipped') "
+                 "AND cd.network_dns_checked_at IS NULL", (u)),
+        "radi": 0,
+        "tempo_sat": _broj(
+            cur, "SELECT count(*) FROM crawling_domain cd "
+                 "JOIN crawling c ON c.id=cd.crawling_id "
+                 "AND c.job_network_dns AND c.status=%s AND (%s::int IS NULL OR c.id=%s) AND (%s::int IS NULL OR c.id<>%s) "
+                 "WHERE cd.network_dns_checked_at > "
+                 "now() - interval '1 hour'", (u))})
     for v in vrste:
         # Procjena i tempo gledaju preostali posao (čeka + u tijeku):
         # kad ništa ne čeka, ali poslovi još rade, procjena ne smije
@@ -665,6 +688,22 @@ def _upit_poslova(kljuc):
                 "AND (s.id IS NULL OR s.status='greska')",
                 "CASE WHEN s.id IS NULL THEN 0 ELSE 1 END, "
                 "c.id, p.id")
+    if kljuc == "mrezna":
+        return ("SELECT cd.id, c.name, d.domainname, "
+                "CASE WHEN cd.network_dns_error IS NOT NULL "
+                "THEN 'failed' ELSE 'queued' END, "
+                "coalesce(cd.network_dns_checked_at, cd.enddate), "
+                "extract(epoch FROM (now() - "
+                "coalesce(cd.network_dns_checked_at, cd.enddate))), "
+                "coalesce(cd.network_dns_error, ''), NULL, "
+                "cd.realurl "
+                "FROM crawling_domain cd " + _DOMENA +
+                "WHERE c.job_network_dns AND cd.alias_of_id IS NULL "
+                "AND cd.status IN ('done','failed','skipped') "
+                "AND (cd.network_dns_checked_at IS NULL "
+                "OR cd.network_dns_error IS NOT NULL)",
+                "CASE WHEN cd.network_dns_error IS NULL THEN 0 "
+                "ELSE 1 END, c.id, cd.id")
     stupci = {"tehnologije": ("job_technologies",
                                "technologies_checked_at",
                                "technologies_error"),

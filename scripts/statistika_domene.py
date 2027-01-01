@@ -390,7 +390,7 @@ def tld_i_tip(host):
 
 # --------------------------------------------------------------- DNS
 TIPOVI = {"A": 1, "NS": 2, "MX": 15, "TXT": 16, "AAAA": 28, "DS": 43,
-          "RRSIG": 46, "DNSKEY": 48, "CAA": 257}
+          "RRSIG": 46, "DNSKEY": 48, "HTTPS": 65, "CAA": 257}
 
 # Uobičajeni DKIM selektori (ADR 0099): selektor se izvana ne može
 # otkriti pa se ispituju nazivi koje koriste veliki pružatelji pošte.
