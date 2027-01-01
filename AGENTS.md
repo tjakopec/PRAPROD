@@ -227,3 +227,8 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   (`URLHAUS_AUTH_KEY`), bez ključa provjera se ne radi i to
   se bilježi uz zapis. Točan URL/host, samo online zapisi,
   nalaz + flag na domeni, potvrda voditelja, javno agregati.
+- **URLhaus endpoint** (ADR 0117): popis se dohvaća s novog
+  export endpointa `urlhaus-api.abuse.ch/v2/files/exports/`
+  `{kljuc}/recent.csv` (stari je ukinut, HTTP 410). Ključ ide
+  u putanju URL-a, pa se URL s ključem nikad ne zapisuje u
+  log, grešku posla ni bazu — greška dohvata sanitizira se.

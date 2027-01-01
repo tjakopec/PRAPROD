@@ -1,7 +1,9 @@
-"""URLhaus lokalni popis u Sigurnosti preglednika (ADR 0115):
-otvorena alternativa Google usluzi, provjera lokalno bez
-kvote, popis se osvježava najviše svakih 5 minuta u okviru
-pobiranja, bez ključa provjera se ne radi i to se bilježi."""
+"""URLhaus lokalni popis u Sigurnosti preglednika (ADR 0115,
+endpoint ADR 0117): otvorena alternativa Google usluzi,
+provjera lokalno bez kvote, popis se osvježava najviše
+svakih 5 minuta u okviru pobiranja, bez ključa provjera se
+ne radi i to se bilježi. Novi export endpoint nosi ključ u
+putanji URL-a; ključ se ne smije pojaviti u grešci/logu."""
 import io
 import os
 import sys
@@ -64,11 +66,29 @@ def test_dohvat_bez_kljuca_i_s_kljucem(monkeypatch):
             return False
 
     def otvori(zahtjev, timeout=0):
-        assert zahtjev.headers.get("Auth-key") == "test"
+        # Novi export endpoint (ADR 0117): ključ u putanji,
+        # ne u zaglavlju; stari csv_recent je ukinut (410).
+        assert zahtjev.full_url == (
+            "https://urlhaus-api.abuse.ch/v2/files/exports/"
+            "test/recent.csv")
+        assert "Auth-key" not in zahtjev.headers
         return Odgovor(CSV.encode())
 
     assert "zlo.primjer.hr" in sp.dohvati_urlhaus(
         kljuc="test", otvori=otvori)
+
+
+def test_dohvat_greska_bez_kljuca_u_poruci():
+    def otvori(zahtjev, timeout=0):
+        raise OSError(f"ne mogu dohvatiti {zahtjev.full_url}")
+
+    try:
+        sp.dohvati_urlhaus(kljuc="tajni-kljuc", otvori=otvori)
+        raise AssertionError("greška se mora dignuti")
+    except RuntimeError as e:
+        assert "tajni-kljuc" not in str(e)
+        assert "urlhaus-api" not in str(e)
+        assert "***" in str(e)
 
 
 def test_popis_bez_kljuca_napomena(tmp_path):
@@ -117,10 +137,14 @@ def test_popis_greska_dohvata_stari_popis_vrijedi(tmp_path):
 def test_worker_i_dokumentacija():
     worker = _sadrzaj("scripts", "sigurnost_preglednika.py")
     assert "URLHAUS_AUTH_KEY" in worker
-    assert "urlhaus.abuse.ch" in worker
+    assert "urlhaus-api.abuse.ch/v2/files/exports/" in worker
+    assert "downloads/csv_recent" not in worker
     assert '"urlhaus"' in worker
     adr = _sadrzaj("docs", "adr",
                    "0115-urlhaus-lokalni-popis.md")
     assert "URLhaus" in adr and "Auth-Key" in adr
+    adr2 = _sadrzaj("docs", "adr",
+                    "0117-urlhaus-novi-export-endpoint.md")
+    assert "410" in adr2 and "recent.csv" in adr2
     assert "URLhaus" in _sadrzaj("AGENTS.md")
     assert "URLhaus" in _sadrzaj("README.md")

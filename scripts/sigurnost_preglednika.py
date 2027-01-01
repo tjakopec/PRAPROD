@@ -37,6 +37,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -161,13 +162,17 @@ def safe_browsing_api(url, kljuc=None, otvori=None):
 
 
 # URLhaus (abuse.ch) lokalni popis zlonamjernih URL-ova
-# (ADR 0115): otvorena alternativa Google usluzi, bez kvote po
-# upitu jer se provjera radi lokalno. Popis se obnavlja
-# najviše svakih 5 minuta i samo u okviru pobiranja s
-# uključenom vrstom (bez samostalnih poslova, ADR 0105).
+# (ADR 0115, endpoint ADR 0117): otvorena alternativa Google
+# usluzi, bez kvote po upitu jer se provjera radi lokalno.
+# Popis se obnavlja najviše svakih 5 minuta i samo u okviru
+# pobiranja s uključenom vrstom (bez samostalnih poslova,
+# ADR 0105). Stari endpoint za csv_recent ukinut je
+# (HTTP 410); novi export nosi Auth-Key u putanji URL-a, pa
+# se URL s ključem nikad ne zapisuje u log ni bazu.
 URLHAUS_URL = os.environ.get(
     "URLHAUS_CSV_URL",
-    "https://urlhaus.abuse.ch/downloads/csv_recent/")
+    "https://urlhaus-api.abuse.ch/v2/files/exports/"
+    "{kljuc}/recent.csv")
 URLHAUS_DIR = os.environ.get("URLHAUS_DIR", "/opt/praprod/urlhaus")
 URLHAUS_OSVJEZI_S = 300
 
@@ -220,18 +225,39 @@ def parsiraj_urlhaus_csv(tekst):
     return po_urlu, po_hostu
 
 
+def _bez_kljuca(tekst, kljuc):
+    """Poruka bez ključa i bez URL-a koji ga nosi (ADR 0117):
+    greška dohvata zapisuje se u bazu i log, ključ ne smije
+    završiti ni u jednom od njih."""
+    poruka = re.sub(r"https?://\S+", "***", str(tekst))
+    for tajna in (kljuc, urllib.parse.quote(kljuc or "",
+                                             safe="")):
+        if tajna:
+            poruka = poruka.replace(tajna, "***")
+    return poruka
+
+
 def dohvati_urlhaus(kljuc=None, otvori=None):
-    """Dohvati CSV popis; bez ključa vraća None (popis se od
-    listopada 2026. ne daje bez besplatnog Auth-Keya)."""
+    """Dohvati CSV popis s novog export endpointa (ADR 0117);
+    bez ključa vraća None (popis se od listopada 2026. ne
+    daje bez besplatnog Auth-Keya). Ključ ide u putanju
+    URL-a; greška se diže sanitizirana, bez ključa i URL-a."""
     kljuc = kljuc or os.environ.get("URLHAUS_AUTH_KEY")
     if not kljuc:
         return None
+    url = URLHAUS_URL.replace(
+        "{kljuc}", urllib.parse.quote(kljuc, safe=""))
     zahtjev = urllib.request.Request(
-        URLHAUS_URL, headers={"Auth-Key": kljuc,
-                              "User-Agent": USER_AGENT})
+        url, headers={"User-Agent": USER_AGENT})
     otvori = otvori or urllib.request.urlopen
-    with otvori(zahtjev, timeout=60) as odgovor:
-        return odgovor.read().decode("utf-8", "replace")
+    try:
+        with otvori(zahtjev, timeout=180) as odgovor:
+            return odgovor.read().decode("utf-8", "replace")
+    except Exception as e:
+        raise RuntimeError(
+            "URLhaus dohvat nije uspio: "
+            + _bez_kljuca(f"{type(e).__name__}: {e}", kljuc)
+        ) from None
 
 
 def urlhaus_popis(sada=None, dohvati=None, direktorij=None):
