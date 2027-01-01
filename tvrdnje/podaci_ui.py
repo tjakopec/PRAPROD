@@ -131,7 +131,7 @@ def _filtri(putanja, polja, lang, skrivena=None):
                 f'value="{e(vrijednost)}"></label>')
     return (f'<form class="filtri" method="get" action="{putanja}">'
             + "".join(dijelovi)
-            + f'<button type="submit">{i18n.t("pretraga_oznaka", lang)}</button></form>')
+            + f'<button type="submit">{i18n.t("trazi", lang)}</button></form>')
 
 
 def _tablica(zaglavlja, redovi, lang):
@@ -637,17 +637,22 @@ def prikazi_pobiranja(par, lang, rez, sada=None):
         paneli = f'<p>{i18n.t("nema_rezultata", lang)}</p>'
     else:
         paneli = f'<div class="paneli-pobiranja">{paneli}</div>'
+    # Vrh zaslona (ADR 0103): ukupan broj pobiranja skroz gore
+    # desno od opisa; gumb filtra je „Traži“, a „Novo pobiranje“
+    # desno od njega na desnoj strani (prije je bio na dnu).
+    ukupno = rez.get("ukupno_sve", rez["total"])
     return f"""<div class="naslov-red"><h1>{i18n.t("nav_podaci", lang)}</h1>
-<p class="meta">{i18n.t("podaci_opis", lang)}</p></div>
-{_filtri("/podaci", [("q", i18n.t("podaci_pretraga_pobiranja", lang),
+<p class="meta">{i18n.t("podaci_opis", lang)}</p>
+<span class="ukupno-pobiranja meta">{i18n.t("podaci_ukupno_pobiranja", lang)}: {broj(ukupno, lang)}</span></div>
+<div class="filtri-red">{_filtri("/podaci", [("q", i18n.t("podaci_pretraga_pobiranja", lang),
                        par.get("q", ""), None),
                       ("status", i18n.t("status", lang), par.get("status", ""),
                        [("", i18n.t("sve", lang))]
                        + [(s, i18n.t(f"status_{s}", lang))
                           for s in STATUSI_POBIRANJA])], lang)}
+<a class="gumb-primarni novo-pobiranje-gumb" href="/podaci/novo">{i18n.t("novo_pobiranje", lang)}</a></div>
 {paneli}
-{_stranicenje(par, rez, "/podaci", lang)}
-<p><a class="gumb-primarni" href="/podaci/novo">{i18n.t("novo_pobiranje", lang)}</a></p>"""
+{_stranicenje(par, rez, "/podaci", lang)}"""
 
 
 def ekran_pobiranja(par, lang):

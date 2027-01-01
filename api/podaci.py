@@ -173,6 +173,10 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         c["disk_bajtova"] = int(disk.get(c["id"], 0) or 0)
         c["lokacije"] = lokacije.get(c["id"], [])
         c["cloud_domene"] = cloud.get(c["id"], [])
+    # Ukupan broj svih pobiranja za vrh zaslona (ADR 0103), bez
+    # obzira na pretraživanje/filtar statusa.
+    redovi = _svi(conn, "SELECT count(*) AS n FROM crawling")
+    rez["ukupno_sve"] = redovi[0]["n"] if redovi else rez["total"]
     return rez
 
 

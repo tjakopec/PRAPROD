@@ -193,11 +193,11 @@ def test_pobiranja_paneli_umjesto_tablice():
          "gotove": 25, "u_redu": 1, "u_tijeku": 0, "pale": 2}])
     hr = ui.prikazi_pobiranja({}, "hr", rez)
     assert hr.count('class="panel panel-pobiranje"') == 2
-    assert "<table" not in hr.split("Novo pobiranje")[0]
+    assert "<table" not in hr
     assert "s-pobiranje-active" in hr and "s-pobiranje-paused" in hr
     assert 'class="napredak"' in hr and "29%" in hr
     assert "Pauziraj" in hr and "Nastavi" in hr
-    paneli = hr.split("Novo pobiranje")[0]
+    paneli = hr
     assert "Pobiranje domena" in paneli and "Embedding chunkova" not in paneli
     # zauzeće diska na panelu (ADR 0036), formatirano hr/en
     assert "Zauzeće diska" in paneli and "1,5 GB" in paneli
@@ -465,3 +465,31 @@ def test_panel_raspored_opis_vrijeme_karta_poveznica_gumbi_desno():
     assert ".panel-vrijeme{margin:0 0 0 auto;text-align:right}" in css
     assert ".panel-akcije-red{margin-left:auto" in css
     assert ".karta-napredak-red .napredak{flex:1 1 12rem" in css
+
+
+def test_vrh_podataka_trazi_novo_ukupno():
+    # ADR 0103: gumb filtra „Traži“ (ne „Pretraga tvrdnji“),
+    # „Novo pobiranje“ desno od njega gore (ne na dnu), ukupan
+    # broj pobiranja skroz gore desno od opisa. Ukupno je broj
+    # svih pobiranja, ne samo filtriranih (total).
+    rez = _rez([], total=2)
+    rez["ukupno_sve"] = 1234
+    hr = ui.prikazi_pobiranja({"q": "x"}, "hr", rez)
+    assert '<button type="submit">Traži</button>' in hr
+    assert "Pretraga tvrdnji" not in hr
+    assert hr.index("Pregled pobranih podataka") \
+        < hr.index("Ukupno pobiranja: 1.234") \
+        < hr.index(">Traži</button>") \
+        < hr.index('href="/podaci/novo"') \
+        < hr.index("Novo pobiranje")
+    assert hr.count('href="/podaci/novo"') == 1
+    assert 'class="ukupno-pobiranja' in hr
+    assert "novo-pobiranje-gumb" in hr
+    en = ui.prikazi_pobiranja({}, "en", rez)
+    assert '<button type="submit">Search</button>' in en
+    assert "Search claims" not in en
+    assert "Total crawlings: 1,234" in en and "New crawling" in en
+    css = open(os.path.join(KORIJEN, "tvrdnje", "static",
+                            "praprod.css"), encoding="utf-8").read()
+    assert ".ukupno-pobiranja{margin-left:auto" in css
+    assert ".novo-pobiranje-gumb{margin-left:auto}" in css

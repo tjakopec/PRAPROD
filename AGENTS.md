@@ -130,3 +130,10 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   posao otvara detalje (domena, pobiranje, status, početak,
   trajanje, greška, pokušaji). Završeni poslovi se ne listaju;
   učitava se samo odabrana vrsta.
+- **Panel pobiranja** (ADR 0102): opis desno od naziva, vrijeme
+  desno u zaglavlju, „Karta poslužitelja“ obična poveznica,
+  Pauziraj/Završi u redu karte i napretka skroz desno.
+- **Vrh Podataka u bazi** (ADR 0103): gumb filtra je „Traži“
+  (ne „Pretraga tvrdnji“), „Novo pobiranje“ desno od njega na
+  desnoj strani (ne na dnu), ukupan broj svih pobiranja skroz
+  gore desno od opisa zaslona.
