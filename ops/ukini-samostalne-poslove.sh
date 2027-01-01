@@ -9,7 +9,7 @@ set -euo pipefail
 # Servisi koji samostalno prikupljaju/mijenjaju podatke izvan
 # pobiranja koje čovjek pokrene.
 servisi=(
-  praprod-nove-domene-ct.service
+  praprod-ct-sakupljac.service
   praprod-certstream.service
   praprod-zavrsetak.service
   praprod-brisanje-datoteka.service

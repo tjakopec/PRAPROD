@@ -23,7 +23,7 @@ def test_migracija_032_zavrsne_greske():
 
 def test_ops_skripta_ukida_samostalne_poslove():
     kod = _kod("ops/ukini-samostalne-poslove.sh")
-    for servis in ("praprod-nove-domene-ct", "praprod-certstream",
+    for servis in ("praprod-ct-sakupljac", "praprod-certstream",
                    "praprod-zavrsetak", "praprod-brisanje-datoteka"):
         assert servis in kod
     for cron in ("praprod-mjerenje-servera", "praprod-nove-domene",
