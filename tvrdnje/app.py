@@ -2945,6 +2945,20 @@ b.setAttribute('aria-label',o);b.title=o;p.focus();}});}})();</script>
                       zaglavlja={"Cache-Control": "private, max-age=86400"})
 
     def _nadzorna(self, slug, sve, odg, par=None):
+        # ADR 0129: pri otvaranju samo prvi panel (poslovi); ostali
+        # paneli zasebne su poveznice i učitavaju se tek na klik.
+        # Dio s tvrdnjama prikazuje se i računa samo na ?panel=tvrdnje.
+        par = par or {}
+        if par.get("panel") != "tvrdnje":
+            try:
+                panel_poslova = poslovi_ploca.panel(
+                    self._jezik(), wave_id=self._pid, par=par)
+            except Exception as ex:
+                panel_poslova = f'<p class="greska">{e(ex)}</p>'
+            self._posalji(self._okvir(
+                slug, "Nadzorna ploča",
+                f"<h1>Nadzorna ploča</h1>{panel_poslova}", "/", sve, odg))
+            return
         st = statistika(sve, odg)
         kartice = "".join(
             f'<div class="kartica-stat"><div class="naziv">{n}</div>'

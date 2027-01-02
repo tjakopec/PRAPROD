@@ -46,15 +46,19 @@ def test_panel_samo_aktivno_hide_paneli():
                                  "Gotovo pobiranje (300)"),
                                 ("en", "Paused crawling (1.494)",
                                  "Finished crawling (300)")):
+        # ADR 0129: pri otvaranju samo prvi panel i poveznice;
+        # pauzirano/gotovo učitavaju se tek klikom, svaki zasebno.
         html = pp.panel(lang, vrste, [], dodatno)
-        assert pauza in html and gotovo in html
-        # hide paneli su zatvoreni (bez open), glavni panel nije details
-        assert html.count('<details class="panel">') == 2
-        assert "<details" not in html.split("Pauzirano")[0].split("Finished")[0] \
-            or True
-        # procjena glavnog dijela ne uključuje pauzirano/gotovo
-        assert "10" in html.split("<details")[0]
-        assert "1.494" not in html.split("<details")[0]
+        assert 'href="/?panel=pauzirano"' in html
+        assert 'href="/?panel=gotovo"' in html
+        assert pauza not in html and gotovo not in html
+        assert "1.494" not in html
+        html_pauza = pp.panel(lang, vrste, [], dodatno,
+                              par={"panel": "pauzirano"})
+        assert pauza in html_pauza and gotovo not in html_pauza
+        html_gotovo = pp.panel(lang, vrste, [], dodatno,
+                               par={"panel": "gotovo"})
+        assert gotovo in html_gotovo and pauza not in html_gotovo
 
 def test_ploca_upiti_samo_aktivno():
     korijen = os.path.join(os.path.dirname(__file__), "..")
@@ -275,13 +279,16 @@ def test_vrste_hide_show_zatvoreno_zadano():
               "tempo_sat": 1000, "procjena_sati": 0.1}]
     for lang, popis in (("hr", "Popis poslova po vrsti"),
                         ("en", "Jobs by kind")):
+        # ADR 0129: popis je poveznica, sadržaj tek na klik.
         html = pp.panel(lang, vrste, [])
+        assert 'href="/?panel=popis"' in html
+        assert '<div class="vrsta-poslovi"' not in html
+        html = pp.panel(lang, vrste, [], par={"panel": "popis"})
         assert popis in html
         assert html.count('<div class="vrsta-poslovi"') == 2
         assert '<details class="vrsta-poslovi"' not in html
-        assert 'class="vrsta-poslovi-red" href="/?poslovi_vrsta=pobiranje#poslovi-pobiranje" aria-expanded="false"' in html
-        assert "/?poslovi_vrsta=pobiranje#poslovi-pobiranje" in html
-        assert "/?poslovi_vrsta=embedding#poslovi-embedding" in html
+        assert 'class="vrsta-poslovi-red" href="/?panel=popis&poslovi_vrsta=pobiranje#poslovi-pobiranje" aria-expanded="false"' in html
+        assert "/?panel=popis&poslovi_vrsta=embedding#poslovi-embedding" in html
 
 def test_popis_poslova_stranicenje_i_detalji():
     poslovi = [{"id": i, "pobiranje": "Top 100 dvije razine",
@@ -323,7 +330,7 @@ def test_popis_vrsta_samo_vise_od_nula():
              {"kljuc": "w3c", "ceka": 0, "radi": 0, "greske": 2,
               "tempo_sat": 0, "procjena_sati": 0.0}]
     for lang in ("hr", "en"):
-        html = pp.panel(lang, vrste, [])
+        html = pp.panel(lang, vrste, [], par={"panel": "popis"})
         popis = html.split('id="poslovi-')[1:]
         assert any(p.startswith('pobiranje"') for p in popis)
         assert not any(p.startswith('embedding"') for p in popis)
@@ -338,7 +345,7 @@ def test_popis_vrsta_samo_vise_od_nula():
     nula = [dict(v, radi=0, greske=0) for v in vrste]
     for lang, poruka in (("hr", "Nema poslova ove vrste."),
                          ("en", "No jobs of this kind.")):
-        html = pp.panel(lang, nula, [])
+        html = pp.panel(lang, nula, [], par={"panel": "popis"})
         assert poruka in html and 'class="vrsta-poslovi"' not in html
 
 
@@ -349,10 +356,10 @@ def test_hide_show_cijeli_redak_otvara_detalje():
     vrste = [{"kljuc": "pobiranje", "ceka": 0, "radi": 27,
               "tempo_sat": 60, "procjena_sati": 0.5}]
     for lang in ("hr", "en"):
-        html = pp.panel(lang, vrste, [])
+        html = pp.panel(lang, vrste, [], par={"panel": "popis"})
         assert '<details class="vrsta-poslovi"' not in html
         assert ('<a class="vrsta-poslovi-red" '
-                'href="/?poslovi_vrsta=pobiranje#poslovi-pobiranje" '
+                'href="/?panel=popis&poslovi_vrsta=pobiranje#poslovi-pobiranje" '
                 'aria-expanded="false">') in html
         otvoreno = pp.panel(
             lang, vrste, [], par={"poslovi_vrsta": "pobiranje"},
@@ -369,3 +376,45 @@ def test_hide_show_cijeli_redak_otvara_detalje():
         korijen, "tvrdnje/static/praprod.css")).read()
     assert ".vrsta-poslovi-red{display:block;cursor:pointer" in css
     assert "details.posao>summary{cursor:pointer" in css
+
+
+def test_ploca_ucitava_samo_odabrani_panel():
+    # ADR 0129: otvaranje nadzorne ploče učitava samo prvi panel
+    # (aktivna pobiranja); pauzirano/gotovo i graf po satu iz baze
+    # tek klikom na poveznicu tog panela, svaki zasebno.
+    import contextlib
+    pozivi = []
+    class LazniKursor:
+        def execute(self, sql, parametri=()):
+            pozivi.append("po_satu")
+        def fetchall(self):
+            return []
+    class LaznaVeza:
+        def cursor(self):
+            return contextlib.nullcontext(LazniKursor())
+    izvorno = pp._vrste_za_status
+    pp._vrste_za_status = lambda cur, status, wave_id=None, iskljuci_id=None: (
+        pozivi.append(status) or [{"kljuc": "pobiranje", "ceka": 1,
+                                   "radi": 0, "tempo_sat": 1,
+                                   "procjena_sati": 1.0}])
+    try:
+        for par, ocekivano in (
+                ({}, ["active"]),
+                ({"panel": "popis"}, ["active"]),
+                ({"panel": "graf-preostalo"}, ["active"]),
+                ({"panel": "graf-sat"}, ["active", "po_satu"]),
+                ({"panel": "pauzirano"}, ["active", "paused"]),
+                ({"panel": "gotovo"}, ["active", "done"]),
+                ({"panel": "tvrdnje"}, ["active"]),
+                ({"panel": "nepoznat"}, ["active"])):
+            pozivi.clear()
+            html = pp.panel("hr", par=par, conn=LaznaVeza())
+            assert pozivi == ocekivano, (par, pozivi)
+            # poveznice svih ostalih panela uvijek su tu, hr/en
+            for kljuc, _ in pp.PANELI:
+                assert f"panel={kljuc}" in html or par.get("panel") == kljuc
+        html_en = pp.panel("en", par={}, conn=LaznaVeza())
+        assert "Jobs by kind" in html_en and "Paused crawling" in html_en
+        assert "Claims" in html_en
+    finally:
+        pp._vrste_za_status = izvorno

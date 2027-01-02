@@ -317,3 +317,10 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   aktivnog pobiranja s uključenom tom vrstom nije „gotovo“
   nego „u koraku (čeka pobiranje)“ hr/en; „gotovo“ samo kad
   nema ni posla ni pobiranja u tijeku, i za ukupnu procjenu.
+- **Nadzorna ploča — paneli na klik** (ADR 0129): pri otvaranju
+  učitava se samo prvi panel (poslovi u redu čekanja, aktivna
+  pobiranja); ostali paneli (popis poslova po vrsti, grafovi,
+  pauzirano, gotovo, tvrdnje) zasebne su poveznice (`?panel=...`)
+  i podaci im se iz baze učitavaju tek na klik, samo podaci tog
+  panela. Ne vraćati računanje svih statusa pri otvaranju —
+  s puno podataka u bazi to je podatkovno zahtjevno.

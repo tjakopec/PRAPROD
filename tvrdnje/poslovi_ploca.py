@@ -552,14 +552,34 @@ def podaci_iz_baze(conn, wave_id=None):
         vrste = _vrste_za_status(cur, "active")
         dodatno = {"pauzirano": _vrste_za_status(cur, "paused"),
                    "gotovo": _vrste_za_status(cur, "done")}
-        cur.execute(
-            "SELECT date_trunc('hour', cd.enddate) AS sat, count(*) "
-            "FROM crawling_domain cd JOIN crawling c "
-            "ON c.id=cd.crawling_id AND c.status='active' "
-            "WHERE cd.status='done' AND cd.enddate > "
-            "now() - interval '24 hours' GROUP BY sat ORDER BY sat")
-        po_satu = [(str(r[0])[11:16], int(r[1])) for r in cur.fetchall()]
+        po_satu = _po_satu(cur)
     return vrste, po_satu, dodatno
+
+
+def _po_satu(cur):
+    """Završeno pobiranje po satu, zadnja 24 sata (graf)."""
+    cur.execute(
+        "SELECT date_trunc('hour', cd.enddate) AS sat, count(*) "
+        "FROM crawling_domain cd JOIN crawling c "
+        "ON c.id=cd.crawling_id AND c.status='active' "
+        "WHERE cd.status='done' AND cd.enddate > "
+        "now() - interval '24 hours' GROUP BY sat ORDER BY sat")
+    return [(str(r[0])[11:16], int(r[1])) for r in cur.fetchall()]
+
+
+# Paneli nadzorne ploče iza prvog (ADR 0129): svaki je zasebna
+# poveznica (?panel=...), podaci se iz baze učitavaju tek na klik,
+# ne pri otvaranju programa. Prvi panel (poslovi u redu čekanja,
+# aktivna pobiranja) učitava se odmah kao i dosad. „tvrdnje“
+# prikazuje app.py (kartice/tablice tvrdnji), ovdje je samo
+# poveznica da popis ostane na jednom mjestu.
+PANELI = (("popis", "poslovi_popis"),
+          ("graf-preostalo", "poslovi_graf_preostalo"),
+          ("graf-sat", "poslovi_graf_sat"),
+          ("pauzirano", "poslovi_pauzirano"),
+          ("gotovo", "poslovi_gotovo_panel"),
+          ("tvrdnje", "nav_tvrdnje"))
+_PANEL_STATUS = {"pauzirano": "paused", "gotovo": "done"}
 
 
 def _graf_preostalo(vrste, lang):
@@ -893,7 +913,7 @@ def _popis_poslova_html(lang, kljuc, ukupno, poslovi, stranica):
     dijelovi = []
     if stranica > 1:
         dijelovi.append(
-            f'<a href="/?poslovi_vrsta={kljuc}'
+            f'<a href="/?panel=popis&poslovi_vrsta={kljuc}'
             f'&poslovi_stranica={stranica - 1}#poslovi-{kljuc}">'
             f'{e(i18n.t("prethodna", lang))}</a>')
     dijelovi.append(
@@ -902,7 +922,7 @@ def _popis_poslova_html(lang, kljuc, ukupno, poslovi, stranica):
         f'{ukupno:,})'.replace(",", "."))
     if stranica < stranica_ukupno:
         dijelovi.append(
-            f'<a href="/?poslovi_vrsta={kljuc}'
+            f'<a href="/?panel=popis&poslovi_vrsta={kljuc}'
             f'&poslovi_stranica={stranica + 1}#poslovi-{kljuc}">'
             f'{e(i18n.t("sljedeca", lang))}</a>')
     return ("".join(_posao_html(p, lang) for p in poslovi)
@@ -919,7 +939,7 @@ def _vrsta_hide_show(lang, v, odabrana, popis_html=""):
     se učitava tek odabirom vrste."""
     kljuc = v["kljuc"]
     otvoreno = kljuc == odabrana
-    veza = "/" if otvoreno else f"/?poslovi_vrsta={kljuc}#poslovi-{kljuc}"
+    veza = "/?panel=popis" if otvoreno else f"/?panel=popis&poslovi_vrsta={kljuc}#poslovi-{kljuc}"
     strelica = "▾" if otvoreno else "▸"
     broj = f"{_preostalo(v):,}".replace(",", ".")
     return (f'<div class="vrsta-poslovi" id="poslovi-{kljuc}">'
@@ -945,38 +965,92 @@ def _popis_vrsta_html(lang, vrste, odabrana, popis):
                    for v in vidljive)
 
 
-def _hide_panel(lang, naslov_kljuc, vrste):
+def _hide_panel(lang, naslov_kljuc, vrste, otvoreno=False):
     if not vrste:
         return ""
     ukupno = sum(_preostalo(v) for v in vrste)
+    ukupno_tekst = f"{ukupno:,}".replace(",", ".")
     redovi = "".join(
         f'<tr><td>{_oznaka_vrste(v, lang)}</td>'
         f'<td style="text-align:right"><strong>{_preostalo(v):,}</strong></td></tr>'
         .replace(",", ".") for v in vrste)
-    return (f'<details class="panel"><summary><h2>'
-            f'{e(i18n.t(naslov_kljuc, lang))} ({ukupno:,})</h2></summary>'
-            f'<div class="tab-omot"><table>{redovi}</table></div></details>'
-            .replace(f"({ukupno:,})", "(" + f"{ukupno:,}".replace(",", ".") + ")"))
+    naslov = f'{e(i18n.t(naslov_kljuc, lang))} ({ukupno_tekst})'
+    tablica = f'<div class="tab-omot"><table>{redovi}</table></div>'
+    if otvoreno:
+        # Otvoren klikom poveznice (ADR 0129): panel se prikazuje
+        # izravno, bez dodatnog klika na sklopivi naslov.
+        return (f'<div class="panel" style="margin-bottom:1.4rem">'
+                f'<h2>{naslov}</h2>{tablica}</div>')
+    return (f'<details class="panel"><summary><h2>{naslov}</h2></summary>'
+            f'{tablica}</details>')
+
+
+
+def _poveznice_panela(lang, odabrani):
+    """Poveznice ostalih panela; svaka učitava samo svoj panel."""
+    dijelovi = []
+    for kljuc, naslov_kljuc in PANELI:
+        if kljuc == odabrani:
+            dijelovi.append(
+                f'<a href="/" aria-current="page">'
+                f'{e(i18n.t(naslov_kljuc, lang))} ▾</a>')
+        else:
+            dijelovi.append(
+                f'<a href="/?panel={kljuc}">'
+                f'{e(i18n.t(naslov_kljuc, lang))} ▸</a>')
+    return ('<p class="paneli-poveznice" style="display:flex;'
+            'flex-wrap:wrap;gap:1.2rem;font-size:1.15rem">'
+            + "".join(dijelovi) + "</p>")
 
 
 def panel(lang, vrste=None, po_satu=None, dodatno=None, wave_id=None,
-          par=None, popis=None):
-    """HTML panel; bez podataka čita bazu (DATABASE_URL)."""
+          par=None, popis=None, conn=None):
+    """HTML nadzorne ploče; bez podataka čita bazu (DATABASE_URL).
+
+    Pri otvaranju učitava se samo prvi panel (poslovi u redu
+    čekanja, aktivna pobiranja). Ostali paneli (popis poslova po
+    vrsti, grafovi, pauzirano, gotovo) zasebne su poveznice
+    (?panel=...) i podaci im se iz baze učitavaju tek na klik
+    (ADR 0129); prije su se pri svakom otvaranju računale brojke
+    za sva tri statusa pobiranja, što je s puno podataka u bazi
+    postalo podatkovno zahtjevno. Podaci i redoslijed isti su kao
+    prije, mijenja se samo trenutak učitavanja.
+    """
     par = par or {}
     odabrana = par.get("poslovi_vrsta", "")
+    odabrani_panel = par.get("panel", "")
+    if odabrana and not odabrani_panel:
+        # Stare poveznice popisa poslova (?poslovi_vrsta=...).
+        odabrani_panel = "popis"
+    if odabrani_panel not in dict(PANELI):
+        odabrani_panel = ""
     try:
         stranica = max(1, int(par.get("poslovi_stranica", 1) or 1))
     except (TypeError, ValueError):
         stranica = 1
     if vrste is None:
-        import os
-        import psycopg
-        with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-            vrste, po_satu, dodatno = podaci_iz_baze(conn, wave_id)
-            if odabrana and _upit_poslova(odabrana) is not None:
+        zatvori = False
+        if conn is None:
+            import os
+            import psycopg
+            conn = psycopg.connect(os.environ["DATABASE_URL"])
+            zatvori = True
+        try:
+            with conn.cursor() as cur:
+                vrste = _vrste_za_status(cur, "active")
+                if odabrani_panel == "graf-sat":
+                    po_satu = _po_satu(cur)
+                elif odabrani_panel in _PANEL_STATUS:
+                    dodatno = {odabrani_panel: _vrste_za_status(
+                        cur, _PANEL_STATUS[odabrani_panel])}
+            if (odabrani_panel == "popis" and odabrana
+                    and _upit_poslova(odabrana) is not None):
                 ukupno, poslovi = poslovi_vrste(conn, odabrana, stranica)
                 popis = _popis_poslova_html(lang, odabrana, ukupno,
                                             poslovi, stranica)
+        finally:
+            if zatvori:
+                conn.close()
     uk = sazetak(vrste)
     napomena = (f' {e(i18n.t("poslovi_dio_nepoznat", lang))}'
                 if uk["ima_nepoznato"] else "")
@@ -988,7 +1062,7 @@ def panel(lang, vrste=None, po_satu=None, dodatno=None, wave_id=None,
         f'<td style="text-align:right">{e(oblikuj_trajanje(v["procjena_sati"], lang,
                                      v.get("u_koraku", False)))}</td></tr>'
         .replace(",", ".") for v in vrste)
-    return f"""<div class="panel" style="margin-bottom:1.4rem">
+    prvi = f"""<div class="panel" style="margin-bottom:1.4rem">
 <h2>{e(i18n.t("poslovi_naslov", lang))}</h2>
 <p style="font-size:1.3rem"><strong>{uk["ukupno"]:,}</strong>
 {e(i18n.t("poslovi_ceka", lang))} ·
@@ -1002,12 +1076,26 @@ def panel(lang, vrste=None, po_satu=None, dodatno=None, wave_id=None,
 <th style="text-align:right">{e(i18n.t("poslovi_tempo", lang))}</th>
 <th style="text-align:right">{e(i18n.t("poslovi_procjena", lang))}</th></tr>
 {redovi}</table></div>
-<h3>{e(i18n.t("poslovi_popis", lang))}</h3>
-{_popis_vrsta_html(lang, vrste, odabrana, popis)}
-<h3>{e(i18n.t("poslovi_graf_preostalo", lang))}</h3>
-{_graf_preostalo(vrste, lang)}
-<h3>{e(i18n.t("poslovi_graf_sat", lang))}</h3>
-{_graf_po_satu(po_satu or [], lang)}
-</div>
-{_hide_panel(lang, "poslovi_pauzirano", (dodatno or {}).get("pauzirano"))}
-{_hide_panel(lang, "poslovi_gotovo_panel", (dodatno or {}).get("gotovo"))}""".replace(f'{uk["ukupno"]:,}', f'{uk["ukupno"]:,}'.replace(",", "."))
+</div>""".replace(f'{uk["ukupno"]:,}', f'{uk["ukupno"]:,}'.replace(",", "."))
+    dijelovi = [prvi, _poveznice_panela(lang, odabrani_panel)]
+    if odabrani_panel == "popis":
+        dijelovi.append(
+            f'<div class="panel" style="margin-bottom:1.4rem">'
+            f'<h2>{e(i18n.t("poslovi_popis", lang))}</h2>'
+            f'{_popis_vrsta_html(lang, vrste, odabrana, popis)}</div>')
+    elif odabrani_panel == "graf-preostalo":
+        dijelovi.append(
+            f'<div class="panel" style="margin-bottom:1.4rem">'
+            f'<h2>{e(i18n.t("poslovi_graf_preostalo", lang))}</h2>'
+            f'{_graf_preostalo(vrste, lang)}</div>')
+    elif odabrani_panel == "graf-sat":
+        dijelovi.append(
+            f'<div class="panel" style="margin-bottom:1.4rem">'
+            f'<h2>{e(i18n.t("poslovi_graf_sat", lang))}</h2>'
+            f'{_graf_po_satu(po_satu or [], lang)}</div>')
+    elif odabrani_panel in _PANEL_STATUS:
+        naslov_kljuc = dict(PANELI)[odabrani_panel]
+        dijelovi.append(_hide_panel(
+            lang, naslov_kljuc, (dodatno or {}).get(odabrani_panel),
+            otvoreno=True))
+    return "".join(dijelovi)

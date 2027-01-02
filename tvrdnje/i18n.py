@@ -396,7 +396,7 @@ PRIJEVODI = {
     "poslovi_w3c": {"hr": "W3C valjanost HTML i CSS", "en": "W3C HTML and CSS validity"},
     "poslovi_postkvantna": {"hr": "Spremnost servera domena za postkvantnu kriptografiju",
                             "en": "Domain server readiness for post-quantum cryptography"},
-    "poslovi_sva_aktivna": {"hr": "Prikazana su sva aktivna pobiranja zajedno; pauzirano i gotovo je u sklopivim panelima ispod.", "en": "All active crawlings are shown together; paused and finished crawlings are in the collapsible panels below."},
+    "poslovi_sva_aktivna": {"hr": "Prikazana su sva aktivna pobiranja zajedno; ostali paneli učitavaju se klikom na poveznice ispod.", "en": "All active crawlings are shown together; the other panels load by clicking the links below."},
     "pobiranje_odabir": {"hr": "Pobiranje", "en": "Crawling"},
     "red_odabrano": {"hr": "Odabrano pobiranje", "en": "Selected crawling"},
     "poslovi_popis": {"hr": "Popis poslova po vrsti", "en": "Jobs by kind"},

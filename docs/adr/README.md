@@ -81,3 +81,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0126 Održivost i performanse (Green Web): vrsta posla zadano isključena, težina naslovnice iz pobranih resursa, CO2 procjena po SWD v4 (0,300 kWh/GB x 494 g/kWh, ocjena A+..F, zeleni hosting 0,245), WebP/AVIF i WOFF2 udjeli, Brotli/Zstd/gzip kompresija, zeleni hosting iz lokalnog skupa po ASN-u (bez skupa nepoznato), javno agregati (migracija 040)
 - 0127 Otpornost workera: izolacija greške po domeni, inet objekti iz baze, prazan batch zatvara transakciju
 - 0128 Ploča poslova: tempo je stvarno završeno zadnji sat (ne gasi se na 0), vrsta bez posla uz nezavršene domene aktivnog pobiranja je „u koraku (čeka pobiranje)“, ne „gotovo“
+- 0129 Nadzorna ploča: pri otvaranju samo prvi panel (poslovi u redu čekanja), ostali paneli (popis poslova, grafovi, pauzirano, gotovo, tvrdnje) zasebne poveznice s učitavanjem iz baze tek na klik; podaci i redoslijed isti
