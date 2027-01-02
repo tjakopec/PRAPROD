@@ -62,16 +62,65 @@ def _upisi_chunkove(cur, tekst, page_id=None, document_text_id=None):
     return len(dijelovi)
 
 
-def _obradi_dokument(cur, resource_id, sadrzaj, ext, statistika):
+def _vezi_dokument(cur, crawling_domain_id, page_id, resource_id, url,
+                   otisak, putanja, velicina, mime, ext):
+    """Kanonski dokument po pobiranju+hashu i vezna tablica (ADR 0130).
+
+    Isti sadrzaj na vise URL-ova/stranica/domena istog pobiranja jedan
+    je dokument; vrijeme pronalaska biljezi se samo u document_page.
+    Vraca document_id ili None (bez hasha nema kanonskog dokumenta).
+    """
+    if not otisak:
+        return None
+    cur.execute(
+        "INSERT INTO crawling_document (crawling_id, "
+        "content_hash_sha256, local_path, file_size_bytes, mime_type, "
+        "file_type) SELECT cd.crawling_id, %s, %s, %s, %s, %s "
+        "FROM crawling_domain cd WHERE cd.id = %s "
+        "ON CONFLICT (crawling_id, content_hash_sha256) DO UPDATE SET "
+        "local_path = coalesce(crawling_document.local_path, "
+        "EXCLUDED.local_path), "
+        "file_size_bytes = coalesce(crawling_document.file_size_bytes, "
+        "EXCLUDED.file_size_bytes), "
+        "mime_type = coalesce(crawling_document.mime_type, "
+        "EXCLUDED.mime_type), "
+        "file_type = coalesce(crawling_document.file_type, "
+        "EXCLUDED.file_type) RETURNING id",
+        (otisak, putanja, velicina, mime, ext, crawling_domain_id))
+    red = cur.fetchone()
+    if not red:
+        return None
+    document_id = red[0]
+    cur.execute("UPDATE page_resource SET document_id = %s WHERE id = %s",
+                (document_id, resource_id))
+    cur.execute(
+        "INSERT INTO document_page (document_id, page_id, "
+        "page_resource_id, resource_url) VALUES (%s,%s,%s,%s) "
+        "ON CONFLICT (page_resource_id) DO NOTHING",
+        (document_id, page_id, resource_id, url))
+    return document_id
+
+
+def _obradi_dokument(cur, resource_id, sadrzaj, ext, statistika,
+                     document_id=None):
+    if document_id is not None:
+        # Isti sadrzaj vec ima kanonski tekst: ekstrakcija i chunkovi
+        # rade se jednom po dokumentu, ne po pojavljivanju (ADR 0130).
+        cur.execute("SELECT 1 FROM document_text WHERE document_id = %s "
+                    "LIMIT 1", (document_id,))
+        if cur.fetchone():
+            statistika["dokumenti_tekst"] += 1
+            return
     tekst, alat, verzija, stranice, status, greska = izvuci_tekst(sadrzaj, ext)
     anon = anonimiziraj(tekst) if tekst else None
     cur.execute(
-        "INSERT INTO document_text (page_resource_id, extracted_text, tool, "
+        "INSERT INTO document_text (page_resource_id, document_id, "
+        "extracted_text, tool, "
         "tool_version, page_count, char_count, text_hash_sha256, anonymized, "
-        "status, error) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+        "status, error) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
         "ON CONFLICT (page_resource_id, tool, tool_version) DO NOTHING "
         "RETURNING id",
-        (resource_id, anon, alat, verzija, stranice,
+        (resource_id, document_id, anon, alat, verzija, stranice,
          len(anon) if anon else 0,
          sha256(anon.encode("utf-8")) if anon else None,
          bool(anon), status, greska))
@@ -107,13 +156,18 @@ def process_and_save_resource(conn, cur, crawling_domain_id, page_id,
             "content_length_bytes, content_hash_sha256, local_path, status_code, "
             "response_headers_jsonb, content_modified_at, is_document, downloaded_at) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, CURRENT_TIMESTAMP) "
-            "ON CONFLICT (page_id, resource_url) DO NOTHING",
+            "ON CONFLICT (page_id, resource_url) DO NOTHING RETURNING id",
             (page_id, crawling_domain_id, resource_url, postojeci[1],
              postojeci[2], postojeci[3], postojeci[4], postojeci[3],
              postojeci[5], postojeci[6], postojeci[7],
              json.dumps(postojeci[8]) if isinstance(postojeci[8], dict)
              else postojeci[8],
              postojeci[9], postojeci[10]))
+        red = cur.fetchone()
+        if red and postojeci[10]:
+            _vezi_dokument(cur, crawling_domain_id, page_id, red[0],
+                           resource_url, postojeci[5], postojeci[6],
+                           postojeci[3], postojeci[4], postojeci[2])
         statistika["resursi_dedup"] += 1
         return
 
@@ -176,5 +230,11 @@ def process_and_save_resource(conn, cur, crawling_domain_id, page_id,
     statistika["resursi"] += 1
     if dokument:
         statistika["dokumenti"] += 1
+        document_id = None
+        if red:
+            document_id = _vezi_dokument(
+                cur, crawling_domain_id, page_id, red[0], resource_url,
+                otisak, putanja, odg.velicina, mime, ext)
         if red and odg.status == 200 and odg.sadrzaj and not odg.prevelik:
-            _obradi_dokument(cur, red[0], odg.sadrzaj, ext, statistika)
+            _obradi_dokument(cur, red[0], odg.sadrzaj, ext, statistika,
+                             document_id=document_id)

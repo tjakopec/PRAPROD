@@ -127,6 +127,20 @@ _STUPAC_VRSTE = (
 )
 
 
+# Redoslijed izvodjenja po pobiranju (ADR 0130): pobiranje, analize
+# po domeni/stranici, OCR, embedding, portovi na kraju.
+REDOSLIJED_IZVODENJA = (
+    "pobiranje", "tehnologije", "snimke", "lighthouse", "w3c",
+    "postkvantna", "semantika", "sigurnost", "graf", "ai",
+    "odrzivost", "preglednik", "mrezna", "ocr", "embedding",
+    "portovi")
+
+
+def poredaj_vrste(vrste):
+    red = {kljuc: i for i, kljuc in enumerate(REDOSLIJED_IZVODENJA)}
+    return sorted(vrste, key=lambda v: red.get(v["kljuc"], 999))
+
+
 def _nedovrsene_vrste(cur, status, u):
     """Vrste kojima aktivno pobiranje još može stvoriti posao.
 
@@ -253,7 +267,9 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
             uvjet_vrste = ("(pr.is_document OR (pr.mime_type LIKE "
                            "'image/%%' AND "
                            "coalesce(pr.file_size_bytes,0) > 20000))")
-            ceka = _broj(cur, "SELECT count(*) FROM page_resource pr "
+            ceka = _broj(cur, "SELECT count(DISTINCT "
+                              "coalesce(pr.document_id, -pr.id)) "
+                              "FROM page_resource pr "
                               "JOIN crawling_domain cd "
                               "ON cd.id=pr.crawling_domain_id "
                               "JOIN crawling c ON c.id=cd.crawling_id "
@@ -535,7 +551,8 @@ def _vrste_za_status(cur, status, wave_id=None, iskljuci_id=None):
     # tempo ostaje stvarno završeno zadnji sat i kad je red prazan,
     # a vrsta koja čeka nezavršene domene aktivnog pobiranja
     # označena je „u koraku“, ne „gotovo“ (ADR 0128).
-    return _primijeni_u_koraku(vrste, _nedovrsene_vrste(cur, status, u))
+    return poredaj_vrste(
+        _primijeni_u_koraku(vrste, _nedovrsene_vrste(cur, status, u)))
 
 
 def podaci_iz_baze(conn, wave_id=None):

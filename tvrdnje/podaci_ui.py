@@ -343,6 +343,7 @@ def obrazac_novo_pobiranje(lang):
 <label>{i18n.t("naziv", lang)} <input name="naziv" required autofocus></label>
 <label>{i18n.t("razine", lang)} <input name="razine" type="number" value="1" min="1" max="6"></label>
 <label>{i18n.t("broj_niti", lang)} <input name="niti" type="number" value="10" min="1" max="128"></label>
+<label><input name="zadnja_razina_samo_poddomene" type="checkbox" value="1"> {i18n.t("zadnja_razina_samo_poddomene", lang)}</label>
 <label>{i18n.t("opis", lang)} <textarea name="opis" rows="3"></textarea></label>
 <label>{i18n.t("domene_pojedinacno", lang)}
 <textarea name="domene" rows="4"></textarea></label>
@@ -384,6 +385,7 @@ def obrazac_uredi_pobiranje(pobiranje, lang):
 <label>{i18n.t("broj_niti", lang)}
 <input name="niti" type="number" min="1" max="128"
  value="{pobiranje.get("thread_count", 10)}"></label>
+<label><input name="zadnja_razina_samo_poddomene" type="checkbox" value="1"{" checked" if pobiranje.get("last_level_subdomains_only") else ""}> {i18n.t("zadnja_razina_samo_poddomene", lang)}</label>
 <label>{i18n.t("opis", lang)}
 <textarea name="opis" rows="3">{e(pobiranje.get("description") or "")}</textarea></label>
 </div>
@@ -1641,13 +1643,16 @@ def prikazi_stranicu(par, lang, stranica, dokumenti, resursi=None):
             f'({broj(d.get("char_count"), lang)} {i18n.t("znakova", lang)})'
             + (f' · {e(i18n.t("datoteka_obrisana", lang))}'
                if d.get("file_deleted_at") else "")
-            + '</td></tr>')
+            + f'</td><td>{e(datum(d.get("found_at"), lang))}</td>'
+            + f'<td style="text-align:right">{broj(d.get("pojavljivanja"), lang)}</td></tr>')
     panel_dokumenti = f"""<details class="panel" open>
 <summary><h2 style="display:inline">{i18n.t("podaci_dokumenti", lang)} ({broj(dokumenti["total"], lang)})</h2></summary>
 {_filtri(putanja, [("q", i18n.t("podaci_pretraga_dokumenta", lang),
                      par.get("q", ""), None)], lang)}
 {_tablica([i18n.t("datoteka", lang), i18n.t("tip", lang),
-           i18n.t("velicina", lang), i18n.t("tekst_status", lang)],
+           i18n.t("velicina", lang), i18n.t("tekst_status", lang),
+           i18n.t("dokument_pronaden", lang),
+           i18n.t("dokument_pojavljivanja", lang)],
           redovi_dokumenata, lang)}
 {_stranicenje(par, dokumenti, putanja, lang)}
 </details>"""

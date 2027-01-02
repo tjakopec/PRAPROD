@@ -282,9 +282,11 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
             "status_code = %s, content_type = %s, final_url = %s, "
             "remarks = 'Moved to page_resource', timestamp = CURRENT_TIMESTAMP "
             "WHERE id = %s", (odg.status, odg.content_type, final_url, page_id))
-        process_and_save_resource(
-            conn, cur, cd_id, page_id, page_url, "a", ctx["etika"],
-            ctx["settings"], ctx["user_agent"], statistika)
+        if not (ctx.get("last_level_subdomains_only")
+                and level >= ctx["max_level"]):
+            process_and_save_resource(
+                conn, cur, cd_id, page_id, page_url, "a", ctx["etika"],
+                ctx["settings"], ctx["user_agent"], statistika)
         conn.commit()
         statistika["stranice"] += 1
         return
@@ -354,6 +356,39 @@ def crawl_single_page(conn, cur, ctx, page_id, page_url, level, statistika):
     if odg.status == 200:
         statistika["stranice_ok"] += 1
     if duplikat or odg.status != 200:
+        conn.commit()
+        return
+
+    if ctx.get("last_level_subdomains_only") and level >= ctx["max_level"]:
+        # Zadnja razina samo trazenje poddomena (ADR 0130): stranica
+        # se dohvaca i poveznice parsiraju samo za otkrivanje novih
+        # poddomena; bez chunkova, resursa, dokumenata i poslova po
+        # stranici na toj razini. Iskljucena opcija = kao do sada.
+        for href, _tekst_poveznice in parsirano.links:
+            if not href or href.strip().lower().startswith(
+                    ("javascript:", "mailto:", "tel:", "#")):
+                continue
+            puni = normalize_url(urljoin(final_url, href.strip()))
+            parsed = urlparse(puni)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                continue
+            if je_datoteka(puni):
+                continue
+            aliasi = ctx.get("aliasi", set())
+            if not is_internal_link(parsed.netloc, ctx["base_domain"],
+                                    ctx["root_domain"], aliasi):
+                kandidat = cisti_host(parsed.netloc)
+                if je_kandidat_za_provjeru(kandidat, ctx["root_domain"],
+                                           ctx["base_domain"], aliasi):
+                    _provjeri_kandidata_aliasa(conn, cur, ctx, kandidat,
+                                               statistika)
+                    aliasi = ctx.get("aliasi", set())
+            if is_internal_link(parsed.netloc, ctx["base_domain"],
+                                ctx["root_domain"], aliasi) and \
+                    is_actual_subdomain(parsed.netloc, ctx["base_domain"],
+                                        ctx["root_domain"], aliasi):
+                _stvori_poddomenu(cur, ctx, cisti_host(parsed.netloc),
+                                  statistika)
         conn.commit()
         return
 

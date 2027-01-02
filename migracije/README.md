@@ -132,3 +132,12 @@ Ekstenzija `vector` se ne uklanja (koriste je i budući embeddingi).
   `crawling_domain.green_checked_at`/`green_error`, šifrarnik
   `green_finding_type` hr/en i `domain_green_finding`
   (s `value_num` za težinu, CO2 i udjele formata).
+
+## 041_optimizacija_150k.sql
+
+- ADR 0130: `crawling.last_level_subdomains_only` (zadano
+  isključeno), kanonski `crawling_document` po pobiranju+hashu
+  bez datuma, vezna tablica `document_page` s vremenom
+  pronalaska, `page_resource.document_id`,
+  `document_text.document_id`, indeksi za brisanje u serijama,
+  backfill bez brisanja podataka.

@@ -220,6 +220,12 @@ PRIJEVODI = {
     "novo_pobiranje": {"hr": "Novo pobiranje", "en": "New crawling"},
     "naziv": {"hr": "Naziv", "en": "Name"},
     "razine": {"hr": "Razine", "en": "Levels"},
+    "zadnja_razina_samo_poddomene": {
+        "hr": "Zadnja razina samo traženje poddomena",
+        "en": "Last level only searches for subdomains"},
+    "dokument_pronaden": {"hr": "Pronađen", "en": "Found"},
+    "dokument_pojavljivanja": {"hr": "Pojavljivanja u pobiranju",
+                               "en": "Occurrences in crawl"},
     "broj_niti": {"hr": "Broj niti (domena istodobno, najviše 128)",
                   "en": "Threads (domains at once, max 128)"},
     "niti": {"hr": "Niti", "en": "Threads"},

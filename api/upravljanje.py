@@ -221,7 +221,8 @@ def create_wave(conn, name, levels=1, description=None, actor="sustav",
                 vrste=None, snimke_opseg="naslovnice",
                 lighthouse_opseg="naslovnice", w3c_opseg="naslovnice",
                 preglednik_opseg="naslovnice",
-                domene=None, niti=None):
+                domene=None, niti=None,
+                zadnja_razina_samo_poddomene=False):
     """Novo pobiranje (ADR 0019): razina zadano 1, vrste poslova zadano
     samo pobiranje, domene se odmah stavljaju u red."""
     vrste = normaliziraj_vrste(vrste)
@@ -232,16 +233,18 @@ def create_wave(conn, name, levels=1, description=None, actor="sustav",
             "INSERT INTO crawling (name, description, startdate, levels_crawling, "
             "thread_count, "
             f"status, is_active, {stupci}, screenshot_scope, "
-            "lighthouse_scope, w3c_scope, browser_security_scope) "
+            "lighthouse_scope, w3c_scope, browser_security_scope, "
+            "last_level_subdomains_only) "
             "VALUES (%s,%s,CURRENT_TIMESTAMP,%s,%s,'draft',FALSE,"
-            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 4))
+            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 5))
             + ") RETURNING id",
             (name, description, levels, niti,
              *(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),
              normaliziraj_opseg(lighthouse_opseg),
              normaliziraj_opseg(w3c_opseg),
-             normaliziraj_opseg(preglednik_opseg)))
+             normaliziraj_opseg(preglednik_opseg),
+             bool(zadnja_razina_samo_poddomene)))
         wave_id = cur.fetchone()[0]
         _log(cur, actor, "create", "crawling", wave_id,
              {"name": name, "vrste": vrste, "niti": niti})
@@ -267,7 +270,7 @@ def kopiraj_wave(conn, wave_id, actor="sustav"):
         cur.execute(
             "SELECT name, description, levels_crawling, thread_count, "
             f"{stupci}, screenshot_scope, lighthouse_scope, w3c_scope, "
-            "browser_security_scope "
+            "browser_security_scope, last_level_subdomains_only "
             "FROM crawling WHERE id = %s", (wave_id,))
         red = cur.fetchone()
         if not red:
@@ -277,9 +280,9 @@ def kopiraj_wave(conn, wave_id, actor="sustav"):
             "INSERT INTO crawling (name, description, startdate, "
             "levels_crawling, thread_count, status, is_active, "
             f"{stupci}, screenshot_scope, lighthouse_scope, w3c_scope, "
-            "browser_security_scope) "
+            "browser_security_scope, last_level_subdomains_only) "
             "VALUES (%s,%s,CURRENT_TIMESTAMP,%s,%s,'draft',FALSE,"
-            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 4))
+            + ",".join(["%s"] * (len(VRSTE_POSLOVA) + 5))
             + ") RETURNING id",
             (naziv, red[1], red[2], red[3], *red[4:]))
         novi_id = cur.fetchone()[0]
@@ -360,7 +363,8 @@ def _nadopuni_red_stranica(cur, wave_id):
 
 def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
                   lighthouse_opseg="naslovnice", w3c_opseg="naslovnice",
-                  preglednik_opseg="naslovnice", actor="sustav"):
+                  preglednik_opseg="naslovnice", actor="sustav",
+                  zadnja_razina_samo_poddomene=False):
     """Naknadno uključivanje/isključivanje vrsta poslova pobiranja."""
     vrste = normaliziraj_vrste(vrste)
     with conn.cursor() as cur:
@@ -370,12 +374,14 @@ def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
         cur.execute(
             f"UPDATE crawling SET {postavke}, screenshot_scope = %s, "
             "lighthouse_scope = %s, w3c_scope = %s, "
-            "browser_security_scope = %s WHERE id = %s",
+            "browser_security_scope = %s, "
+            "last_level_subdomains_only = %s WHERE id = %s",
             (*(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),
              normaliziraj_opseg(lighthouse_opseg),
              normaliziraj_opseg(w3c_opseg),
-             normaliziraj_opseg(preglednik_opseg), wave_id))
+             normaliziraj_opseg(preglednik_opseg),
+             bool(zadnja_razina_samo_poddomene), wave_id))
         _nadopuni_red_stranica(cur, wave_id)
         _log(cur, actor, "vrste_poslova", "crawling", wave_id,
              {"vrste": vrste})
@@ -387,7 +393,8 @@ def set_job_types(conn, wave_id, vrste, snimke_opseg="naslovnice",
 def uredi_wave(conn, wave_id, name, levels, description, vrste,
                snimke_opseg="naslovnice", lighthouse_opseg="naslovnice",
                w3c_opseg="naslovnice", preglednik_opseg="naslovnice",
-               actor="sustav", niti=None):
+               actor="sustav", niti=None,
+               zadnja_razina_samo_poddomene=False):
     """Promjena podataka pobiranja (naziv, opis, razine, vrste poslova i
     opsezi) u jednoj izmjeni; samo pauzirano ili nacrt (ADR 0021)."""
     name = (name or "").strip()
@@ -404,13 +411,15 @@ def uredi_wave(conn, wave_id, name, levels, description, vrste,
             f"levels_crawling = %s, thread_count = %s, {postavke}, "
             "screenshot_scope = %s, "
             "lighthouse_scope = %s, w3c_scope = %s, "
-            "browser_security_scope = %s WHERE id = %s",
+            "browser_security_scope = %s, "
+            "last_level_subdomains_only = %s WHERE id = %s",
             (name, description or None, levels, niti,
              *(vrste[k] for k in VRSTE_POSLOVA),
              normaliziraj_opseg(snimke_opseg),
              normaliziraj_opseg(lighthouse_opseg),
              normaliziraj_opseg(w3c_opseg),
-             normaliziraj_opseg(preglednik_opseg), wave_id))
+             normaliziraj_opseg(preglednik_opseg),
+             bool(zadnja_razina_samo_poddomene), wave_id))
         _nadopuni_red_stranica(cur, wave_id)
         _log(cur, actor, "uredi", "crawling", wave_id,
              {"name": name, "razine": levels, "vrste": vrste, "niti": niti})
@@ -779,11 +788,60 @@ def provjeri_brisanje_pobiranja(conn, wave_id, potvrda):
     return naziv
 
 
-def delete_wave(conn, wave_id, potvrda, actor="sustav"):
-    """Briše pobiranje i sve njegove podatke u bazi i na disku (ADR 0018).
+VELICINA_SERIJE_BRISANJA = 5000
 
-    Datoteke su content-addressed i mogu biti dijeljene s drugim
-    pobiranjima; s diska se uklanjaju samo one bez preostale reference.
+_TABLICE_STRANICE = (
+    "page_digital_continuity_security", "page_lighthouse_result",
+    "page_network_http_telemetry", "page_seo_content_analysis",
+    "page_ssl_cert_details", "page_technical_metrics",
+    "page_visual_gestalt_analysis", "page_w3c_error",
+    "page_w3c_result", "external_link", "page_link", "page_job",
+    "page_browser_security", "praprod_lighthouse",
+    "praprod_snapshot", "praprod_snimka", "document_page")
+
+
+def _obrisi_datoteke_bez_reference(conn, putanje):
+    """Fizicki ukloni datoteke serije bez preostale reference."""
+    if not putanje:
+        return 0
+    popis = list(putanje)
+    preostale = set()
+    with conn.cursor() as cur:
+        for sql in (
+                "SELECT html_local_path FROM page "
+                "WHERE html_local_path = ANY(%s)",
+                "SELECT screenshot_path FROM page "
+                "WHERE screenshot_path = ANY(%s)",
+                "SELECT local_path FROM page_resource "
+                "WHERE local_path = ANY(%s)",
+                "SELECT local_path FROM crawling_document "
+                "WHERE local_path = ANY(%s)",
+                "SELECT datoteka FROM praprod_snimka "
+                "WHERE datoteka = ANY(%s)"):
+            cur.execute(sql, (popis,))
+            preostale |= {r[0] for r in cur.fetchall() if r[0]}
+    obrisano = 0
+    for putanja in putanje - preostale:
+        puna = putanja_za_brisanje(putanja)
+        if puna:
+            try:
+                os.remove(puna)
+                obrisano += 1
+            except FileNotFoundError:
+                pass
+    return obrisano
+
+
+def delete_wave(conn, wave_id, potvrda, actor="sustav"):
+    """Brise pobiranje u serijama s commitom po seriji (ADR 0130).
+
+    Prije se sve brisalo jednom transakcijom uz ucitavanje svih
+    ID-eva u memoriju i OR uvjete preko stupaca, sto je na velikom
+    pobiranju skeniralo cijele tablice satima. Sada: serije od
+    VELICINA_SERIJE_BRISANJA stranica, svaki stupac zasebnim
+    indeksiranim upitom, commit i brisanje datoteka serije nakon
+    svake serije. Datoteke su content-addressed i mogu biti
+    dijeljene; uklanjaju se samo bez preostale reference.
     """
     with conn.cursor() as cur:
         cur.execute("SELECT name, status FROM crawling WHERE id = %s",
@@ -793,106 +851,130 @@ def delete_wave(conn, wave_id, potvrda, actor="sustav"):
             raise ValueError("pobiranje ne postoji")
         naziv, status = red
         provjeri_brisanje(status, naziv, potvrda)
-        cur.execute("SELECT id FROM crawling_domain WHERE crawling_id = %s",
-                    (wave_id,))
-        poslovi = [r[0] for r in cur.fetchall()]
-        cur.execute("SELECT id, html_local_path, screenshot_path FROM page "
-                    "WHERE crawling_domain_id = ANY(%s)", (poslovi,))
-        stranice = cur.fetchall()
-        page_ids = [r[0] for r in stranice]
-        cur.execute("SELECT id, local_path FROM page_resource "
-                    "WHERE crawling_domain_id = ANY(%s) OR page_id = ANY(%s)",
-                    (poslovi, page_ids))
-        resursi = cur.fetchall()
-        resource_ids = [r[0] for r in resursi]
-        cur.execute("SELECT datoteka FROM praprod_snimka "
-                    "WHERE page_id = ANY(%s) AND datoteka <> ''", (page_ids,))
-        putanje = {r[1] for r in stranice if r[1]} | {r[2] for r in stranice if r[2]} \
-            | {r[1] for r in resursi if r[1]} | {r[0] for r in cur.fetchall()}
-        cur.execute("SELECT id FROM document_text "
-                    "WHERE page_resource_id = ANY(%s)", (resource_ids,))
-        doc_ids = [r[0] for r in cur.fetchall()]
-        cur.execute("SELECT id FROM text_chunk WHERE page_id = ANY(%s) "
-                    "OR document_text_id = ANY(%s)", (page_ids, doc_ids))
-        chunk_ids = [r[0] for r in cur.fetchall()]
-        # tvrdnje čiji su svi dokazi iz ovog pobiranja brišu se s njim
-        cur.execute(
-            "SELECT DISTINCT claim_id FROM claim_evidence WHERE "
-            "crawling_domain_id = ANY(%s) OR page_id = ANY(%s) "
-            "OR document_text_id = ANY(%s) OR text_chunk_id = ANY(%s)",
-            (poslovi, page_ids, doc_ids, chunk_ids))
-        claim_ids = [r[0] for r in cur.fetchall()]
-        cur.execute(
-            "DELETE FROM claim_evidence WHERE crawling_domain_id = ANY(%s) "
-            "OR page_id = ANY(%s) OR document_text_id = ANY(%s) "
-            "OR text_chunk_id = ANY(%s)",
-            (poslovi, page_ids, doc_ids, chunk_ids))
-        obrisane_tvrdnje = 0
-        if claim_ids:
-            cur.execute("DELETE FROM claim_answer WHERE claim_id IN "
-                        "(SELECT id FROM claim WHERE id = ANY(%s) AND id NOT IN "
-                        "(SELECT claim_id FROM claim_evidence))", (claim_ids,))
-            cur.execute("DELETE FROM claim WHERE id = ANY(%s) AND id NOT IN "
-                        "(SELECT claim_id FROM claim_evidence)", (claim_ids,))
-            obrisane_tvrdnje = cur.rowcount
-        for tablica in ("text_chunk",):
-            cur.execute(f"DELETE FROM {tablica} WHERE page_id = ANY(%s) "
-                        "OR document_text_id = ANY(%s)", (page_ids, doc_ids))
-        cur.execute("DELETE FROM document_text WHERE id = ANY(%s)", (doc_ids,))
-        for tablica in ("page_digital_continuity_security",
-                        "page_lighthouse_result",
-                        "page_network_http_telemetry", "page_seo_content_analysis",
-                        "page_ssl_cert_details", "page_technical_metrics",
-                        "page_visual_gestalt_analysis", "page_w3c_error",
-                        "page_w3c_result", "external_link",
-                        "praprod_lighthouse", "praprod_snapshot",
-                        "praprod_snimka"):
-            cur.execute(f"DELETE FROM {tablica} WHERE page_id = ANY(%s)",
-                        (page_ids,))
-        cur.execute("DELETE FROM page_resource WHERE id = ANY(%s)",
-                    (resource_ids,))
-        cur.execute("DELETE FROM page WHERE id = ANY(%s)", (page_ids,))
-        for tablica in ("domain_technology", "domain_pq_tls"):
-            cur.execute(f"DELETE FROM {tablica} "
-                        "WHERE crawling_domain_id = ANY(%s)", (poslovi,))
-        cur.execute("DELETE FROM crawling_domain WHERE crawling_id = %s",
-                    (wave_id,))
-        _log(cur, actor, "delete", "crawling", wave_id,
-             {"name": naziv, "status": status, "poslovi": len(poslovi),
-              "stranice": len(page_ids), "resursi": len(resource_ids),
-              "dokumenti": len(doc_ids), "chunkovi": len(chunk_ids),
-              "tvrdnje": obrisane_tvrdnje, "datoteke": len(putanje)})
-        cur.execute("DELETE FROM crawling WHERE id = %s", (wave_id,))
-        # datoteke koje drugo pobiranje još referencira ostaju na disku
-        preostale = set()
-        if putanje:
-            cur.execute("SELECT html_local_path FROM page "
-                        "WHERE html_local_path = ANY(%s)", (list(putanje),))
-            preostale |= {r[0] for r in cur.fetchall()}
-            cur.execute("SELECT screenshot_path FROM page "
-                        "WHERE screenshot_path = ANY(%s)", (list(putanje),))
-            preostale |= {r[0] for r in cur.fetchall()}
-            cur.execute("SELECT local_path FROM page_resource "
-                        "WHERE local_path = ANY(%s)", (list(putanje),))
-            preostale |= {r[0] for r in cur.fetchall()}
-            cur.execute("SELECT datoteka FROM praprod_snimka "
-                        "WHERE datoteka = ANY(%s)", (list(putanje),))
-            preostale |= {r[0] for r in cur.fetchall()}
+        cur.execute("SELECT count(*) FROM crawling_domain "
+                    "WHERE crawling_id = %s", (wave_id,))
+        poslova = cur.fetchone()[0]
     conn.commit()
-    obrisanih_datoteka = 0
-    for putanja in putanje - preostale:
-        puna = putanja_za_brisanje(putanja)
-        if puna:
-            try:
-                os.remove(puna)
-                obrisanih_datoteka += 1
-            except FileNotFoundError:
-                pass
-    return {"id": wave_id, "name": naziv, "poslovi": len(poslovi),
-            "stranice": len(page_ids), "resursi": len(resource_ids),
-            "dokumenti": len(doc_ids), "chunkovi": len(chunk_ids),
-            "tvrdnje": obrisane_tvrdnje,
-            "datoteke": obrisanih_datoteka}
+    zbroj = {"stranice": 0, "resursi": 0, "dokumenti": 0,
+             "chunkovi": 0, "tvrdnje": 0, "datoteke": 0}
+    while True:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT p.id, p.html_local_path, p.screenshot_path "
+                "FROM page p JOIN crawling_domain cd "
+                "ON cd.id = p.crawling_domain_id "
+                "WHERE cd.crawling_id = %s ORDER BY p.id LIMIT %s",
+                (wave_id, VELICINA_SERIJE_BRISANJA))
+            stranice = cur.fetchall()
+            if not stranice:
+                break
+            page_ids = [r[0] for r in stranice]
+            putanje = {r[1] for r in stranice if r[1]} | \
+                {r[2] for r in stranice if r[2]}
+            cur.execute("SELECT id, local_path FROM page_resource "
+                        "WHERE page_id = ANY(%s)", (page_ids,))
+            resursi = cur.fetchall()
+            resource_ids = [r[0] for r in resursi]
+            putanje |= {r[1] for r in resursi if r[1]}
+            cur.execute("SELECT datoteka FROM praprod_snimka "
+                        "WHERE page_id = ANY(%s) AND datoteka <> ''",
+                        (page_ids,))
+            putanje |= {r[0] for r in cur.fetchall()}
+            doc_ids = []
+            if resource_ids:
+                cur.execute("SELECT id FROM document_text "
+                            "WHERE page_resource_id = ANY(%s)",
+                            (resource_ids,))
+                doc_ids = [r[0] for r in cur.fetchall()]
+            chunk_ids = []
+            cur.execute("SELECT id FROM text_chunk "
+                        "WHERE page_id = ANY(%s)", (page_ids,))
+            chunk_ids += [r[0] for r in cur.fetchall()]
+            if doc_ids:
+                cur.execute("SELECT id FROM text_chunk "
+                            "WHERE document_text_id = ANY(%s)",
+                            (doc_ids,))
+                chunk_ids += [r[0] for r in cur.fetchall()]
+            # Dokazi tvrdnji: svaki stupac zasebno (bez OR skeniranja).
+            for stupac, ids in (("page_id", page_ids),
+                                ("document_text_id", doc_ids),
+                                ("text_chunk_id", chunk_ids)):
+                if ids:
+                    cur.execute(
+                        f"DELETE FROM claim_evidence "
+                        f"WHERE {stupac} = ANY(%s)", (ids,))
+            if chunk_ids:
+                cur.execute("DELETE FROM embedding_job "
+                            "WHERE text_chunk_id = ANY(%s)",
+                            (chunk_ids,))
+            cur.execute("DELETE FROM text_chunk WHERE page_id = ANY(%s)",
+                        (page_ids,))
+            zbroj["chunkovi"] += cur.rowcount
+            if doc_ids:
+                cur.execute("DELETE FROM text_chunk "
+                            "WHERE document_text_id = ANY(%s)",
+                            (doc_ids,))
+                zbroj["chunkovi"] += cur.rowcount
+                cur.execute("DELETE FROM document_text "
+                            "WHERE id = ANY(%s)", (doc_ids,))
+                zbroj["dokumenti"] += cur.rowcount
+            for tablica in _TABLICE_STRANICE:
+                cur.execute(f"DELETE FROM {tablica} "
+                            "WHERE page_id = ANY(%s)", (page_ids,))
+            cur.execute("DELETE FROM page_resource "
+                        "WHERE page_id = ANY(%s)", (page_ids,))
+            zbroj["resursi"] += cur.rowcount
+            cur.execute("DELETE FROM page WHERE id = ANY(%s)",
+                        (page_ids,))
+            zbroj["stranice"] += cur.rowcount
+        conn.commit()
+        zbroj["datoteke"] += _obrisi_datoteke_bez_reference(
+            conn, putanje)
+    # Ostaci na razini pobiranja i domena, takodjer u serijama.
+    with conn.cursor() as cur:
+        cur.execute("SELECT local_path FROM crawling_document "
+                    "WHERE crawling_id = %s AND local_path IS NOT NULL",
+                    (wave_id,))
+        putanje_dokumenata = {r[0] for r in cur.fetchall()}
+        cur.execute("DELETE FROM claim_evidence WHERE claim_id IN "
+                    "(SELECT id FROM claim WHERE crawling_id = %s)",
+                    (wave_id,))
+        cur.execute("DELETE FROM claim_answer WHERE claim_id IN "
+                    "(SELECT id FROM claim WHERE crawling_id = %s)",
+                    (wave_id,))
+        cur.execute("DELETE FROM claim WHERE crawling_id = %s",
+                    (wave_id,))
+        zbroj["tvrdnje"] = cur.rowcount
+        cur.execute("DELETE FROM embedding_job WHERE crawling_id = %s",
+                    (wave_id,))
+        cur.execute("DELETE FROM page_job WHERE crawling_id = %s",
+                    (wave_id,))
+        cur.execute("DELETE FROM domain_link_edge "
+                    "WHERE crawling_id = %s", (wave_id,))
+        cur.execute("DELETE FROM crawling_document "
+                    "WHERE crawling_id = %s", (wave_id,))
+    conn.commit()
+    zbroj["datoteke"] += _obrisi_datoteke_bez_reference(
+        conn, putanje_dokumenata)
+    while True:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM crawling_domain WHERE id IN "
+                "(SELECT id FROM crawling_domain "
+                "WHERE crawling_id = %s ORDER BY id LIMIT %s)",
+                (wave_id, VELICINA_SERIJE_BRISANJA))
+            obrisano = cur.rowcount
+        conn.commit()
+        if not obrisano:
+            break
+    with conn.cursor() as cur:
+        _log(cur, actor, "delete", "crawling", wave_id,
+             {"name": naziv, "status": status, "poslovi": poslova,
+              **zbroj})
+        cur.execute("DELETE FROM crawling WHERE id = %s", (wave_id,))
+    conn.commit()
+    return {"id": wave_id, "name": naziv, "poslovi": poslova, **zbroj}
+
 
 
 # ---------------------------------------------------------------- domene

@@ -29,6 +29,13 @@ DNS_MAX_POKUSAJA = 3
 DNS_PROZOR = timedelta(minutes=15)
 DNS_RAZMAK = timedelta(minutes=5)
 
+# Round-robin domena (ADR 0130): velika domena nakon kvote stranica
+# ili vremena vraca se na kraj reda, da zadani broj niti uvijek radi
+# na razlicitim domenama i nijedna ne ceka veliku. Polite razmak
+# 2 s/host ne mijenja se; stranice se ne pobiru dvaput (is_crawled).
+ROUND_ROBIN_STRANICA = 200
+ROUND_ROBIN_SEKUNDI = 600
+
 
 def dns_odluka(dns_pokusaja_prije, prvi_pad, sada):
     """Odluka nakon prolaznog DNS pada (ADR 0122).
@@ -306,7 +313,8 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
         cur.execute(
             "SELECT cd.realurl, d.domainname, c.user_agent, c.levels_crawling, "
             "cd.crawling_id, cd.domain_history_id, cd.priority, "
-            "cd.category_id, cd.domain_type, cd.tld FROM crawling_domain cd "
+            "cd.category_id, cd.domain_type, cd.tld, "
+            "c.last_level_subdomains_only FROM crawling_domain cd "
             "JOIN domain_history dh ON dh.id = cd.domain_history_id "
             "JOIN domains d ON d.id = dh.domain_id "
             "JOIN crawling c ON c.id = cd.crawling_id WHERE cd.id = %s",
@@ -315,7 +323,8 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
         if not red:
             raise RuntimeError(f"crawling_domain {crawling_domain_id} ne postoji")
         (realurl, root_domain, user_agent, max_level, crawling_id, dh_id,
-         priority, category_id, domain_type, tld) = red
+         priority, category_id, domain_type, tld,
+         zadnja_samo_poddomene) = red
         realurl = normalize_url(realurl or f"https://www.{root_domain}/")
         user_agent = settings.user_agent or user_agent or USER_AGENT
         # Aliasi cijelog pobiranja (ADR 0040): poddomena aliasa
@@ -344,6 +353,7 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
         "aliasi": aliasi,
         "root_domain": root_domain,
         "max_level": max_level,
+        "last_level_subdomains_only": bool(zadnja_samo_poddomene),
         "etika": EtikaPobiranja(min_razmak_s=settings.rate_limit_s,
                                 user_agent=user_agent),
         "settings": settings,
@@ -393,6 +403,30 @@ def pobiri_domenu(conn, crawling_domain_id, settings):
             cilj = cur.fetchone()
             if not cilj:
                 break
+            if (statistika["stranice"] >= ROUND_ROBIN_STRANICA
+                    or time.monotonic() - pocetak >= ROUND_ROBIN_SEKUNDI):
+                # Ima li drugih domena u redu ovog pobiranja? Ako ima,
+                # ova ide na kraj reda (round-robin, ADR 0130); ako
+                # nema, nastavlja do kraja bez vrtenja.
+                cur.execute(
+                    "SELECT count(*) FROM crawling_domain "
+                    "WHERE crawling_id = %s AND status = 'queued' "
+                    "AND alias_of_id IS NULL", (crawling_id,))
+                if cur.fetchone()[0]:
+                    cur.execute(
+                        "UPDATE crawling_domain SET status = 'queued', "
+                        "queue_order = nextval("
+                        "'crawling_domain_queue_order_seq'), "
+                        "locked_by = NULL, locked_at = NULL, "
+                        "last_progress_at = CURRENT_TIMESTAMP "
+                        "WHERE id = %s AND locked_by = %s",
+                        (crawling_domain_id, settings.worker_id))
+                    conn.commit()
+                    statistika["zaustavljeno"] = "round_robin"
+                    print(f"[+] Round-robin: {root_domain} na kraj reda "
+                          f"nakon {statistika['stranice']} stranica.",
+                          flush=True)
+                    break
             try:
                 crawl_single_page(conn, cur, ctx, cilj[0], cilj[1],
                                   cilj[2], statistika)

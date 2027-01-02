@@ -82,3 +82,4 @@ ne prepisuje (status: prihvaćena / zamijenjena ADR-om N).
 - 0127 Otpornost workera: izolacija greške po domeni, inet objekti iz baze, prazan batch zatvara transakciju
 - 0128 Ploča poslova: tempo je stvarno završeno zadnji sat (ne gasi se na 0), vrsta bez posla uz nezavršene domene aktivnog pobiranja je „u koraku (čeka pobiranje)“, ne „gotovo“
 - 0129 Nadzorna ploča: pri otvaranju samo prvi panel (poslovi u redu čekanja), ostali paneli (popis poslova, grafovi, pauzirano, gotovo, tvrdnje) zasebne poveznice s učitavanjem iz baze tek na klik; podaci i redoslijed isti
+- 0130 Optimizacija za 150.000 domena: kanonski dokument po hashu + vezna tablica dokument–stranica s vremenom pronalaska, OCR/embedding nakon pobiranja (embedding nakon OCR-a), round-robin domena, zadnja razina samo poddomene, portovi na kraju UDP poznati, ploča redom izvođenja, brisanje u serijama (migracija 041)

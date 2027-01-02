@@ -1500,14 +1500,18 @@ def obradi_akciju(akcija, podaci, actor):
                 w3c_opseg=v("w3c_opseg"),
                 preglednik_opseg=v("preglednik_opseg"),
                 domene=domene_iz_obrasca(),
-                niti=v("niti", "10"))
+                niti=v("niti", "10"),
+                zadnja_razina_samo_poddomene=(
+                    v("zadnja_razina_samo_poddomene") == "1"))
             return f"/podaci/pobiranje/{rez['id']}"
         if akcija == "val-vrste":
             api.set_job_types(conn, int(v("id")), vrste_iz_obrasca(),
                               snimke_opseg=v("snimke_opseg"),
                               lighthouse_opseg=v("lighthouse_opseg"),
                               w3c_opseg=v("w3c_opseg"),
-                preglednik_opseg=v("preglednik_opseg"), actor=actor)
+                preglednik_opseg=v("preglednik_opseg"), actor=actor,
+                zadnja_razina_samo_poddomene=(
+                    v("zadnja_razina_samo_poddomene") == "1"))
             return f"/podaci/pobiranje/{int(v('id'))}"
         if akcija == "val-uredi":
             api.uredi_wave(conn, int(v("id")), v("naziv"),
@@ -1517,7 +1521,9 @@ def obradi_akciju(akcija, podaci, actor):
                            lighthouse_opseg=v("lighthouse_opseg"),
                            w3c_opseg=v("w3c_opseg"),
                 preglednik_opseg=v("preglednik_opseg"), actor=actor,
-                           niti=v("niti", "10"))
+                           niti=v("niti", "10"),
+                           zadnja_razina_samo_poddomene=(
+                               v("zadnja_razina_samo_poddomene") == "1"))
             return f"/podaci/pobiranje/{int(v('id'))}"
         if akcija == "preglednik-nalaz":
             rez = api.potvrdi_nalaz_preglednika(

@@ -99,6 +99,20 @@ def _preuzmi(conn, val_id, limit):
             "WHERE j.status = 'queued' "
             "AND tc.embedding IS NULL AND c.job_embedding "
             "AND c.status NOT IN ('paused','draft') "
+            # Embedding tek nakon pobiranja domena (ADR 0130).
+            "AND NOT EXISTS (SELECT 1 FROM crawling_domain q "
+            "WHERE q.crawling_id = c.id "
+            "AND q.status IN ('queued','running')) "
+            # Chunk dokumenta ceka OCR tog dokumenta: dok je OCR
+            # kandidat (nema gotovog teksta, nije pokusan), tekst se
+            # jos moze zamijeniti OCR tekstom.
+            "AND NOT EXISTS (SELECT 1 FROM document_text dt "
+            "JOIN page_resource pr ON pr.id = dt.page_resource_id "
+            "WHERE dt.id = tc.document_text_id AND c.job_ocr "
+            "AND pr.is_document AND pr.ocr_checked_at IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM document_text g "
+            "WHERE g.page_resource_id = pr.id AND g.status = 'done' "
+            "AND coalesce(g.char_count, 0) > 20)) "
             "AND (%s::int IS NULL OR j.crawling_id = %s) "
             "ORDER BY j.crawling_id, j.text_chunk_id LIMIT %s "
             "FOR UPDATE OF j SKIP LOCKED) "

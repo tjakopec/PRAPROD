@@ -69,7 +69,7 @@ def test_nmap_naredba_polite_svi_portovi():
     assert naredba[naredba.index("--min-rate") + 1] == "200"
     assert "--initial-rtt-timeout" in naredba
     assert "--max-rtt-timeout" in naredba
-    assert "T:1-65535,U:1-65535" in naredba
+    assert any(p.startswith("T:1-65535,U:53") for p in naredba)
     assert "-sS" in naredba and "-sU" in naredba
     assert "-sV" not in naredba
     assert naredba[-1] == "203.0.113.10"
@@ -162,7 +162,9 @@ def test_nmap_tcp_udp_odvojeno_i_paralelno():
     tcp = sp.nmap_naredba("203.0.113.10", "tcp")
     udp = sp.nmap_naredba("203.0.113.10", "udp")
     assert "T:1-65535" in tcp and "-sU" not in tcp
-    assert "U:1-65535" in udp and "-sS" not in udp
+    # UDP samo poznati portovi (ADR 0130), ne puni opseg
+    assert "U:1-65535" not in udp and "-sS" not in udp
+    assert any(p.startswith("U:53") for p in udp)
     # ADR 0123: UDP bez ponovnog pokušaja, TCP rezerva s jednim;
     # strop po protokolu 15 minuta, ne 6 sati.
     assert udp[udp.index("--max-retries") + 1] == "0"

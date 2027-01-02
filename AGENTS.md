@@ -324,3 +324,17 @@ ffosai stroju (praprod.ffos.hr), baza `praprod_db`, tvrdnje port 3100.
   i podaci im se iz baze učitavaju tek na klik, samo podaci tog
   panela. Ne vraćati računanje svih statusa pri otvaranju —
   s puno podataka u bazi to je podatkovno zahtjevno.
+- **Optimizacija za 150.000 domena** (ADR 0130): dokument je
+  kanonski po pobiranju+hashu (`crawling_document`, bez datuma),
+  pojavljivanja su u `document_page` s vremenom pronalaska;
+  ekstrakcija/chunkovi/OCR/embedding jednom po sadržaju, ne po
+  pojavljivanju. OCR i embedding tek nakon pobiranja domena,
+  embedding dokumenta nakon OCR-a; datoteka se briše nakon
+  OCR-a i embeddinga, hash i veze ostaju. Round-robin: velika
+  domena nakon kvote na kraj reda, polite 2 s/host ostaje.
+  Opcija „Zadnja razina samo traženje poddomena“ zadano je
+  isključena. Portovi na kraju kad su sve IP adrese poznate,
+  UDP samo poznati portovi iz šifrarnika. Ploča poslova redom
+  izvođenja. Brisanje pobiranja u serijama s commitom po
+  seriji, bez OR preko stupaca i bez svih ID-eva u memoriji.
+  Bez stropa stranica po domeni.

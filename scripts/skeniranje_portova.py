@@ -43,7 +43,12 @@ MASSCAN = os.environ.get("PRAPROD_MASSCAN") or shutil.which("masscan")
 TIMEOUT_S = int(os.environ.get("PRAPROD_PORT_SCAN_TIMEOUT_S", "900"))
 
 
-def nmap_naredba(ip, protokol=None):
+# Poznat UDP opseg kad sifrarnik jos nema UDP redova (ADR 0130).
+UDP_POZNATI = (53, 67, 68, 69, 123, 161, 500, 514, 1194, 4500, 5060,
+               5353, 51820)
+
+
+def nmap_naredba(ip, protokol=None, udp_portovi=None):
     """Polite nmap naredba za svih 65535 portova protokola.
 
     TCP i UDP skeniraju se odvojeno (ADR 0118): TCP završi brzo i
@@ -61,12 +66,21 @@ def nmap_naredba(ip, protokol=None):
     zadržava jedan ponovni pokušaj.
     """
     if protokol == "udp":
-        zastavice, portovi, retries = ["-sU"], "U:1-65535", "0"
+        # UDP samo poznati portovi iz sifrarnika (ADR 0130): puni
+        # opseg na 150.000 domena trajao bi tjednima.
+        popis = sorted({int(p) for p in (udp_portovi or UDP_POZNATI)
+                        if 1 <= int(p) <= 65535}) or list(UDP_POZNATI)
+        zastavice = ["-sU"]
+        portovi = "U:" + ",".join(str(p) for p in popis)
+        retries = "0"
     elif protokol == "tcp":
         zastavice, portovi, retries = ["-sS"], "T:1-65535", "1"
     else:
-        zastavice, portovi, retries = ["-sS", "-sU"], \
-            "T:1-65535,U:1-65535", "0"
+        popis = sorted({int(p) for p in (udp_portovi or UDP_POZNATI)
+                        if 1 <= int(p) <= 65535}) or list(UDP_POZNATI)
+        zastavice = ["-sS", "-sU"]
+        portovi = "T:1-65535,U:" + ",".join(str(p) for p in popis)
+        retries = "0"
     naredba = [NMAP, "--min-rate", "200", "--max-rate", "200",
                "-Pn", "-n", "--reason",
                *zastavice, "-p", portovi,
@@ -213,6 +227,9 @@ def mete(conn, limit=0):
              WHERE cd.alias_of_id IS NULL
                AND cd.status IN ('done','failed','skipped')
                AND cd.ports_checked_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM crawling_domain q
+                               WHERE q.crawling_id = cd.crawling_id
+                                 AND q.status IN ('queued','running'))
              ORDER BY cd.crawling_id, cd.id"""
     if limit:
         sql += f" LIMIT {int(limit)}"
@@ -313,8 +330,8 @@ def _kopiraj_s_istog_ip(conn, meta, ip):
     return True
 
 
-def _skeniraj_protokol(ip, protokol, pokreni):
-    proces = pokreni(nmap_naredba(ip, protokol),
+def _skeniraj_protokol(ip, protokol, pokreni, udp_portovi=None):
+    proces = pokreni(nmap_naredba(ip, protokol, udp_portovi),
                      capture_output=True, text=True,
                      timeout=TIMEOUT_S)
     if proces.returncode not in (0, 1) or not proces.stdout.strip():
@@ -365,7 +382,7 @@ def _skeniraj_tcp(ip, pokreni):
     return _skeniraj_protokol(ip, "tcp", pokreni)
 
 
-def skeniraj_ip(ip, pokreni=None, nakon_tcp=None):
+def skeniraj_ip(ip, pokreni=None, nakon_tcp=None, udp_portovi=None):
     """TCP pa UDP, svaki svih 65535 portova polite tempom.
 
     nakon_tcp(rezultat) poziva se čim TCP završi, da se otvoreni
@@ -376,7 +393,7 @@ def skeniraj_ip(ip, pokreni=None, nakon_tcp=None):
     tcp = _skeniraj_tcp(ip, pokreni)
     if nakon_tcp:
         nakon_tcp(tcp)
-    udp = _skeniraj_protokol(ip, "udp", pokreni)
+    udp = _skeniraj_protokol(ip, "udp", pokreni, udp_portovi)
     sazetak = {k: tcp["sazetak"].get(k, 0) + udp["sazetak"].get(k, 0)
                for k in set(tcp["sazetak"]) | set(udp["sazetak"])}
     biljeske = [b for b in (tcp.get("note"), udp.get("note")) if b]
@@ -426,7 +443,8 @@ def obradi_domenu(conn, meta, skeniraj=None):
            ON CONFLICT (crawling_domain_id) DO UPDATE SET
             ip_address = EXCLUDED.ip_address, status = 'running',
             started_at = CURRENT_TIMESTAMP, finished_at = NULL""",
-        (cd_id, ip, "nmap --min-rate 200 --max-rate 200 -sS -sU -p T:1-65535,U:1-65535"))
+        (cd_id, ip, "nmap --min-rate 200 --max-rate 200 -sS -sU "
+                    "-p T:1-65535,U:poznati (sifrarnik)"))
     conn.commit()
 
     def nakon_tcp(tcp):
@@ -441,7 +459,16 @@ def obradi_domenu(conn, meta, skeniraj=None):
     if skeniraj:
         rezultat = skeniraj(ip)
     else:
-        rezultat = skeniraj_ip(ip, nakon_tcp=nakon_tcp)
+        # UDP opseg iz sifrarnika port_type (ADR 0130).
+        try:
+            udp_portovi = [r[0] for r in conn.execute(
+                "SELECT port_number FROM port_type "
+                "WHERE protocol = 'udp' ORDER BY port_number").fetchall()]
+        except Exception:
+            conn.rollback()
+            udp_portovi = None
+        rezultat = skeniraj_ip(ip, nakon_tcp=nakon_tcp,
+                               udp_portovi=udp_portovi or None)
     _zapisi_otvorene(conn, cd_id, rezultat["otvoreni"])
     status = status_ishoda(rezultat)
     note = rezultat.get("note")

@@ -38,9 +38,14 @@ WHERE c.status = 'done'
                OR (pr.mime_type LIKE 'image/%%'
                    AND coalesce(pr.file_size_bytes, 0) > 20000))
           AND NOT EXISTS (SELECT 1 FROM document_text dt
-                          WHERE dt.page_resource_id = pr.id
+                          WHERE (dt.page_resource_id = pr.id
+                                 OR (pr.document_id IS NOT NULL
+                                     AND dt.document_id = pr.document_id))
                             AND dt.status = 'done'
                             AND coalesce(dt.char_count, 0) > 20)
+          AND (pr.document_id IS NULL OR NOT EXISTS
+               (SELECT 1 FROM page_resource o
+                WHERE o.document_id = pr.document_id AND o.id < pr.id))
           AND coalesce(pr.ocr_status, '') NOT IN ('ok', 'bez-teksta', 'nedostupno')))
   AND (NOT c.job_technologies OR NOT EXISTS (
         SELECT 1 FROM crawling_domain cd
@@ -157,7 +162,9 @@ def _preostale_reference(cur, putanje):
             "WHERE file_deleted_at IS NULL AND local_path = ANY(%s)",
             "SELECT screenshot_path FROM page "
             "WHERE screenshot_path = ANY(%s)",
-            "SELECT datoteka FROM praprod_snimka WHERE datoteka = ANY(%s)"):
+            "SELECT datoteka FROM praprod_snimka WHERE datoteka = ANY(%s)",
+            "SELECT local_path FROM crawling_document "
+            "WHERE file_deleted_at IS NULL AND local_path = ANY(%s)"):
         cur.execute(sql, (popis,))
         preostale |= {r[0] for r in cur.fetchall() if r[0]}
     return preostale
@@ -229,6 +236,13 @@ def obrisi_pobiranje(conn, crawling_id, naziv=""):
             cur.execute(
                 "UPDATE page_resource SET file_deleted_at = CURRENT_TIMESTAMP "
                 "WHERE id = ANY(%s)", ([r[0] for r in resursi],))
+            # Kanonski dokument: datoteka se brise nakon OCR-a i
+            # embeddinga, hash i veze ostaju (ADR 0130).
+            cur.execute(
+                "UPDATE crawling_document SET "
+                "file_deleted_at = CURRENT_TIMESTAMP "
+                "WHERE crawling_id = %s AND file_deleted_at IS NULL",
+                (crawling_id,))
         putanje = {r[1] for r in stranice} | {r[1] for r in resursi}
         putanje -= _preostale_reference(cur, putanje)
         cur.execute(

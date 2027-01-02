@@ -397,6 +397,17 @@ def kandidati(conn, limit=0, url_like=None, slike=False,
            f"FROM page_resource pr "
            "JOIN crawling_domain cd ON cd.id = pr.crawling_domain_id "
            "JOIN crawling c ON c.id = cd.crawling_id AND c.job_ocr AND c.status NOT IN ('paused','draft') "
+           # OCR tek nakon pobiranja domena (ADR 0130): dok ima
+           # queued/running domena, dokumenti se jos skupljaju i
+           # duplikati po hashu nisu svi poznati.
+           "AND NOT EXISTS (SELECT 1 FROM crawling_domain q "
+           "WHERE q.crawling_id = c.id "
+           "AND q.status IN ('queued','running')) "
+           # Jednom po kanonskom dokumentu: predstavnik je najmanji
+           # resurs dokumenta; ostala pojavljivanja dijele tekst.
+           "AND (pr.document_id IS NULL OR NOT EXISTS "
+           "(SELECT 1 FROM page_resource o "
+           "WHERE o.document_id = pr.document_id AND o.id < pr.id)) "
            f"WHERE {uvjet_vrste} {uvjet_datoteke} "
            "AND NOT EXISTS (SELECT 1 FROM document_text dt "
            "WHERE dt.page_resource_id = pr.id AND dt.status = 'done' "
@@ -521,25 +532,33 @@ def upisi(conn, pr_id, tekst, alat, broj_stranica):
         red = cur.fetchone()
         if red:
             cur.execute(
-                "UPDATE document_text SET extracted_text = %s, tool = %s, "
+                "UPDATE document_text SET document_id = coalesce("
+                "document_id, (SELECT document_id FROM page_resource "
+                "WHERE id = %s)), extracted_text = %s, tool = %s, "
                 "tool_version = %s, extraction_method = %s, "
                 "page_count = %s, char_count = %s, text_hash_sha256 = %s, "
                 "anonymized = TRUE, status = 'done', error = NULL "
                 "WHERE id = %s RETURNING id",
-                (tekst, alat, alat.split(":", 1)[-1], metoda, broj_stranica,
+                (pr_id, tekst, alat, alat.split(":", 1)[-1], metoda, broj_stranica,
                  len(tekst), digest, red[0]))
         else:
             cur.execute(
-                "INSERT INTO document_text (page_resource_id, "
+                "INSERT INTO document_text (page_resource_id, document_id, "
                 "extracted_text, tool, tool_version, extraction_method, "
                 "page_count, char_count, text_hash_sha256, anonymized, "
-                "status) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,TRUE,"
+                "status) VALUES (%s,(SELECT document_id FROM "
+                "page_resource WHERE id = %s),%s,%s,%s,%s,%s,%s,%s,TRUE,"
                 "'done') RETURNING id",
-                (pr_id, tekst, alat, alat.split(":", 1)[-1], metoda,
+                (pr_id, pr_id, tekst, alat, alat.split(":", 1)[-1], metoda,
                  broj_stranica, len(tekst), digest))
         dt_id = cur.fetchone()[0]
-        cur.execute("DELETE FROM text_chunk WHERE document_text_id = %s "
-                    "AND embedding IS NULL", (dt_id,))
+        # Embedding dokumenta ide nakon OCR-a (ADR 0130), pa stari
+        # chunkovi (i ugradjeni) ne smiju ostati uz novi tekst.
+        cur.execute("DELETE FROM embedding_job WHERE text_chunk_id IN "
+                    "(SELECT id FROM text_chunk "
+                    "WHERE document_text_id = %s)", (dt_id,))
+        cur.execute("DELETE FROM text_chunk WHERE document_text_id = %s",
+                    (dt_id,))
         cur.execute("SELECT coalesce(max(chunk_index), -1) FROM text_chunk "
                     "WHERE document_text_id = %s", (dt_id,))
         pocetak = cur.fetchone()[0] + 1

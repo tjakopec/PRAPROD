@@ -94,7 +94,7 @@ def list_crawlings(conn, search="", status="", page=1, per_page=PO_STRANICI):
         uvjeti.append("c.status = %s"); parametri.append(status)
     sql = (
         "SELECT c.id, c.name, c.description, c.status, c.levels_crawling, "
-        "c.thread_count, "
+        "c.thread_count, c.last_level_subdomains_only, "
         "c.job_crawl, c.job_embedding, c.job_ocr, c.job_screenshots, "
         "c.job_lighthouse, c.job_technologies, c.job_w3c, c.job_post_quantum, "
         "c.job_semantics, c.job_security_privacy, c.job_link_graph, "
@@ -295,6 +295,7 @@ def nedostupne_lokacije_pobiranja(conn, crawling_id):
 def get_crawling(conn, crawling_id):
     return _jedan(conn,
                   "SELECT id, name, description, status, levels_crawling, thread_count, "
+                  "last_level_subdomains_only, "
                   "job_crawl, job_embedding, job_ocr, job_screenshots, "
                   "job_lighthouse, job_technologies, job_w3c, job_post_quantum, "
                   "job_semantics, job_security_privacy, job_link_graph, "
@@ -767,10 +768,16 @@ def list_page_documents(conn, page_id, search="", page=1,
     sql = (
         "SELECT r.id, r.resource_url, r.file_type, r.file_size_bytes, "
         "r.status_code, r.file_deleted_at, dt.status AS tekst_status, "
-        "dt.char_count "
+        "dt.char_count, r.document_id, dp.found_at, "
+        "(SELECT count(*) FROM document_page x "
+        " WHERE x.document_id = r.document_id) AS pojavljivanja "
         "FROM page_resource r "
+        "LEFT JOIN document_page dp ON dp.page_resource_id = r.id "
         "LEFT JOIN LATERAL (SELECT * FROM document_text dt "
-        "  WHERE dt.page_resource_id = r.id ORDER BY dt.id DESC LIMIT 1) dt "
+        "  WHERE dt.page_resource_id = r.id "
+        "  OR (r.document_id IS NOT NULL "
+        "      AND dt.document_id = r.document_id) "
+        "  ORDER BY dt.id DESC LIMIT 1) dt "
         "  ON TRUE "
         f"WHERE {' AND '.join(uvjeti)} ORDER BY r.resource_url, r.id")
     return _popis(conn, sql, parametri, page, per_page)
